@@ -1,5 +1,6 @@
 import { insertStep, newProject, newStep } from "../../src/model/project";
 import type { Project, Step, StepKind } from "../../src/model/types";
+import { DEFAULT_POSES } from "../../src/field/field";
 
 type Cfg = (s: any) => void;
 
@@ -18,7 +19,8 @@ export function shootOnly(): Project {
 function tipSteps(p: Project): Project {
   let drive: Step;
   [p] = add(p, "shoot", s => { s.params.target = "A"; });
-  [p, drive] = add(p, "drive", s => { s.params.waypoints = [{ x: 259.12, y: 3401.89, deg: 0, pose: "GARDEN_POS" }]; });
+  const { x, y, deg } = DEFAULT_POSES.find(q => q.name === "GARDEN_POS")!;
+  [p, drive] = add(p, "drive", s => { s.params.waypoints = [{ x, y, deg, pose: "GARDEN_POS" }]; });
   [p] = add(p, "intake", s => { s.after = { mode: "withPrev" }; s.params.side = "back"; s.params.stopAfter = drive.id; });
   [p] = add(p, "shoot", s => { s.after = { mode: "custom", ids: [drive.id] }; s.params.target = "A"; });
   return p;

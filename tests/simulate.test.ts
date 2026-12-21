@@ -2,7 +2,8 @@ import { simulate } from "../src/sim/simulate";
 import { World } from "../src/sim/world";
 import { insertStep, newProject, newStep, walk } from "../src/model/project";
 import type { Project } from "../src/model/types";
-import { DEFAULT_POSES } from "../src/field/field";
+import { DEFAULT_POSES, flowerRect } from "../src/field/field";
+import { obbCorners, obbOverlapsRect } from "../src/field/geom";
 import { branchAfterTip, longWait, shootOnly, tipOnce } from "./fixtures/projects";
 
 const pose = (n: string) => DEFAULT_POSES.find(p => p.name === n)!;
@@ -91,6 +92,28 @@ describe("simulate", () => {
     const r = simulate(p);
     expect(r.spans.get(a.id)).toMatchObject({ disabled: true, end: null });
     expect(r.mainDoneT).toBe(0);
+  });
+
+  it("flower 2: stalls at the flower face, then takes 4 balls", () => {
+    let p = newProject("Flower");
+    p = insertStep(p, null, null, 0, newStep(p, "shoot"));   // empties the preload first
+    const fl = newStep(p, "flower");
+    if (fl.kind !== "flower") throw new Error();
+    fl.params.flower = 2;
+    p = insertStep(p, null, null, 1, fl);
+    const r = simulate(p), span = r.spans.get(fl.id)!, R = p.robot;
+    const corners = (f: { x: number; y: number; deg: number }) => obbCorners(f.x, f.y, f.deg, R.length, R.width);
+    expect(r.events.find(e => e.type === "flower")!.balls).toBe(4);
+    const face = p.field.flowers[1]!.p.x + p.field.flowerSize / 2;          // flower 2 sits on the x = 0 wall
+    const end = r.frames.find(f => f.t === span.end)!;
+    expect(Math.abs(Math.min(...corners(end).map(c => c.x)) - face)).toBeLessThanOrEqual(1);
+    // The trail has one point per driven tick; the push-in is 1000 ms of ticks, the approach the rest (its done tick included).
+    const approachMs = (r.trails.get(fl.id)!.length - 1000 / 20 - 1) * 20;
+    expect(Math.abs(span.end! - span.start - (approachMs + 1000 + fl.params.intakeTimeMs))).toBeLessThanOrEqual(20);
+    // SAT counts touching as overlap and the robot rests on the face, so test against the flower shrunk by 0.5 mm.
+    const fr = flowerRect(p.field.flowers[1]!, p.field.flowerSize - 1);
+    // Up to the flower's end only: forcePark later turns in place against the flower and clips it (a collision-check matter).
+    expect(r.frames.some(f => f.t <= span.end! && obbOverlapsRect(corners(f), fr))).toBe(false);
   });
 
   it("frames cover 0..30000 every 20 ms", () => {
