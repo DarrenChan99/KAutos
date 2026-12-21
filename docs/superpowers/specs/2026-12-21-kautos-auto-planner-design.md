@@ -47,8 +47,9 @@ All logic lives in pure TypeScript modules with no DOM access, so it is unit-tes
 
 Exactly the robot code's conventions (handoff §1), so displayed numbers equal exported numbers:
 - mm and ms everywhere. Headings shown and stored in degrees; converted to radians only where the Java API takes radians.
-- Own-alliance frame: origin at the field corner by our loading zone; RED: +x right, +y down in the manual's top view. Same numbers for BLUE (180° symmetric field); the alliance only changes `allianceColor` in export.
-- Heading 0 faces +x; +θ turns from +x toward +y.
+- Own-alliance frame (confirmed with the team): origin at the far-left field corner as seen from the audience (red alliance wall meets the far wall; the corner nearest our loading zone). +x runs along the far wall toward blue, +y runs down the red wall toward the audience, inside wall to inside wall. In the manual's top view (audience at the bottom) that is +x right, +y down. Same numbers for BLUE (180° symmetric field); the alliance only changes `allianceColor` in export.
+- Manual figure positions convert as: x = inches from the red wall, y = inches from the far wall, both scaled by `FIELD_MM / 144` so wall-mounted elements stay on the walls. One tile = `FIELD_MM / 6` = 601.1 mm.
+- Heading 0 faces +x; +θ turns from +x toward +y (clockwise on the manual's top view).
 - Robot frame: origin at robot centre, +x forward (front intake, side A), +y right.
 
 The canvas draws the RED view (manual top view, +y down). Own half (x < 1803.4) is lit; the opponent half is dimmed and hatched.
@@ -61,8 +62,8 @@ All values editable in Settings ▸ Field. Values marked **P** are placeholders 
 |---|---|---|
 | Field | 3606.8 × 3606.8 | `FIELD_MM` |
 | Auto midline | x = 1803.4 | G402 |
-| HIVE frame footprint | x 1175.3–2431.5, y 1308.7–2298.1 | `FieldConfig` (see open question 1) |
-| HIVE leg, low-x | x 1175.3–1326.1, full frame y | `FieldConfig`, lean **P** |
+| HIVE frame footprint | x 1175.3–2431.5, y 1308.7–2298.1 | Manual Figs 9-5, 9-8, 9-10: the crossbar (49.46 in) runs along x with an A-frame at each x end, base 38.95 in along y. Matches `FieldConfig` |
+| HIVE leg, low-x | x 1175.3–1326.1, full frame y | the A-frame as a solid strip (conservative: the base bar is under the tiles), lean **P** |
 | HIVE leg, high-x | x 2280.7–2431.5, full frame y | `FieldConfig`, lean **P** |
 | HIVE underside clearance | 777 | manual 30.6 in |
 | Cell A aim point (high y) | (1456.92, 2114.93) | `ShooterConfig.TARGET_POINT_1` |
@@ -72,8 +73,8 @@ All values editable in Settings ▸ Field. Values marked **P** are placeholders 
 | Flower 3 | (2406.65, 3576.8) | flower 1 rotated 180° about centre, **P** |
 | Flower 4 | (3543.3, 1206.5) | flower 2 rotated 180° about centre, **P** |
 | Flower footprint | 127 square, centred | handoff §4 |
-| Garden balls (4) | x = 36, 107, 178, 249; y = 3570.8 | manual: line from corner by alliance area, against wall; **P** |
-| Loading zone (park) | x 0–279.4, y 609.6–1193.8 | manual Fig 9-3, figure-derived **P** |
+| Garden balls (4) | x = 36, 107, 178, 249; y = 3571.3 | manual Fig 9-6: a line along the audience wall from the red-wall corner |
+| Loading zone (park) | x 0–279.4, y 601.1–1202.3 | manual Figs 9-3, 9-5: red wall, second tile from the far wall, 11 in deep |
 | Start preload | 4 POLLEN held | manual |
 | Ball | 71 diameter | `RobotFootprint` |
 
@@ -339,13 +340,16 @@ It refuses to overwrite an existing file of the same name.
 
 The UI is verified by running the app and walking the main workflow in a browser.
 
-## 16. Open questions (defaults in place, editable, flagged in the app)
+## 16. Decisions and remaining placeholders
 
-1. **HIVE orientation.** `FieldConfig` gives the frame 1256 mm (49.46 in) along x and 989 mm along y, with legs at the x ends. The manual digest reads the 49.46 in side as along y. The code's values are the default; confirm on the field.
-2. Flower 3 and 4 positions (derived by 180° rotation), HIVE leg lean (100 mm), garden ball positions, and the loading zone rectangle are all figure-derived.
-3. Robot height, stowed footprint, intake mouth width and reach, shot gate time, servo travel and HIVE look time are all unmeasured.
-4. Whether flower intake poses keep the `START_SHIFT_*` correction (handoff §10). The Flower step's default intake pose uses the uncorrected `FieldConfig` points plus the team's 400 mm offset, editable per step.
-5. The manual doesn't state whether LEAVE and PARK are per robot. The sim scores our robot only.
+Decided with the team on 2026-12-21:
+- HIVE geometry comes from the manual figures. They agree with `FieldConfig` (crossbar along x). Roughly accurate and consistent beats exact.
+- No `START_SHIFT_*` correction anywhere. Flower intake poses default to the `FieldConfig` flower point plus a 400 mm offset straight out from its wall, centred on the flower, with the back (flower side) toward the wall. Flower 1: (1200.15, 430, 90°). Flower 2: (463.5, 2400.3, 0°). Editable per step.
+- Score is for our robot only.
+
+Remaining placeholders (defaults in place, editable, flagged in the app):
+1. Flower 3 and 4 positions (derived by 180° rotation) and the HIVE leg lean (100 mm) are approximations.
+2. Robot height, stowed footprint, intake mouth width and reach, shot gate time, servo travel and HIVE look time are all unmeasured.
 
 ## 17. Build order
 
