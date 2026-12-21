@@ -130,11 +130,11 @@ interface Step {
 Dependency resolution (in one place, used by sim, checks and export):
 - `prev`: the previous sibling in the same list (none if first).
 - `withPrev`: the same resolved dependencies as the previous sibling.
-- `custom`: listed ids; may point anywhere in the project except into an untaken-at-build-time branch's other side.
+- `custom`: listed ids of **siblings in the same list**. Each list exports as one Java method (`runOpMode` or a `buildX()`), and a local variable is only in scope inside its own method. To wait for something inside a sibling section, depend on the section. An Intake step's "stop when" follows the same rule.
 - `none`: entry action. First steps of a section or branch default to `none`; the container's own dependency gates them. At top level, `none` means "after `delayBeforeStart`" (sim and export), as in `TwoTipSoloAuto`.
 - Cycles are an error and block simulation of the affected steps.
 
-New steps default to `prev`. Step names are generated as `<context><Kind>` (e.g. `trip1GoToGarden`, `ntShoot2`) and stay editable; duplicates are rejected at edit time.
+New steps default to `prev`. Step names are generated as `<kind><n>` (e.g. `drive3`, `shoot2`) and are meant to be renamed (e.g. `trip1GoToGarden`); they must be lowerCamel Java identifiers, unique in the project, not Java keywords and not one of the OpMode's own fields; invalid names are rejected at edit time.
 
 System rows (fixed, at the top of the step list, not movable, not dependable): `delayBeforeStart`, `shooterRun`, `turretAutoAlign`, `forcePark`. Their parameters (start delay preview, park pose, force-park time) are edited in the inspector.
 
@@ -181,7 +181,7 @@ At `30 000 − forceParkMsLeft` the main set stops, and the shooter, intake and 
 - **Drive:** a small kinematic pure-pursuit follower, so the simulated robot cuts corners like the real one and collisions are checked on the path it actually drives, not the polyline. It chases a lookahead point (150 mm, from the robot model) along the polyline from the actual start pose through the waypoints. Speed follows a trapezoid profile along the remaining path length with the robot limits, slowing to a stop at the last point. Heading blends toward the next waypoint's heading, with angular velocity capped. Done within the final search radius and angle lock of the last point, or at its timeout (flagged). Written for KAutos; Kalipsim's `sim/planner/follow.ts` is tied to its inch-based drive model, so it is a reference only. Both the polyline (thin) and the followed trajectory (bold) are drawn.
 - **MoveStraightPID:** a straight line along the heading at start with the same profile, ending at the distance or its timeout.
 - **Shoot:** gate time, then feed time, then all held balls go to the target Cell. Target "auto" resolves by robot y vs 1803.4 (Cell A if greater), as `SharedData.getTargetPoint()` does.
-- **Intake:** while running, each tick, any field ball within capture reach of the running side's mouth segment is collected at up to one ball per 150 ms, until 4 are held.
+- **Intake:** while running, each tick, every field ball within capture reach of the running side's mouth segment is collected, until 4 are held.
 - **Flower:** drive to the intake pose via (x, y+100), push in 300 mm backward, then wait intake time. At the end it collects min(4 − held, balls left in that flower), each flower starting with 4. The arm-down interlock is checked.
 - **Arm, servo, pivot:** fixed durations from the robot model.
 - **Wait:** ms.
