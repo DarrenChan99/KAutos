@@ -1,0 +1,145 @@
+import { DEFAULT_FIELD, DEFAULT_POSES } from "../field/field";
+import { DEFAULT_ROBOT } from "../field/robot";
+import type { Project, Step, StepKind } from "./types";
+
+const PALETTE = ["#C7B8FF", "#5FE0CF", "#FFC94D", "#FF8FC1", "#FFAD7A", "#E4EE7A", "#F59BFF", "#D3DAE6"];
+
+const JAVA_KEYWORDS = "abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null var record yield".split(" ");
+const OPMODE_FIELDS = "driveTrain shooter intake stopper turret flowerMech turretAutoAlign ballVision shooterRun opModeUtilities auto delayBeforeStart forcePark setAutoDelayAction matchTimer forceParking telemetry hardwareMap gamepad1 gamepad2 allianceColor imuModule".split(" ");
+const RESERVED = new Set([...JAVA_KEYWORDS, ...OPMODE_FIELDS]);
+
+type Hit = { step: Step; list: Step[]; parent: Step | null };
+type Branch = "a" | "b" | null;
+
+const clone = <T,>(v: T): T => structuredClone(v);
+const stamp = (p: Project): Project => ({ ...p, updatedAt: Date.now() });
+
+export function newProject(name = "NewAuto"): Project {
+  const pose = (n: string) => { const { x, y, deg } = DEFAULT_POSES.find(q => q.name === n)!; return { x, y, deg }; };
+  return {
+    version: 1, id: crypto.randomUUID(), name, alliance: "RED",
+    start: pose("ROBOT_START_POS"), park: pose("PARK_POSITION"),
+    forceParkMsLeft: 2700, startDelayMs: 0,
+    field: clone(DEFAULT_FIELD), robot: clone(DEFAULT_ROBOT), poses: clone(DEFAULT_POSES),
+    steps: [], updatedAt: Date.now(),
+  };
+}
+
+export function walk(steps: Step[], fn: (s: Step, list: Step[], parent: Step | null) => void, parent: Step | null = null): void {
+  for (const s of [...steps]) {
+    fn(s, steps, parent);
+    if (s.kind === "section") walk(s.children, fn, s);
+    else if (s.kind === "pickByHive" || s.kind === "pickBySide") { walk(s.branches.a, fn, s); walk(s.branches.b, fn, s); }
+  }
+}
+
+export function findStep(p: Project, id: string): Hit | null {
+  let hit: Hit | null = null;
+  walk(p.steps, (step, list, parent) => { if (step.id === id) hit = { step, list, parent }; });
+  return hit;
+}
+
+function allSteps(p: Project): Step[] {
+  const out: Step[] = [];
+  walk(p.steps, s => out.push(s));
+  return out;
+}
+
+export function newStep(p: Project, kind: StepKind): Step {
+  const all = allSteps(p);
+  const used = new Set(all.map(s => s.name));
+  let n = 1;
+  while (used.has(`${kind}${n}`)) n++;
+  const base = { id: crypto.randomUUID(), name: `${kind}${n}`, after: { mode: "prev" } as const };
+  const color = PALETTE[all.filter(s => s.kind === "drive" || s.kind === "flower").length % PALETTE.length];
+  switch (kind) {
+    case "drive": return { ...base, kind, color, params: { waypoints: [], follower: "adaptive", finalRadiusMm: 50, angleLockDeg: 5 } };
+    case "shoot": return { ...base, kind, params: { target: "auto" } };
+    case "intake": return { ...base, kind, params: { side: "back" } };
+    case "flower": return { ...base, kind, color, params: { flower: 1, intakeTimeMs: 1000, flowerSideOnly: true } };
+    case "wait": return { ...base, kind, params: { ms: 500 } };
+    case "arm": return { ...base, kind, params: { pos: "DOWN" } };
+    case "section": return { ...base, kind, params: {}, children: [] };
+    case "pickByHive": return { ...base, kind, params: { cell: "A" }, branches: { a: [], b: [] } };
+    case "pickBySide": return { ...base, kind, params: {}, branches: { a: [], b: [] } };
+  }
+}
+
+export function validateStepName(p: Project, id: string, name: string): string | null {
+  if (!/^[a-z][A-Za-z0-9]*$/.test(name)) return "Use lowerCamel letters and digits, starting with a lowercase letter";
+  if (RESERVED.has(name)) return `"${name}" is reserved`;
+  const hit = findStep(p, id);
+  const siblings = hit ? hit.list : p.steps;
+  if (siblings.some(s => s.id !== id && s.name === name)) return `"${name}" is already used`;
+  return null;
+}
+
+export function validatePoseName(name: string): string | null {
+  if (!/^[A-Z][A-Z0-9_]*$/.test(name)) return "Use UPPER_SNAKE_CASE, starting with a letter";
+  if (name === "ROBOT_START_POS" || name === "PARK_POSITION") return `"${name}" is a system pose`;
+  return null;
+}
+
+export function validateProjectName(name: string): string | null {
+  return /^[A-Z][A-Za-z0-9]*$/.test(name) ? null : "Use UpperCamelCase letters and digits";
+}
+
+function listOf(p: Project, owner: string | null, branch: Branch): Step[] | null {
+  if (owner === null) return p.steps;
+  const o = findStep(p, owner)?.step;
+  if (!o) return null;
+  if (o.kind === "section") return o.children;
+  if (o.kind === "pickByHive" || o.kind === "pickBySide") return o.branches[branch ?? "a"];
+  return null;
+}
+
+export function insertStep(p: Project, owner: string | null, branch: Branch, index: number, s: Step): Project {
+  const q = clone(p);
+  const list = listOf(q, owner, branch);
+  if (!list) return p;
+  list.splice(index, 0, clone(s));
+  return stamp(q);
+}
+
+export function removeStep(p: Project, id: string): Project {
+  const q = clone(p);
+  const hit = findStep(q, id);
+  if (!hit) return p;
+  const gone = new Set<string>();
+  walk([hit.step], s => gone.add(s.id));
+  hit.list.splice(hit.list.indexOf(hit.step), 1);
+  walk(q.steps, s => {
+    if (s.after.mode === "custom") {
+      const ids = s.after.ids.filter(x => !gone.has(x));
+      s.after = ids.length ? { mode: "custom", ids } : { mode: "none" };
+    }
+    if (s.kind === "intake" && s.params.stopAfter && gone.has(s.params.stopAfter)) delete s.params.stopAfter;
+  });
+  return stamp(q);
+}
+
+export function updateStep(p: Project, id: string, patch: (s: Step) => Step): Project {
+  const q = clone(p);
+  const hit = findStep(q, id);
+  if (!hit) return p;
+  hit.list[hit.list.indexOf(hit.step)] = patch(hit.step);
+  return stamp(q);
+}
+
+/** `index` is the position in the destination list after the step is lifted out. */
+export function moveStep(p: Project, id: string, owner: string | null, branch: Branch, index: number): Project {
+  const hit = findStep(p, id);
+  if (!hit) return p;
+  if (owner !== null) { // can't drop a step inside itself
+    let inside = owner === id;
+    walk([hit.step], s => { if (s.id === owner) inside = true; });
+    if (inside) return p;
+  }
+  const q = clone(p);
+  const h = findStep(q, id)!;
+  h.list.splice(h.list.indexOf(h.step), 1);
+  const dest = listOf(q, owner, branch);
+  if (!dest) return p;
+  dest.splice(index, 0, h.step);
+  return stamp(q);
+}
