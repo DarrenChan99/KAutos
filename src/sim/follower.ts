@@ -3,6 +3,9 @@ import type { RobotParams } from "../field/robot";
 
 export interface RobotPose { x: number; y: number; theta: number } // theta in radians
 
+/** Real AdaptivePurePursuitAction only finishes below this speed (mm/s). */
+const DONE_SPEED_MMPS = 150;
+
 type Wp = { x: number; y: number; deg: number };
 type Opts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; straight?: boolean };
 
@@ -65,6 +68,13 @@ export class DriveFollower {
   step(pose: RobotPose, dtMs: number): { pose: RobotPose; done: boolean; timedOut: boolean } {
     const dt = dtMs / 1000, { r, o } = this;
     this.elapsed += dtMs;
+    // Finish check on the incoming pose and last commanded speed (as the Java action checks before updating).
+    const finalPt = this.pts[this.pts.length - 1]!;
+    const lockErr = Math.abs(wrapDeg(this.degs[this.degs.length - 1]! - toDeg(pose.theta)));
+    if (Math.hypot(pose.x - finalPt.x, pose.y - finalPt.y) <= o.finalRadiusMm && this.v < DONE_SPEED_MMPS && lockErr <= o.angleLockDeg) {
+      this.trail.push({ x: pose.x, y: pose.y });
+      return { pose: { ...pose }, done: true, timedOut: false };
+    }
     const proj = this.project(pose);
     const rem = this.L - this.s + Math.hypot(pose.x - proj.x, pose.y - proj.y);
     const tgt = this.at(Math.min(this.s + r.lookahead, this.L));
@@ -86,10 +96,7 @@ export class DriveFollower {
     const next = { x, y, theta };
     this.trail.push({ x, y });
 
-    const finalPt = this.pts[this.pts.length - 1]!;
-    const lockErr = Math.abs(wrapDeg(this.degs[this.degs.length - 1]! - toDeg(theta)));
     const timedOut = this.elapsed >= o.timeoutMs;
-    const done = timedOut || (Math.hypot(x - finalPt.x, y - finalPt.y) <= o.finalRadiusMm && lockErr <= o.angleLockDeg);
-    return { pose: next, done, timedOut };
+    return { pose: next, done: timedOut, timedOut };
   }
 }
