@@ -113,7 +113,7 @@ describe("corrupt storage", () => {
   it("saveAuto preserves invalid sibling entries", () => {
     const st = mem({ [KEYS.autos]: JSON.stringify({ bad: { foo: 1 } }) });
     saveAuto(st, tipOnce());
-    expect(JSON.parse(st.m[KEYS.autos]).bad).toEqual({ foo: 1 });
+    expect(JSON.parse(st.m[KEYS.autos]!).bad).toEqual({ foo: 1 });
   });
   it("autos that is valid JSON but not an object lists nothing", () => {
     for (const raw of ["[]", "null", "5", '"x"']) expect(listAutos(mem({ [KEYS.autos]: raw }))).toEqual([]);
