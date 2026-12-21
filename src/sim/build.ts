@@ -1,0 +1,175 @@
+import type { Pose, Project, Step } from "../model/types";
+import { findCycles, resolveDeps } from "../model/deps";
+import { obbCorners, toDeg, type Vec } from "../field/geom";
+import { PickAction, SimAction, SimSet, WaitSim, type SimCtx } from "./scheduler";
+import { DriveFollower } from "./follower";
+import type { World } from "./world";
+
+/** One stage of an action; `t0` is the tick the stage started. Returns true when the stage is done. */
+type Phase = (ctx: SimCtx, t0: number) => boolean;
+
+/** Runs phases in order; a finished phase hands over in the same tick, like a Java KActionSet sequence. */
+class Seq extends SimAction {
+  private i = 0;
+  private t0 = -1;
+  constructor(id: string, private phases: Phase[]) { super(id); }
+  protected update(ctx: SimCtx): boolean {
+    while (this.i < this.phases.length) {
+      if (this.t0 < 0) this.t0 = ctx.t;
+      if (!this.phases[this.i]!(ctx, this.t0)) return false;
+      this.i++;
+      this.t0 = -1;
+    }
+    return true;
+  }
+}
+
+const DEFAULT_INTAKE_POSE: Record<1 | 2, Pose> = { 1: { x: 1200.15, y: 430, deg: 90 }, 2: { x: 463.5, y: 2400.3, deg: 0 } };
+type Wp = { x: number; y: number; deg: number };
+type DriveOpts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; straight?: boolean };
+
+export interface Built {
+  main: SimSet;
+  forcePark: SimAction;
+  actions: SimAction[];           // every step and generated action with a span (not branch sets or main)
+  picks: PickAction[];
+  driveStarts: Map<string, Pose>;
+  trails: Map<string, Vec[]>;
+  timedOut: Set<string>;
+  intakeId: () => string;         // ponytail: last-started intake owns collect events; per-side owners if two intakes overlap
+}
+
+export function build(p: Project, world: World, force: Record<string, "a" | "b"> = {}): Built {
+  const { robot, field } = p;
+  const actions: SimAction[] = [], picks: PickAction[] = [];
+  const driveStarts = new Map<string, Pose>(), trails = new Map<string, Vec[]>(), timedOut = new Set<string>();
+  let intakeId = "";
+  const reg = <T extends SimAction>(a: T): T => { actions.push(a); return a; };
+
+  /** A follower phase built from the world pose when the phase starts; `clamp` may correct the pose after each step. */
+  const drive = (id: string, wps: () => Wp[], o: DriveOpts, flagTimeout = true, clamp?: () => void): Phase => {
+    let f: DriveFollower | undefined;
+    return ctx => {
+      if (!f) {
+        f = new DriveFollower(world.pose, wps(), robot, o);
+        if (!driveStarts.has(id)) {
+          driveStarts.set(id, { x: world.pose.x, y: world.pose.y, deg: toDeg(world.pose.theta) });
+          trails.set(id, []);
+        }
+      }
+      const r = f.step(world.pose, ctx.dt);
+      world.pose = r.pose;
+      clamp?.();
+      trails.get(id)!.push({ x: world.pose.x, y: world.pose.y });
+      if (r.timedOut && flagTimeout) timedOut.add(id);
+      return r.done;
+    };
+  };
+  const wait = (ms: number): Phase => (ctx, t0) => ctx.t - t0 >= ms;
+
+  function flower(s: Extract<Step, { kind: "flower" }>): Phase[] {
+    const n = s.params.flower, ip = s.params.intakePose ?? DEFAULT_INTAKE_POSE[n];
+    const fp = field.flowers.find(f => f.id === n)!.p, size = field.size;
+    // Inward normal of the wall the flower sits on, and the flower's front face distance from that wall.
+    const walls = [
+      { d: fp.x, n: { x: 1, y: 0 }, off: (v: Vec) => v.x },
+      { d: size - fp.x, n: { x: -1, y: 0 }, off: (v: Vec) => size - v.x },
+      { d: fp.y, n: { x: 0, y: 1 }, off: (v: Vec) => v.y },
+      { d: size - fp.y, n: { x: 0, y: -1 }, off: (v: Vec) => size - v.y },
+    ];
+    const wall = walls.reduce((a, b) => (b.d < a.d ? b : a));
+    const face = wall.d + field.flowerSize / 2;
+    // The real straight move stalls against the flower: keep the footprint from passing its front face.
+    const stall = () => {
+      const { x, y, theta } = world.pose;
+      const gap = face - Math.min(...obbCorners(x, y, toDeg(theta), robot.length, robot.width).map(wall.off));
+      if (gap > 0) world.pose = { x: x + gap * wall.n.x, y: y + gap * wall.n.y, theta };
+    };
+    const back = () => {
+      const { x, y, theta } = world.pose;
+      return [{ x: x - 300 * Math.cos(theta), y: y - 300 * Math.sin(theta), deg: toDeg(theta) }];
+    };
+    return [
+      drive(s.id, () => [{ x: ip.x, y: ip.y + 100, deg: ip.deg }, ip], { finalRadiusMm: 75, angleLockDeg: 15, timeoutMs: 5000 }),
+      drive(s.id, back, { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 1000, straight: true }, false, stall),
+      wait(s.params.intakeTimeMs),
+      ctx => { world.takeFlower(ctx.t, s.id, n); return true; },
+    ];
+  }
+
+  function buildList(list: Step[], gate: SimAction | null): SimAction[] {
+    const deps = resolveDeps(list), cyc = findCycles(list);
+    const byId = new Map<string, SimAction>(), stops = new Map<SimAction, string>(), out: SimAction[] = [];
+    for (const s of list) {
+      const a = buildStep(s);
+      if (cyc.has(s.id)) a.disabled = true;
+      byId.set(s.id, a);
+      out.push(a);
+      if (s.kind === "intake" && s.params.stopAfter && list.some(x => x.id === s.params.stopAfter)) {
+        const sides = sidesOf(s.params.side);
+        const stop = reg(new Seq(`${s.id}:stop`, [ctx => {
+          if (!a.done) { a.done = true; a.endT = ctx.t; }
+          sides.forEach(x => world.intakeRunning.delete(x));
+          return true;
+        }]));
+        stops.set(stop, s.params.stopAfter);
+        out.push(stop);
+      }
+    }
+    for (const s of list) {
+      const a = byId.get(s.id)!;
+      a.deps = deps.get(s.id)!.map(id => byId.get(id)!);
+      if (gate && a.deps.length === 0) a.deps = [gate];
+    }
+    for (const [stop, id] of stops) stop.deps = [byId.get(id)!];
+    return out;
+  }
+
+  const sidesOf = (side: "front" | "back" | "both"): ("front" | "back")[] => (side === "both" ? ["front", "back"] : [side]);
+
+  function buildStep(s: Step): SimAction {
+    switch (s.kind) {
+      case "drive":
+        return reg(new Seq(s.id, [drive(s.id, () => s.params.waypoints, {
+          finalRadiusMm: s.params.finalRadiusMm, angleLockDeg: s.params.angleLockDeg, timeoutMs: s.params.timeoutMs ?? 15000,
+        })]));
+      case "shoot": {
+        const gate = Math.min(s.params.gateMs ?? robot.shotGateMs, s.params.readyTimeoutMs ?? 1000);
+        const total = gate + (s.params.shootTimeMs ?? 1200);
+        let cell: "A" | "B" | undefined;
+        return reg(new Seq(s.id, [(ctx, t0) => {
+          cell ??= world.resolveTarget(s.params.target);
+          if (ctx.t - t0 < total) return false;
+          world.shoot(ctx.t, s.id, cell);
+          return true;
+        }]));
+      }
+      case "intake": {
+        const sides = sidesOf(s.params.side), ms = s.params.timeMs;
+        return reg(new Seq(s.id, [(ctx, t0) => {
+          if (ctx.t === t0) { sides.forEach(x => world.intakeRunning.add(x)); intakeId = s.id; }
+          if (ms === undefined || ctx.t - t0 < ms) return false;
+          sides.forEach(x => world.intakeRunning.delete(x));
+          return true;
+        }]));
+      }
+      case "flower": return reg(new Seq(s.id, flower(s)));
+      case "wait": return reg(new WaitSim(s.id, s.params.ms));
+      case "arm": return reg(new WaitSim(s.id, (s.params.waitBeforeMs ?? 0) + robot.servoMs + (s.params.waitAfterMs ?? 0)));
+      case "section": return reg(new SimSet(s.id, buildList(s.children, null)));
+      case "pickByHive":
+      case "pickBySide": {
+        const pick = reg(new PickAction(s.id, () => force[s.id] ?? s.params.force ?? (
+          s.kind === "pickByHive" ? (world.hive.up === s.params.cell ? "a" : "b") : (world.pose.y < field.size / 2 ? "a" : "b")),
+          new SimSet(`${s.id}:a`, buildList(s.branches.a, null)), new SimSet(`${s.id}:b`, buildList(s.branches.b, null))));
+        picks.push(pick);
+        return pick;
+      }
+    }
+  }
+
+  const delay = reg(new WaitSim("delayBeforeStart", p.startDelayMs));
+  const main = new SimSet("main", [delay, ...buildList(p.steps, delay)]);
+  const forcePark = reg(new Seq("forcePark", [drive("forcePark", () => [p.park], { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 3000 })]));
+  return { main, forcePark, actions, picks, driveStarts, trails, timedOut, intakeId: () => intakeId };
+}

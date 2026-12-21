@@ -1,0 +1,60 @@
+import type { Pose, Project } from "../model/types";
+import { toDeg, wrapDeg, type Vec } from "../field/geom";
+import { build } from "./build";
+import { World, type SimEvent } from "./world";
+
+export interface Frame { t: number; x: number; y: number; deg: number; held: number; up: "A" | "B"; count: number; tips: number }
+/** `start` is −1 for a disabled step that never started (then `disabled: true`, `end: null`). */
+export interface Span { stepId: string; start: number; end: number | null; timedOut?: boolean; cut?: boolean; disabled?: boolean }
+export interface SimResult {
+  frames: Frame[];                      // one per tick, t = 0, 20, …, 30000
+  spans: Map<string, Span>;             // every step and generated id that started, plus disabled steps
+  events: SimEvent[];
+  driveStarts: Map<string, Pose>;       // drive and flower step id (and forcePark) → pose where its path starts (deg)
+  trails: Map<string, Vec[]>;           // drive and flower step id (and forcePark) → driven points
+  chosen: Map<string, "a" | "b">;       // branch step id → chosen side
+  mainDoneT: number | null; forceParkT: number; score: ReturnType<World["score"]>;
+}
+
+const TICK_MS = 20, END_MS = 30000;
+
+export function simulate(p: Project, opts: { force?: Record<string, "a" | "b"> } = {}): SimResult {
+  const world = new World(p);
+  const b = build(p, world, opts.force);
+  const forceParkT = END_MS - p.forceParkMsLeft;
+  const frames: Frame[] = [];
+  const cut = new Set<string>();
+  let parking = false;
+
+  for (let t = 0; t <= END_MS; t += TICK_MS) {
+    const ctx = { t, dt: TICK_MS };
+    if (t < forceParkT) b.main.tick(ctx);
+    else {
+      if (!parking) {
+        parking = true;
+        for (const a of b.actions) if (a.started && !a.done) cut.add(a.id);
+        world.intakeRunning.clear();
+      }
+      b.forcePark.tick(ctx);
+    }
+    world.collect(t, b.intakeId());
+    const { x, y, theta } = world.pose, h = world.hive;
+    frames.push({ t, x, y, deg: wrapDeg(toDeg(theta)), held: world.held, up: h.up, count: h.count, tips: h.tips });
+  }
+
+  const spans = new Map<string, Span>();
+  for (const a of b.actions) {
+    if (a.started) {
+      const span: Span = { stepId: a.id, start: a.startT, end: a.done ? a.endT : cut.has(a.id) ? forceParkT : null };
+      if (b.timedOut.has(a.id)) span.timedOut = true;
+      if (cut.has(a.id)) span.cut = true;
+      spans.set(a.id, span);
+    } else if (a.disabled) spans.set(a.id, { stepId: a.id, start: -1, end: null, disabled: true });
+  }
+
+  return {
+    frames, spans, events: world.events, driveStarts: b.driveStarts, trails: b.trails,
+    chosen: new Map(b.picks.filter(k => k.chosen).map(k => [k.id, k.chosen!])),
+    mainDoneT: b.main.done ? b.main.endT : null, forceParkT, score: world.score(),
+  };
+}

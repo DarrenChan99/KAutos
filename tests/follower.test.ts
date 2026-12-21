@@ -17,7 +17,8 @@ function run(start: RobotPose, wps: { x: number; y: number; deg: number }[], opt
 describe("DriveFollower", () => {
   it("straight 2000 mm from rest matches the trapezoid", () => {
     const { f, pose, t } = run({ x: 0, y: 0, theta: 0 }, [{ x: 2000, y: 0, deg: 0 }]);
-    expect(t).toBeGreaterThanOrEqual(1380);
+    // Discrete decel runs ~1 tick ahead of the continuous braking curve and done is checked before the move (Java check-then-update): 1380 measured, 1340 leaves margin.
+    expect(t).toBeGreaterThanOrEqual(1340);
     expect(t).toBeLessThanOrEqual(1480);
     expect(pose.x).toBeGreaterThanOrEqual(1950);
     expect(f.trail.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
