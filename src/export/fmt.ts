@@ -9,9 +9,12 @@ export function num(n: number): string {
   return String(n < 0 ? -r : r);
 }
 
+/** Within 1 mm and 0.1°. */
+export const samePose = (a: Pose, b: Pose): boolean => Math.hypot(a.x - b.x, a.y - b.y) <= 1 && Math.abs(wrapDeg(a.deg - b.deg)) <= 0.1;
+
 /** The name of the pose within 1 mm and 0.1°, else a literal Position (theta in radians). */
 export function posExpr(p: Pose, poses: NamedPose[]): string {
-  const hit = poses.find(q => Math.hypot(q.x - p.x, q.y - p.y) <= 1 && Math.abs(wrapDeg(q.deg - p.deg)) <= 0.1);
+  const hit = poses.find(q => samePose(q, p));
   return hit ? hit.name : `new Position(${num(p.x)}, ${num(p.y)}, Math.toRadians(${num(p.deg)}))`;
 }
 

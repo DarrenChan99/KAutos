@@ -2,6 +2,19 @@
 // stopEverythingButDrive() are the code of the real TwoTipSoloAuto.java with the set renamed to `auto` and the KLog tag
 // set to the class name (strategy-specific comments dropped).
 
+/**
+ * lowerCamel names the OpMode declares or inherits (fields, runOpMode locals, KOpMode members). Step names must avoid
+ * them; a test checks every declaration in the template is listed here.
+ */
+export const TEMPLATE_IDENTIFIERS = [
+  "auto", "driveTrain", "shooter", "intake", "stopper", "turret", "flowerMech", "turretAutoAlign", "ballVision", "shooterRun",
+  "ballDetector", "imuModule", "delayBeforeStart", "forcePark", "setAutoDelayAction", "matchTimer", "forceParking",
+  "loopTimer", "loopMs", "timeToPark",
+  "opModeUtilities", "odoExecutorService", "telemetry", "hardwareMap", "gamepad1", "gamepad2", "allianceColor",
+];
+/** UPPER_SNAKE fields of the template; pose names must avoid them (the system poses are emitted from the project). */
+export const TEMPLATE_CONSTANTS = ["AUTO_LENGTH_MS", "USE_LIMELIGHT", "FORCE_PARK_MS_LEFT", "ROBOT_START_POS", "PARK_POSITION"];
+
 const IMPORTS_BEFORE_PICK_BY_SIDE = `package org.firstinspires.ftc.teamcode.kalipsorobotics.biobuzz;
 
 import com.acmerobotics.dashboard.config.Config;

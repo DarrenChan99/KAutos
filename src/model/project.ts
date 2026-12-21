@@ -1,12 +1,12 @@
 import { DEFAULT_FIELD, DEFAULT_POSES } from "../field/field";
 import { DEFAULT_ROBOT } from "../field/robot";
 import type { Project, Step, StepKind } from "./types";
+import { TEMPLATE_CONSTANTS, TEMPLATE_IDENTIFIERS } from "../export/template";
 
 const PALETTE = ["#C7B8FF", "#5FE0CF", "#FFC94D", "#FF8FC1", "#FFAD7A", "#E4EE7A", "#F59BFF", "#D3DAE6"];
 
 const JAVA_KEYWORDS = "abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null var record yield".split(" ");
-const OPMODE_FIELDS = "driveTrain shooter intake stopper turret flowerMech turretAutoAlign ballVision shooterRun opModeUtilities auto delayBeforeStart forcePark setAutoDelayAction matchTimer forceParking telemetry hardwareMap gamepad1 gamepad2 allianceColor imuModule".split(" ");
-const RESERVED = new Set([...JAVA_KEYWORDS, ...OPMODE_FIELDS]);
+const RESERVED = new Set([...JAVA_KEYWORDS, ...TEMPLATE_IDENTIFIERS]);
 
 type Hit = { step: Step; list: Step[]; parent: Step | null };
 type Branch = "a" | "b" | null;
@@ -65,16 +65,32 @@ export function newStep(p: Project, kind: StepKind): Step {
   }
 }
 
+/** Java identifiers the exporter declares for a step besides its own name (each set var also names a build<Cap> method). */
+export function generatedNames(s: Step): string[] {
+  if (s.kind === "intake" && s.params.stopAfter) return [`${s.name}Stop`];
+  if (s.kind === "pickByHive") return [`${s.name}Up`, `${s.name}Down`];
+  if (s.kind === "pickBySide") return [`${s.name}Low`, `${s.name}High`];
+  return [];
+}
+
 export function validateStepName(p: Project, id: string, name: string): string | null {
   if (!/^[a-z][A-Za-z0-9]*$/.test(name)) return "Use lowerCamel letters and digits, starting with a lowercase letter";
   if (RESERVED.has(name)) return `"${name}" is reserved`;
-  if (allSteps(p).some(s => s.id !== id && s.name === name)) return `"${name}" is already used`;
-  return null;
+  const all = allSteps(p), self = all.find(s => s.id === id);
+  if (all.some(s => s.id !== id && s.name === name)) return `"${name}" is already used`;
+  // build<Cap(x)> is injective on lowerCamel x, so unique identifiers also mean unique builder methods.
+  const taken = new Map(all.filter(s => s.id !== id).flatMap(s => generatedNames(s).map(g => [g, s.name] as const)));
+  if (taken.has(name)) return `"${name}" is the generated name of step "${taken.get(name)}"`;
+  const mine = self ? generatedNames({ ...self, name }) : [];
+  const names = new Set(all.filter(s => s.id !== id).flatMap(s => [s.name, ...generatedNames(s)]));
+  const hit = mine.find(g => names.has(g) || RESERVED.has(g));
+  return hit ? `"${name}" would generate "${hit}", which is already used` : null;
 }
 
 export function validatePoseName(name: string): string | null {
   if (!/^[A-Z][A-Z0-9_]*$/.test(name)) return "Use UPPER_SNAKE_CASE, starting with a letter";
   if (name === "ROBOT_START_POS" || name === "PARK_POSITION") return `"${name}" is a system pose`;
+  if (TEMPLATE_CONSTANTS.includes(name)) return `"${name}" is reserved`;
   return null;
 }
 

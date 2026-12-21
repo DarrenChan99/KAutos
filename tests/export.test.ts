@@ -1,8 +1,10 @@
 import { errorHeader, exportOpMode, exportSection, num, posExpr } from "../src/export/java";
-import { insertStep, newProject, newStep, walk } from "../src/model/project";
+import { insertStep, newProject, newStep, updateStep, walk } from "../src/model/project";
 import type { Project } from "../src/model/types";
 import { DEFAULT_POSES } from "../src/field/field";
-import { branchAfterTip, tipOnce } from "./fixtures/projects";
+import { branchAfterTip, nested, tipOnce } from "./fixtures/projects";
+import { simulate } from "../src/sim/simulate";
+import { TEMPLATE_IDENTIFIERS } from "../src/export/template";
 
 const nameOf = (p: Project, kind: string, nth = 0) => {
   const hits: string[] = [];
@@ -115,6 +117,71 @@ describe("exportOpMode", () => {
     expect(java.startsWith(errorHeader(2) + "\n")).toBe(true);
     expect(errorHeader(2)).toBe("// KAutos: 2 errors, see checks before running");
     expect(java).toContain("first.setDisabled(true);");
+  });
+});
+
+describe("exportOpMode: fix round 1", () => {
+  it("golden OpMode: Nested (sections, both branch kinds, a cycle)", async () => {
+    const java = exportOpMode(nested());
+    await expect(java).toMatchFileSnapshot("./__golden__/Nested.java");
+    // entry steps of a section or branch have no deps of their own
+    for (const [method, entry] of [["buildTrip", "tripWait"], ["buildHiveUp", "hiveUpWait"], ["buildHiveDown", "hiveDownWait"],
+      ["buildSideLow", "lowWait"], ["buildSideHigh", "highWait"]] as const) {
+      const body = methodBody(java, method);
+      expect(body).toContain(`.addAction(${entry});`);
+      expect(body).not.toContain(`${entry}.setDependentActions`);
+    }
+    expect(methodBody(java, "buildTrip")).toContain("tripDrive.setDependentActions(tripWait);");
+    expect(methodBody(java, "buildTrip")).toContain("new PickByHiveAction(Cell.A, buildHiveUp(), buildHiveDown())");
+    expect(java).toContain("KActionSet trip = buildTrip();\n        trip.setDependentActions(shoot1);\n        auto.addAction(trip);");
+    expect(java).toContain("new PickBySideAction(buildSideLow(), buildSideHigh())");
+    expect(java).toContain("side.setDependentActions(trip);");
+    expect(java).toContain("cycA.setDisabled(true);");
+    expect(java).toContain("cycB.setDisabled(true);");
+    expect(java.startsWith("// KAutos: 2 errors")).toBe(true);
+    expect(java.split("{").length).toBe(java.split("}").length);
+  });
+
+  it("every identifier the template declares is reserved for step names", () => {
+    const java = exportOpMode(newProject("Empty"));
+    const declared = [...java.matchAll(/^\s+(?:public |static |final |private )*[A-Z][\w.]*(?:<[^>]*>)? (\w+)(?: =|;)/gm)].map(m => m[1]!)
+      .filter(n => /^[a-z]/.test(n));
+    expect(declared.length).toBeGreaterThan(10);
+    for (const n of declared) expect(TEMPLATE_IDENTIFIERS).toContain(n);
+  });
+
+  it("throws on duplicate Java identifiers", () => {
+    let p = tipOnce();
+    const intake = p.steps[2]!;
+    p = insertStep(p, null, null, 99, { ...newStep(p, "wait"), name: `${intake.name}Stop` });
+    expect(() => exportOpMode(p)).toThrow(/duplicate Java identifier "intake1Stop"/);
+  });
+
+  it("drive timeout has a 1000 ms floor; longer drives use 1.5x the sim", () => {
+    let p = newProject("Short");
+    const d = newStep(p, "drive") as Extract<ReturnType<typeof newStep>, { kind: "drive" }>;
+    d.params.waypoints = [{ x: p.start.x + 40, y: p.start.y, deg: 0 }];
+    p = insertStep(p, null, null, 0, d);
+    const sim = simulate(p), span = sim.spans.get(d.id)!;
+    expect(Math.ceil((span.end! - span.start) * 1.5 / 100) * 100).toBeLessThan(1000);
+    expect(exportOpMode(p, sim)).toContain(`${d.name}.setMaxTimeOutMS(1000);`);
+
+    const q = nested(), qs = simulate(q);
+    let id = ""; walk(q.steps, s => { if (s.name === "tripDrive") id = s.id; });
+    const sp = qs.spans.get(id)!, want = Math.max(1000, Math.ceil((sp.end! - sp.start) * 1.5 / 100) * 100);
+    expect(want).toBeGreaterThan(1000);
+    expect(exportOpMode(q, qs)).toContain(`tripDrive.setMaxTimeOutMS(${want});`);
+  });
+
+  it("a pose tag no longer matching the waypoint writes the literal coordinates", () => {
+    const base = tipOnce(), p = updateStep(base, base.steps[1]!.id, s => {
+      if (s.kind !== "drive") return s;
+      return { ...s, params: { ...s.params, waypoints: [{ x: 400, y: 3300, deg: 10, pose: "GARDEN_POS" }] } };
+    });
+    const java = exportOpMode(p);
+    expect(java).toContain("drive1.addPosition(400, 3300, 10);");
+    expect(java).not.toContain("addPosition(GARDEN_POS)");
+    expect(java).not.toContain("Position GARDEN_POS");
   });
 });
 

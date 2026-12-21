@@ -1,4 +1,4 @@
-import { newProject, newStep, validateStepName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
+import { newProject, newStep, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
 import { resolveDeps, findCycles } from "../src/model/deps";
 import { History } from "../src/model/history";
 import type { Step } from "../src/model/types";
@@ -120,4 +120,32 @@ test("moveStep across lists drops cross-list references", () => {
   // same-list move keeps everything
   const s = moveStep(p, "m", null, null, 0);
   expect((findStep(s, "m")!.step as any).after).toEqual({ mode: "custom", ids: ["a", "b"] });
+});
+
+test("validateStepName rejects names that clash with generated Java names", () => {
+  let p = newProject();
+  const intake: Step = { id: "in", name: "grab", kind: "intake", after: { mode: "prev" }, params: { side: "back", stopAfter: "w" } };
+  const pick: Step = { id: "pk", name: "pick", kind: "pickByHive", after: { mode: "prev" }, params: { cell: "A" }, branches: { a: [], b: [] } };
+  const side: Step = { id: "sd", name: "side", kind: "pickBySide", after: { mode: "prev" }, params: {}, branches: { a: [], b: [] } };
+  for (const s of [wait("w", { mode: "prev" }), intake, pick, side]) p = insertStep(p, null, null, 99, s);
+  // a new name equal to a generated one
+  for (const n of ["grabStop", "pickUp", "pickDown", "sideLow", "sideHigh"]) expect(validateStepName(p, "w", n)).not.toBeNull();
+  expect(validateStepName(p, "w", "pickLow")).toBeNull(); // pickByHive generates Up/Down only
+  // renaming an intake / pick so its generated names hit an existing step
+  expect(validateStepName(p, "in", "w")).not.toBeNull();          // plain clash
+  p = insertStep(p, null, null, 99, wait("tripStop", { mode: "none" }));
+  p = insertStep(p, null, null, 99, wait("tripUp", { mode: "none" }));
+  expect(validateStepName(p, "in", "trip")).not.toBeNull();       // grab → trip makes tripStop
+  expect(validateStepName(p, "pk", "trip")).not.toBeNull();       // pick → trip makes tripUp / buildTripUp
+  expect(validateStepName(p, "sd", "trip")).toBeNull();           // tripLow / tripHigh are free
+});
+
+test("generated and template names are reserved", () => {
+  const p = newProject(), s = newStep(p, "wait");
+  for (const n of ["loopTimer", "loopMs", "timeToPark", "ballDetector", "imuModule", "odoExecutorService"]) expect(validateStepName(p, s.id, n)).not.toBeNull();
+});
+
+test("validatePoseName rejects template fields", () => {
+  for (const n of ["AUTO_LENGTH_MS", "USE_LIMELIGHT", "FORCE_PARK_MS_LEFT", "ROBOT_START_POS", "PARK_POSITION"]) expect(validatePoseName(n)).not.toBeNull();
+  expect(validatePoseName("GARDEN_POS")).toBeNull();
 });

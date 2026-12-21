@@ -3,15 +3,21 @@ import { findCycles, resolveDeps } from "../model/deps";
 import { findStep } from "../model/project";
 import { simulate, type SimResult } from "../sim/simulate";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
-import { cap, num, posExpr } from "./fmt";
-import { classHead, classTail, imports, initMethods, runOpModeHead, runOpModeTail } from "./template";
+import { cap, num, posExpr, samePose } from "./fmt";
+import { classHead, classTail, imports, initMethods, runOpModeHead, runOpModeTail, TEMPLATE_IDENTIFIERS } from "./template";
 
 export { num, posExpr } from "./fmt";
 
 const SYSTEM = ["ROBOT_START_POS", "PARK_POSITION"];
 const IND = "        ";
 
-interface Ctx { p: Project; sim: SimResult; poses: NamedPose[]; builders: string[]; pickBySide: boolean }
+interface Ctx { p: Project; sim: SimResult; poses: NamedPose[]; builders: string[]; pickBySide: boolean; declared: Set<string> }
+
+/** Record a Java identifier; two declarations of one name (or a builder method twice) would not compile. */
+function declare(ctx: Ctx, id: string): void {
+  if (ctx.declared.has(id)) throw new Error(`KAutos export: duplicate Java identifier "${id}"; rename the step that uses it`);
+  ctx.declared.add(id);
+}
 
 export function errorHeader(n: number): string {
   return `// KAutos: ${n} errors, see checks before running`;
@@ -22,7 +28,7 @@ function context(p: Project, sim?: SimResult): Ctx {
     { name: "ROBOT_START_POS", ...p.start }, { name: "PARK_POSITION", ...p.park },
     ...p.poses.filter(q => !SYSTEM.includes(q.name)),
   ];
-  return { p, sim: sim ?? simulate(p), poses, builders: [], pickBySide: false };
+  return { p, sim: sim ?? simulate(p), poses, builders: [], pickBySide: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
 }
 
 /** Every step list in the project: the top level, section children and branch lists. */
@@ -52,16 +58,17 @@ function planStart(ctx: Ctx, s: Step & { params: { planStart?: Pose } }, lastEnd
 /** `new` through the setters for one step (not deps, not addAction). Returns the lines and the drive end, if any. */
 function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; end?: Pose | null } {
   const v = s.name, named = `${v}.setName("${v}");`;
+  declare(ctx, v);
   switch (s.kind) {
     case "drive": {
       const q = s.params, { start, note } = planStart(ctx, s, lastEnd), ms = simMs(ctx, s.id);
       const timeout = q.timeoutMs !== undefined ? `${num(q.timeoutMs)});`
-        : ms !== null ? `${Math.ceil(ms * 1.5 / 100) * 100});` : "15000); // not reached in the sim";
+        : ms !== null ? `${Math.max(1000, Math.ceil(ms * 1.5 / 100) * 100)});` : "15000); // not reached in the sim";
       const lines = [
         `IPurePursuitAction ${v} = new ${q.follower === "legacy" ? "PurePursuitAction" : "AdaptivePurePursuitAction"}(driveTrain);`,
         named,
         `${v}.setPlanStartPosition(${posExpr(start, ctx.poses)});${note}`,
-        ...q.waypoints.map(w => w.pose && ctx.poses.some(n => n.name === w.pose)
+        ...q.waypoints.map(w => ctx.poses.some(n => n.name === w.pose && samePose(n, w)) // a stale tag loses to the coordinates
           ? `${v}.addPosition(${w.pose});`
           : `${v}.addPosition(${num(w.x)}, ${num(w.y)}, ${num(w.deg)});`),
         `${v}.setMaxTimeOutMS(${timeout}`,
@@ -103,6 +110,7 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
       return { lines: [`KServoAutoAction ${v} = new KServoAutoAction(flowerMech.getServo(), FlowerMech.${q.pos}_POS${waits});`, named] };
     }
     case "section": {
+      declare(ctx, `build${cap(v)}`);
       const slot = ctx.builders.push("") - 1;
       const { lines, end } = listLines(ctx, s.children, v, false, lastEnd);
       ctx.builders[slot] = builder(`build${cap(v)}`, v, lines, s.params.description);
@@ -113,6 +121,8 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
       // Both branches plan from where the robot is before the pick; afterwards, assume branch a's end.
       const [a, b] = (["a", "b"] as const).map((k, i) => {
         const set = v + branchNames(s)[i];
+        declare(ctx, set);
+        declare(ctx, `build${cap(set)}`);
         const slot = ctx.builders.push("") - 1;
         const r = listLines(ctx, s.branches[k], set, false, lastEnd);
         ctx.builders[slot] = builder(`build${cap(set)}`, set, r.lines);
@@ -157,6 +167,7 @@ function listLines(ctx: Ctx, list: Step[], set: string, top: boolean, lastEnd: P
     declared.add(s.id);
     for (const st of stops.filter(x => declared.has(x.id) && declared.has(x.params.stopAfter!) && !declared.has(`${x.id}:stop`))) {
       const v = `${st.name}Stop`;
+      declare(ctx, v);
       out.push("", `IntakeStop ${v} = new IntakeStop(${st.name});`, `${v}.setName("${v}");`,
         `${v}.setDependentActions(${name(st.params.stopAfter!)});`, `${set}.addAction(${v});`);
       declared.add(`${st.id}:stop`);

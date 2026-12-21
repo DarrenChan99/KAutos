@@ -1,4 +1,4 @@
-import { insertStep, newProject, newStep } from "../../src/model/project";
+import { insertStep, newProject, newStep, updateStep } from "../../src/model/project";
 import type { Project, Step, StepKind } from "../../src/model/types";
 import { DEFAULT_POSES } from "../../src/field/field";
 
@@ -39,4 +39,26 @@ export function branchAfterTip(): Project {
   [p] = add(p, "wait", s => { s.name = "upWait"; s.params.ms = 100; s.after = { mode: "none" }; }, pick.id, "a");
   [p] = add(p, "wait", s => { s.name = "downWait"; s.params.ms = 100; s.after = { mode: "none" }; }, pick.id, "b");
   return p;
+}
+
+/**
+ * shoot1 → section `trip` [tripWait (entry), tripDrive, pickByHive `hive` (hiveUp | hiveDown)] →
+ * pickBySide `side` (lowWait | highWait), plus two top-level waits that depend on each other.
+ */
+export function nested(): Project {
+  let p = newProject("Nested"), trip: Step, hive: Step, side: Step, cycA: Step;
+  [p] = add(p, "shoot", s => { s.params.target = "A"; });
+  [p, trip] = add(p, "section", s => { s.name = "trip"; s.params.description = "Drive out and check the Hive"; });
+  [p] = add(p, "wait", s => { s.name = "tripWait"; s.params.ms = 200; }, trip.id);
+  [p] = add(p, "drive", s => { s.name = "tripDrive"; s.params.waypoints = [{ x: 700, y: 2600, deg: 0 }]; }, trip.id);
+  [p, hive] = add(p, "pickByHive", s => { s.name = "hive"; }, trip.id);
+  [p] = add(p, "wait", s => { s.name = "hiveUpWait"; s.params.ms = 100; }, hive.id, "a");
+  [p] = add(p, "wait", s => { s.name = "hiveDownWait"; s.params.ms = 100; }, hive.id, "b");
+  [p, side] = add(p, "pickBySide", s => { s.name = "side"; });
+  [p] = add(p, "wait", s => { s.name = "lowWait"; s.params.ms = 100; }, side.id, "a");
+  [p] = add(p, "wait", s => { s.name = "highWait"; s.params.ms = 100; }, side.id, "b");
+  [p, cycA] = add(p, "wait", s => { s.name = "cycA"; });
+  [p] = add(p, "wait", s => { s.name = "cycB"; s.after = { mode: "custom", ids: [cycA.id] }; });
+  const cycB = p.steps[p.steps.length - 1]!;
+  return updateStep(p, cycA.id, s => ({ ...s, after: { mode: "custom", ids: [cycB.id] } }));
 }
