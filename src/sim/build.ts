@@ -89,18 +89,21 @@ export function build(p: Project, world: World, force: Record<string, "a" | "b">
       const { x, y, theta } = world.pose;
       return [{ x: x - 300 * Math.cos(theta), y: y - 300 * Math.sin(theta), deg: toDeg(theta) }];
     };
-    // Push-in = the intake dwell: arm DOWN, HOVER for its middle third (by elapsed time), DOWN again.
-    const pushIn: Phase = (ctx, t0) => {
-      const e = ctx.t - t0, ms = s.params.intakeTimeMs;
-      world.mech.arm = e >= ms / 3 && e < 2 * ms / 3 ? "HOVER" : "DOWN";
-      return e >= ms;
+    // FullFlowerAction runs the arm DOWN → HOVER → DOWN (one servoMs each) in parallel with the push-in drive,
+    // by time from push-in start; it keeps going through the dwell if the drive ends first.
+    let armT0 = -1;
+    const armTick = (ctx: SimCtx) => {
+      armT0 = armT0 < 0 ? ctx.t : armT0;
+      const e = ctx.t - armT0;
+      world.mech.arm = e >= robot.servoMs && e < 2 * robot.servoMs ? "HOVER" : "DOWN";
     };
+    const pushDrive = drive(s.id, back, { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 1000, straight: true }, false, stall);
     return [
-      () => { world.mech.back.down = world.mech.back.running = true; return true; },
+      () => { world.mech.back.down = world.mech.back.running = true; intakeId = s.id; return true; },
       drive(s.id, () => [{ x: ip.x, y: ip.y + 100, deg: ip.deg }, ip], { finalRadiusMm: 75, angleLockDeg: 15, timeoutMs: 5000 }),
-      drive(s.id, back, { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 1000, straight: true }, false, stall),
-      pushIn,
-      ctx => { world.takeFlower(ctx.t, s.id, n); world.mech.back.running = false; return true; },
+      (ctx, t0) => { armTick(ctx); return pushDrive(ctx, t0); },
+      (ctx, t0) => { armTick(ctx); return ctx.t - t0 >= s.params.intakeTimeMs; },
+      ctx => { world.takeFlower(ctx.t, s.id, n); world.mech.back.running = false; world.mech.arm = "DOWN"; return true; },
     ];
   }
 

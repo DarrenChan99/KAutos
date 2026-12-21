@@ -32,32 +32,31 @@ describe("mechanism state", () => {
     expect([after.back.down, after.back.running]).toEqual([true, false]);
   });
 
-  it("pivot timing", () => {
-    // lone Pivot back/down: 400 ms
-    let { p, steps } = withSteps(newProject(), ...startDown("back"));
-    let r = simulate(p), sp = r.spans.get(steps[0]!.id)!;
+  it("pivot down lasts pivotMs", () => {
+    const { p, steps } = withSteps(newProject(), ...startDown("back"));
+    const r = simulate(p), sp = r.spans.get(steps[0]!.id)!;
     expect(sp.end! - sp.start).toBe(400);
     expect(at(r.frames, sp.end! - 20).back.down).toBe(false);
     expect(at(r.frames, sp.end!).back.down).toBe(true);
+  });
 
-    // Pivot back/up with the arm DOWN: servo then pivot, arm ends UP
-    ({ p, steps } = withSteps(newProject(),
+  it("pivot up with the arm DOWN lifts the arm first: servoMs + pivotMs", () => {
+    const { p, steps } = withSteps(newProject(),
       ["arm", s => { s.params = { pos: "DOWN" }; }],
       ...startDown("back"),
-      ["pivot", s => { s.params = { side: "back", pos: "up" }; }]));
-    r = simulate(p);
-    sp = r.spans.get(steps[2]!.id)!;
+      ["pivot", s => { s.params = { side: "back", pos: "up" }; }]);
+    const r = simulate(p), sp = r.spans.get(steps[2]!.id)!;
     expect(sp.end! - sp.start).toBe(700);
     expect(at(r.frames, sp.start + 100).arm).toBe("DOWN");
     const end = at(r.frames, sp.end!);
     expect([end.arm, end.back.down]).toEqual(["UP", false]);
+  });
 
-    // Pivot front/up leaves a DOWN arm alone
-    ({ p, steps } = withSteps(newProject(),
+  it("front pivot up leaves a DOWN arm alone", () => {
+    const { p, steps } = withSteps(newProject(),
       ["arm", s => { s.params = { pos: "DOWN" }; }],
-      ["pivot", s => { s.params = { side: "front", pos: "up" }; }]));
-    r = simulate(p);
-    sp = r.spans.get(steps[1]!.id)!;
+      ["pivot", s => { s.params = { side: "front", pos: "up" }; }]);
+    const r = simulate(p), sp = r.spans.get(steps[1]!.id)!;
     expect(sp.end! - sp.start).toBe(400);
     expect(at(r.frames, sp.end!).arm).toBe("DOWN");
   });
@@ -69,13 +68,28 @@ describe("mechanism state", () => {
     expect(at(r.frames, sp.end!).arm).toBe("HOVER");
   });
 
-  it("flower leaves the arm down and the back pivot down, stopped, passing through HOVER", () => {
-    const { p, steps } = withSteps(newProject(), ["flower", s => { s.params.flower = 2; }]);
+  it("flower arm runs DOWN, HOVER (servoMs), DOWN in parallel with the push-in drive, not the dwell", () => {
+    const dwell = 2000;
+    const { p, steps } = withSteps(newProject(), ["flower", s => { s.params.flower = 2; s.params.intakeTimeMs = dwell; }]);
     const r = simulate(p), sp = r.spans.get(steps[0]!.id)!;
-    const during = r.frames.filter(f => f.t >= sp.start && f.t < sp.end!);
-    expect(during.some(f => f.arm === "HOVER")).toBe(true);
+    const during = r.frames.filter(f => f.t >= sp.start && f.t <= sp.end!);
+    const pushStart = during.find(f => f.arm !== "UP")!.t, hover = during.filter(f => f.arm === "HOVER");
+    expect(r.spans.get(steps[0]!.id)!.end! - dwell).toBeGreaterThan(hover[0]!.t); // HOVER begins before the dwell starts
+    expect(hover[0]!.t - pushStart).toBe(p.robot.servoMs);
+    expect(hover).toHaveLength(p.robot.servoMs / 20);
     expect(during.some(f => f.back.running)).toBe(true);
     const end = at(r.frames, sp.end!);
     expect([end.arm, end.back.down, end.back.running]).toEqual(["DOWN", true, false]);
+  });
+
+  it("a garden ball at the back mouth during a flower is collected by the flower step", () => {
+    const base = withSteps(newProject(), ["shoot", s => { s.params.target = "A"; }], ["flower", s => { s.params.flower = 2; }]);
+    const flowerId = base.steps[1]!.id;
+    const sp = simulate(base.p).spans.get(flowerId)!;
+    const f = at(simulate(base.p).frames, sp.end! - 20), th = f.deg * Math.PI / 180;
+    const k = -base.p.robot.mouthOffset;
+    const p = { ...base.p, field: { ...base.p.field, gardenBalls: [{ x: f.x + k * Math.cos(th), y: f.y + k * Math.sin(th) }] } };
+    const hit = simulate(p).events.filter(e => e.type === "collect");
+    expect(hit.map(e => e.stepId)).toEqual([flowerId]);
   });
 });
