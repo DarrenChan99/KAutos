@@ -5,6 +5,8 @@ import type { RobotPose } from "./follower";
 export interface Ball { id: string; x: number; y: number; source: "garden"; taken: boolean }
 export interface SimEvent { t: number; stepId: string; type: "shot" | "tip" | "collect" | "flower"; cell?: "A" | "B"; balls?: number; ballId?: string; wasted?: number }
 
+export interface Mech { front: { down: boolean; running: boolean }; back: { down: boolean; running: boolean }; arm: "UP" | "HOVER" | "DOWN" }
+
 const PRELOAD = 4;
 const TIP_POINTS = 20, LEAVE_POINTS = 3, PARK_POINTS = 5, WALL_TOUCH_MM = 10;
 
@@ -15,7 +17,7 @@ export class World {
   flowerBalls: Record<1 | 2 | 3 | 4, number> = { 1: 4, 2: 4, 3: 4, 4: 4 };
   hive: { up: "A" | "B"; count: number; tips: number } = { up: "A", count: 0, tips: 0 };
   events: SimEvent[] = [];
-  intakeRunning = new Set<"front" | "back">();
+  mech: Mech = { front: { down: false, running: false }, back: { down: false, running: false }, arm: "UP" };
 
   constructor(private p: Project) {
     this.pose = { x: p.start.x, y: p.start.y, theta: toRad(p.start.deg) };
@@ -26,7 +28,8 @@ export class World {
   collect(t: number, stepId: string): void {
     const r = this.p.robot, { x, y, theta } = this.pose;
     const hx = Math.cos(theta), hy = Math.sin(theta), w = r.mouthWidth / 2;
-    for (const side of this.intakeRunning) {
+    for (const side of ["front", "back"] as const) {
+      if (!this.mech[side].running) continue;
       const k = side === "front" ? r.mouthOffset : -r.mouthOffset, cx = x + k * hx, cy = y + k * hy;
       const a = { x: cx + hy * w, y: cy - hx * w }, b = { x: cx - hy * w, y: cy + hx * w };
       for (const ball of this.balls) {

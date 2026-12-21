@@ -11,6 +11,7 @@ export type Step =
   | Base & { kind: "shoot"; params: { target: "auto" | "A" | "B"; readyTimeoutMs?: number; shootTimeMs?: number; gateMs?: number } }
   | Base & { kind: "intake"; params: { side: "front" | "back" | "both"; stopAfter?: string; timeMs?: number } }
   | Base & { kind: "flower"; params: { flower: 1 | 2; intakeTimeMs: number; intakePose?: Pose; flowerSideOnly: boolean; planStart?: Pose } }
+  | Base & { kind: "pivot"; params: { side: "front" | "back"; pos: "up" | "down" } }
   | Base & { kind: "wait"; params: { ms: number } }
   | Base & { kind: "arm"; params: { pos: "UP" | "HOVER" | "DOWN"; waitBeforeMs?: number; waitAfterMs?: number } }
   | Base & { kind: "section"; params: { description?: string }; children: Step[] }

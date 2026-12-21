@@ -103,6 +103,10 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
         `${v}.getGoToFlower().setPlanStartPosition(${posExpr(start, ctx.poses)});${note}`,
       ] };
     }
+    case "pivot": {
+      const cls = s.params.pos === "down" ? "IntakeModuleLower" : "IntakeModuleRaise";
+      return { lines: [`${cls} ${v} = new ${cls}(intake.getModule(IntakeSide.${s.params.side.toUpperCase()}));`, named] };
+    }
     case "wait": return { lines: [`WaitAction ${v} = new WaitAction(${num(s.params.ms)});`, named] };
     case "arm": {
       const q = s.params, waits = q.waitBeforeMs !== undefined || q.waitAfterMs !== undefined

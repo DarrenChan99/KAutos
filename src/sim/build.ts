@@ -89,11 +89,18 @@ export function build(p: Project, world: World, force: Record<string, "a" | "b">
       const { x, y, theta } = world.pose;
       return [{ x: x - 300 * Math.cos(theta), y: y - 300 * Math.sin(theta), deg: toDeg(theta) }];
     };
+    // Push-in = the intake dwell: arm DOWN, HOVER for its middle third (by elapsed time), DOWN again.
+    const pushIn: Phase = (ctx, t0) => {
+      const e = ctx.t - t0, ms = s.params.intakeTimeMs;
+      world.mech.arm = e >= ms / 3 && e < 2 * ms / 3 ? "HOVER" : "DOWN";
+      return e >= ms;
+    };
     return [
+      () => { world.mech.back.down = world.mech.back.running = true; return true; },
       drive(s.id, () => [{ x: ip.x, y: ip.y + 100, deg: ip.deg }, ip], { finalRadiusMm: 75, angleLockDeg: 15, timeoutMs: 5000 }),
       drive(s.id, back, { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 1000, straight: true }, false, stall),
-      wait(s.params.intakeTimeMs),
-      ctx => { world.takeFlower(ctx.t, s.id, n); return true; },
+      pushIn,
+      ctx => { world.takeFlower(ctx.t, s.id, n); world.mech.back.running = false; return true; },
     ];
   }
 
@@ -109,7 +116,7 @@ export function build(p: Project, world: World, force: Record<string, "a" | "b">
         const sides = sidesOf(s.params.side);
         const stop = reg(new Seq(`${s.id}:stop`, [ctx => {
           if (!a.done) { a.done = true; a.endT = ctx.t; }
-          sides.forEach(x => world.intakeRunning.delete(x));
+          sides.forEach(x => { world.mech[x].running = false; });
           return true;
         }]));
         stops.set(stop, s.params.stopAfter);
@@ -147,15 +154,32 @@ export function build(p: Project, world: World, force: Record<string, "a" | "b">
       case "intake": {
         const sides = sidesOf(s.params.side), ms = s.params.timeMs;
         return reg(new Seq(s.id, [(ctx, t0) => {
-          if (ctx.t === t0) { sides.forEach(x => world.intakeRunning.add(x)); intakeId = s.id; }
+          if (ctx.t === t0) { sides.forEach(x => { world.mech[x].down = world.mech[x].running = true; }); intakeId = s.id; }
           if (ms === undefined || ctx.t - t0 < ms) return false;
-          sides.forEach(x => world.intakeRunning.delete(x));
+          sides.forEach(x => { world.mech[x].running = false; });
           return true;
         }]));
       }
       case "flower": return reg(new Seq(s.id, flower(s)));
       case "wait": return reg(new WaitSim(s.id, s.params.ms));
-      case "arm": return reg(new WaitSim(s.id, (s.params.waitBeforeMs ?? 0) + robot.servoMs + (s.params.waitAfterMs ?? 0)));
+      case "arm": return reg(new Seq(s.id, [
+        wait((s.params.waitBeforeMs ?? 0) + robot.servoMs + (s.params.waitAfterMs ?? 0)),
+        () => { world.mech.arm = s.params.pos; return true; },
+      ]));
+      case "pivot": {
+        const { side, pos } = s.params;
+        return reg(new Seq(s.id, [
+          // Raise lifts the flower arm first when it is down (handoff §6); only the back pivot shares the arm.
+          (ctx, t0) => {
+            if (side !== "back" || pos !== "up" || world.mech.arm === "UP") return true;
+            if (ctx.t - t0 < robot.servoMs) return false;
+            world.mech.arm = "UP";
+            return true;
+          },
+          wait(robot.pivotMs),
+          () => { world.mech[side].down = pos === "down"; return true; },
+        ]));
+      }
       case "section": return reg(new SimSet(s.id, buildList(s.children, null)));
       case "pickByHive":
       case "pickBySide": {

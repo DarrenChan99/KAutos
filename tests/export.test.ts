@@ -2,7 +2,7 @@ import { errorHeader, exportOpMode, exportSection, num, posExpr } from "../src/e
 import { insertStep, newProject, newStep, updateStep, walk } from "../src/model/project";
 import type { Project } from "../src/model/types";
 import { DEFAULT_POSES } from "../src/field/field";
-import { branchAfterTip, nested, tipOnce } from "./fixtures/projects";
+import { branchAfterTip, flowerTrip, nested, tipOnce } from "./fixtures/projects";
 import { simulate } from "../src/sim/simulate";
 import { TEMPLATE_IDENTIFIERS } from "../src/export/template";
 
@@ -62,6 +62,21 @@ describe("exportOpMode", () => {
     expect(java).toContain("AllianceColor.RED");
     expect(java).not.toContain("START_SHIFT");
     expect(java.split("{").length).toBe(java.split("}").length);
+  });
+
+  it("golden OpMode: FlowerTrip (pivot, arm, flower)", async () => {
+    const java = exportOpMode(flowerTrip());
+    await expect(java).toMatchFileSnapshot("./__golden__/FlowerTrip.java");
+    expect(java).toContain("IntakeModuleLower pivot1 = new IntakeModuleLower(intake.getModule(IntakeSide.BACK));");
+    expect(java).toContain("pivot1.setName(\"pivot1\");");
+  });
+
+  it("pivot up raises the chosen side", () => {
+    let p = newProject("PivotAuto");
+    const s = newStep(p, "pivot");
+    s.params = { side: "front", pos: "up" };
+    p = insertStep(p, null, null, 0, s);
+    expect(exportOpMode(p)).toContain("IntakeModuleRaise pivot1 = new IntakeModuleRaise(intake.getModule(IntakeSide.FRONT));");
   });
 
   it("branches are passed, not added", () => {

@@ -62,3 +62,17 @@ export function nested(): Project {
   const cycB = p.steps[p.steps.length - 1]!;
   return updateStep(p, cycA.id, s => ({ ...s, after: { mode: "custom", ids: [cycB.id] } }));
 }
+
+/** preload shoot A → pivot back down → arm DOWN → flower 2 → arm UP → drive back to the start → shoot (auto). */
+export function flowerTrip(): Project {
+  let p = newProject("FlowerTrip");
+  [p] = add(p, "shoot", s => { s.params.target = "A"; });
+  [p] = add(p, "pivot", s => { s.params = { side: "back", pos: "down" }; });
+  [p] = add(p, "arm", s => { s.params.pos = "DOWN"; });
+  [p] = add(p, "flower", s => { s.params.flower = 2; });
+  [p] = add(p, "arm", s => { s.params.pos = "UP"; });
+  const { x, y, deg } = DEFAULT_POSES.find(q => q.name === "ROBOT_START_POS")!;
+  [p] = add(p, "drive", s => { s.params.waypoints = [{ x, y, deg, pose: "ROBOT_START_POS" }]; });
+  [p] = add(p, "shoot");
+  return p;
+}

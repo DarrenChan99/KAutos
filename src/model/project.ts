@@ -57,6 +57,7 @@ export function newStep(p: Project, kind: StepKind): Step {
     case "shoot": return { ...base, kind, params: { target: "auto" } };
     case "intake": return { ...base, kind, params: { side: "back" } };
     case "flower": return { ...base, kind, color, params: { flower: 1, intakeTimeMs: 1000, flowerSideOnly: true } };
+    case "pivot": return { ...base, kind, params: { side: "back", pos: "down" } };
     case "wait": return { ...base, kind, params: { ms: 500 } };
     case "arm": return { ...base, kind, params: { pos: "DOWN" } };
     case "section": return { ...base, kind, params: {}, children: [] };

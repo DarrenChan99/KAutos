@@ -137,7 +137,7 @@ describe("World", () => {
     const w = new World(newProject());
     w.pose = { x: 1000, y: 1000, theta: 0 };   // back mouth segment at x = 788, y 850..1150
     w.held = 0;
-    w.intakeRunning.add("back");
+    w.mech.back.running = true;
     w.balls = [ball("far", 588, 1000), ball("near", 748, 1000)];
     w.collect(0, "s");
     expect(w.balls.map(b => b.taken)).toEqual([false, true]);
