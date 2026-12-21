@@ -1,4 +1,3 @@
-// @ts-nocheck -- node builtins; no @types/node in this project and the file only runs under vitest
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "vitest";

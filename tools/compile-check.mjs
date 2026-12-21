@@ -1,32 +1,55 @@
 // Copies exported .java files into the robot repo, compiles TeamCode, always removes the copies.
-import { copyFileSync, existsSync, rmSync } from "node:fs";
+// Note: the before/after `git status --porcelain` comparison can't see edits to files that were already dirty.
+import { constants, copyFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 const repo = process.env.ROBOT_REPO ?? join(homedir(), "Robotics/FtcRobotController");
 const dest = join(repo, "TeamCode/src/main/java/org/firstinspires/ftc/teamcode/kalipsorobotics/biobuzz");
 const files = process.argv.slice(2);
 if (!files.length) { console.error("usage: compile-check <File.java> [...]"); process.exit(2); }
 
-const status = () => execFileSync("git", ["-C", repo, "status", "--porcelain"], { encoding: "utf8" });
-const targets = files.map(f => join(dest, basename(f)));
-for (const t of targets) {
-  if (existsSync(t)) { console.error(`compile-check: ${t} already exists, refusing`); process.exit(2); }
-}
+const names = files.map(f => basename(f));
+const dup = names.find((n, i) => names.indexOf(n) !== i);
+if (dup) { console.error(`compile-check: two sources share the name ${dup}`); process.exit(2); }
 
+const status = () => execFileSync("git", ["-C", repo, "status", "--porcelain"], { encoding: "utf8" });
 const before = status();
+
+// Only paths this tool copied; cleanup is idempotent.
 const copied = [];
-const cleanup = () => { for (const t of copied) rmSync(t, { force: true }); copied.length = 0; };
-for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { cleanup(); process.exit(130); });
+const cleanup = () => { for (const t of copied.splice(0)) rmSync(t, { force: true }); };
+let child;
+process.on("exit", cleanup);
+for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) {
+  process.on(sig, () => { child?.kill("SIGTERM"); cleanup(); process.exit(code); });
+}
 
 let code = 1;
 try {
-  files.forEach((f, i) => { copyFileSync(f, targets[i]); copied.push(targets[i]); });
-  const r = spawnSync("./gradlew", [":TeamCode:compileDebugJavaWithJavac", "-q"], { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28 });
-  code = r.status ?? 1;
+  for (const f of files) {
+    const t = join(dest, basename(f));
+    try { copyFileSync(f, t, constants.COPYFILE_EXCL); }
+    catch (e) {
+      if (e.code === "EEXIST") { console.error(`compile-check: ${t} already exists, refusing`); code = 2; }
+      else { console.error(`compile-check: copy failed: ${e.message}`); }
+      throw e;
+    }
+    copied.push(t);
+  }
+  let out = "";
+  child = spawn("./gradlew", [":TeamCode:compileDebugJavaWithJavac", "-q"], { cwd: repo });
+  child.stdout.on("data", d => (out += d));
+  child.stderr.on("data", d => (out += d));
+  code = await new Promise(res => {
+    child.on("error", e => { out += String(e); res(1); });
+    child.on("close", c => res(c ?? 1));
+  });
   if (code === 0) console.log("compile-check: OK");
-  else console.error((r.stdout ?? "") + (r.stderr ?? "") || String(r.error));
+  else console.error(out);
+} catch {
+  // code already set above for copy failures
 } finally {
   cleanup();
 }
