@@ -113,6 +113,7 @@ interface Project {
   field: FieldParams; robot: RobotParams;  // snapshot, so a shared file simulates the same everywhere
   poses: NamedPose[];                   // poses used by this auto
   steps: Step[];                        // top-level set
+  tripColors?: Record<number, string>;  // optional per-trip colour override, keyed by trip index (section 7)
 }
 interface Pose { x: number; y: number; deg: number }
 interface NamedPose extends Pose { name: string }   // UPPER_SNAKE Java identifier
@@ -142,7 +143,7 @@ Undo and redo: snapshots of `Project`, 100 deep, `Cmd/Ctrl+Z` and `Shift+Cmd/Ctr
 
 ## 7. Step kinds
 
-Palette (always visible): Drive, Shoot, Intake, Flower, Wait, Arm, Branch, Section. **More ▾**: every other class in handoff §9 that is not DECODE-legacy or TeleOp-only, plus Raw Java.
+Palette (always visible): Drive, Shoot, Intake, Pivot, Flower, Wait, Arm, Branch, Section. **More ▾**: every other class in handoff §9 that is not DECODE-legacy or TeleOp-only, plus Raw Java.
 
 | Kind | Java | Common fields | ▸ Advanced fields |
 |---|---|---|---|
@@ -150,18 +151,25 @@ Palette (always visible): Drive, Shoot, Intake, Flower, Wait, Arm, Branch, Secti
 | Shoot | `ShootAllAction` | target: auto, Cell A, Cell B | fixed rps and hood, `setShooterReadyTimeoutMs`, `setShootTimeMs`, gate time (sim) |
 | Intake | `IntakeFullAction` + `IntakeStop` | side front/back/both, "stop when" step | power, fixed time instead of stop |
 | Flower | `FullFlowerAction` (boolean `flowerSideOnly` constructor) | flower 1 or 2 (3 and 4 are on the opponent half, so they are obstacles only during auto), intake time | intake pose (default from the team's offset), `flowerSideOnly`, path waypoints override, plan start |
+| Pivot | `IntakeModuleLower` / `IntakeModuleRaise` (`intake.getModule(IntakeSide.FRONT/BACK)`) | side front/back, up or down | |
 | Wait | `WaitAction` | ms | |
 | Arm | `KServoAutoAction(flowerMech.getServo(), FlowerMech.X_POS)` | UP / HOVER / DOWN | wait before, wait after |
 | Branch | `PickByHiveAction(Cell, whenUp, whenDown)` or `PickBySideAction(lowY, highY)` | type, Cell | |
 | Section | `KActionSet` via `buildX()` | name, description | |
-| More ▾ | `MoveStraightPIDAction`, `IntakeModuleLower/Raise`, `CheckHiveStateAction`, `ShooterStop`, `FlowerMoveAction`, `IntakeStow`, `TurretSetAngle`, `HoodSetAction`, `DecideBranchAction`, `ResetOdometryToPos`, others | per class | per class |
+| More ▾ | `MoveStraightPIDAction`, `CheckHiveStateAction`, `ShooterStop`, `FlowerMoveAction`, `IntakeStow`, `TurretSetAngle`, `HoodSetAction`, `DecideBranchAction`, `ResetOdometryToPos`, others | per class | per class |
 | Raw Java | verbatim lines | text, declared duration (sim) | declared name for dependencies |
 
 An Intake step with "stop when" emits an `IntakeFullAction(…, 1_000_000, …)` plus an `IntakeStop` that depends on the chosen step; the pair is one row in the UI.
 
 Drive editing on the field: with a Drive selected, click to append a waypoint, drag a waypoint to move it, drag its arrow to set heading, `Alt`-click to insert between points, `Backspace` deletes the selected point. Waypoints snap to named poses within 40 mm (hold `Shift` to disable). A waypoint can be promoted to a named pose. The implicit first point is the robot pose at the moment the drive starts in the sim, drawn dashed.
 
-Drive colours: each Drive and Flower path gets the next colour from a categorical palette (`#C7B8FF`, `#5FE0CF`, `#FFC94D`, `#FF8FC1`, `#FFAD7A`, `#E4EE7A`, `#F59BFF`, `#D3DAE6`), editable per step. Alliance red and blue are reserved. Violations are drawn in orange `#FF8A3D` (Scout rule: never red for "bad").
+Trip colours: colour shows **trips**, not individual drives. A trip is everything up to and including one shot. Trips are derived and never stored, by a pure `trips(project)` that maps each step id to a trip index (1-based) or `null`:
+- Walk each list in order. A step belongs to the current trip, and a Shoot step closes it, so the next step starts trip n + 1. The preload shot on its own is trip 1.
+- A `withPrev` step belongs to the trip of the step it runs with.
+- A section's children share the section's walk. Each branch continues the count along its own lineage, starting from the trip open at the branch point, so the first shot after a branch closes the same index in both arms. After a branch, the count resumes at the larger of the two arms.
+- Steps after the last shot (e.g. Park) are `null` and drawn neutral.
+
+The trip palette and its tuning for light and dark themes live in the design tokens (`~/Updates/KAutos/design/v4/system/tokens.css`), not here. Alliance red and blue are reserved, and problems use their own colour. The per-step `color` field becomes an optional per-trip override (keyed by trip index on the project).
 
 ## 8. Simulation (`src/sim`)
 
@@ -183,7 +191,8 @@ At `30 000 − forceParkMsLeft` the main set stops, and the shooter, intake and 
 - **Shoot:** gate time, then feed time, then all held balls go to the target Cell. Target "auto" resolves by robot y vs 1803.4 (Cell A if greater), as `SharedData.getTargetPoint()` does.
 - **Intake:** while running, each tick, every field ball within capture reach of the running side's mouth segment is collected, until 4 are held.
 - **Flower:** drive to the intake pose via (x, y+100), push in 300 mm backward, then wait intake time. At the end it collects min(4 − held, balls left in that flower), each flower starting with 4. The arm-down interlock is checked.
-- **Arm, servo, pivot:** fixed durations from the robot model.
+- **Arm, servo, pivot:** fixed durations from the robot model. Raising a pivot whose side carries the flower arm (the back side) while the arm is not UP first moves the arm UP (one servo travel), as `IntakeModuleRaise` does.
+- **Mechanism state:** the world tracks, for each side, the pivot (up or down) and whether its intake is running, plus the arm position (UP / HOVER / DOWN). Both pivots start up, the arm starts UP and nothing runs. `IntakeFullAction` lowers its side(s) and runs them, and `IntakeStop` stops them (the pivot stays down). Pivot and Arm set their state when they finish. Flower runs the back intake, ends with the back pivot down and the arm DOWN, and passes through HOVER while pushing in. Every `Frame` carries this state (`front`, `back`: `{ down, running }`, and `arm`), so the robot sprite and inspector can draw it at any time.
 - **Wait:** ms.
 - **CheckHiveState:** look time, then its result is the sim's HIVE state.
 - **Raw Java:** its declared duration, with no world effect.
@@ -287,7 +296,9 @@ Rules for Java import:
 
 ## 14. UI
 
-Dark-only Scout style: tokens from the art handoff §2 (`#121214` ground, `#18181C` cards, lavender `#C7B8FF` primary with dark text, lip shadows, 2 px borders), Lexend for headings and numbers, Figtree for body, radii 12 to 20, `cubic-bezier(0.23, 1, 0.32, 1)` with no bounce, reduced-motion and reduced-transparency honoured, focus ring `#B5A3FF`. No ASCII art in v1. Desktop first, minimum 1280 px wide; below that the right sidebar becomes a drawer.
+**Superseded visual direction (2026-12-21).** The user chose the Linear direction (design v3 B, developed in v4) after rejecting the Scout-style v1 and v2. The tokens, light and dark themes, robot sprite and screens are defined in `~/Updates/KAutos/design/v4/` (`system/` and `flows/`, each with `notes.md`). Where this section disagrees with those notes, the notes win. The layout and behaviour below still hold unless the v4 notes change them.
+
+Old v1 style, for history only: dark-only Scout style: tokens from the art handoff §2 (`#121214` ground, `#18181C` cards, lavender `#C7B8FF` primary with dark text, lip shadows, 2 px borders), Lexend for headings and numbers, Figtree for body, radii 12 to 20, `cubic-bezier(0.23, 1, 0.32, 1)` with no bounce, reduced-motion and reduced-transparency honoured, focus ring `#B5A3FF`. No ASCII art in v1. Desktop first, minimum 1280 px wide; below that the right sidebar becomes a drawer.
 
 Layout, three columns:
 - **Left:** the auto picker (library), start pose, the step list (system rows, then steps with nested sections and branches), the palette, and the pose library (collapsed).
@@ -311,7 +322,7 @@ Wheel or pinch zooms and drag pans the empty field. The cursor shows coordinates
 Timeline: a Gantt chart with one bar per action executed in the preview run, coloured by step. Hovering a bar shows its dependency arrows; clicking selects the step. Markers sit at 27.3 s, 30 s and each tip. The scrubber, play and pause (`Space`), speeds of 1×, 2× and 4×, and `←`/`→` stepping of 100 ms all live here.
 
 Keyboard shortcuts:
-- `D` Drive, `S` Shoot, `I` Intake, `F` Flower, `W` Wait, `A` Arm, `B` Branch.
+- `D` Drive, `S` Shoot, `I` Intake, `P` Pivot, `F` Flower, `W` Wait, `A` Arm, `B` Branch.
 - `Cmd/Ctrl+D` duplicates a step, `Delete` deletes it, and `Alt+↑/↓` moves it.
 - `Cmd/Ctrl+E` exports.
 

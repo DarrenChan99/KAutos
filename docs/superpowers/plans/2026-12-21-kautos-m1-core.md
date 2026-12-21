@@ -20,7 +20,7 @@
 - Runtime dependencies: `react`, `react-dom` only.
 - Step names: lowerCamel Java identifiers (`/^[a-z][A-Za-z0-9]*$/`), unique, not Java keywords, not OpMode fields. Pose names: `/^[A-Z][A-Z0-9_]*$/`. Project name: `/^[A-Z][A-Za-z0-9]*$/`.
 - Custom dependencies and Intake "stop when" may only reference **siblings in the same list** (spec §6).
-- Colours (Scout): ground `#121214`, card `#18181C`, tile `#1C1C20`, hairline `#26262C`, control border `#34343B`, ink `#0A0A0C`, text `#F2F2F4` / `#D4D4D8` / `#A1A1AA` / label `#8A8A93`, primary `#C7B8FF` (text on it `#15112B`, lip `#8E7CD9`), focus `#B5A3FF`, violation orange `#FF8A3D`, alliance red `#F2555A`, blue `#3B9EFF`. Path palette in order: `#C7B8FF #5FE0CF #FFC94D #FF8FC1 #FFAD7A #E4EE7A #F59BFF #D3DAE6`. Fonts: Lexend (headings, numbers), Figtree (body), from Google Fonts. Dark only.
+- Colours and type: **superseded (2026-12-21)**. The UI follows the Linear design in `~/Updates/KAutos/design/v4/` (`system/tokens.css` for light and dark tokens, trip palette and robot; `flows/` for screens). Tasks 9–12 are rewritten against it. The old Scout values are gone.
 - Numbers in Java: at most 2 decimals, trailing zeros stripped, `-0` prints `0`.
 - Every command prefixed with `rtk` per the user's CLAUDE.md (e.g. `rtk npm test`).
 
@@ -481,6 +481,67 @@ export function simulate(p: Project, opts?: { force?: Record<string, "a" | "b"> 
   - `debounce`: with fake timers, 3 calls within 500 ms run once, using the last arguments.
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
 - [ ] **Step 5: Commit** — `git commit -am "Local library and autosave"`
+
+---
+
+### Task 8b: Pivot step and mechanism state
+
+**Files:**
+- Modify: `src/model/types.ts`, `src/model/project.ts` (`newStep` defaults), `src/sim/world.ts`, `src/sim/build.ts`, `src/sim/simulate.ts`, `src/export/java.ts`
+- Modify: `tests/fixtures/projects.ts` (add `flowerTrip`)
+- Test: `tests/mechanism.test.ts`, `tests/export.test.ts` (new golden `tests/__golden__/FlowerTrip.java`)
+
+**Interfaces:**
+- Consumes: the `Step` union, `World`, `build`, `Frame`, `exportOpMode`.
+- Produces:
+  - A new step kind `{ kind: "pivot"; params: { side: "front" | "back"; pos: "up" | "down" } }`. `newStep("pivot")` defaults to `{ side: "back", pos: "down" }`.
+  - `World.mech: { front: { down: boolean; running: boolean }; back: { down: boolean; running: boolean }; arm: "UP" | "HOVER" | "DOWN" }`. It replaces `intakeRunning` (keep `collect` reading `mech.<side>.running`).
+  - `Frame` gains `front`, `back` (each `{ down, running }`) and `arm`, copied from `world.mech` every tick.
+
+- [ ] **Step 1: Write the failing tests** in `tests/mechanism.test.ts` (spec §8.2 "Mechanism state"):
+  - `starts stowed`: frame 0 has `front.down === false`, `back.down === false`, `arm === "UP"`, and nothing running.
+  - `intake lowers and runs`: an Intake `side: "back"` step gives `back.down && back.running` while it runs. After its `IntakeStop` (the `stopAfter` pair), `back.running === false` and `back.down === true`.
+  - `pivot timing`: a lone Pivot `{ back, down }` lasts `robot.pivotMs` (400) and sets `back.down` when it finishes. A Pivot `{ back, up }` with the arm at DOWN lasts `servoMs + pivotMs` (700) and ends with `arm === "UP"` and `back.down === false`. A Pivot `{ front, up }` with the arm at DOWN lasts 400 and leaves the arm at DOWN.
+  - `arm step sets arm`: Arm `HOVER` gives `arm === "HOVER"` once it finishes.
+  - `flower leaves arm down`: after a Flower step, `arm === "DOWN"`, `back.down === true`, and `back.running === false`. HOVER appears in at least one frame during it.
+- [ ] **Step 2: Run** `rtk npx vitest run tests/mechanism.test.ts` → FAIL.
+- [ ] **Step 3: Implement.**
+  - **Model:** add the type and its default.
+  - **World:** add `mech`.
+  - **build.ts:**
+    - The intake phase sets `down` and `running` for its sides; the stop clears `running`.
+    - `arm` sets `mech.arm` when it finishes.
+    - `pivot` is a `Seq` of an optional arm-up phase (when side is `back`, pos is `up` and the arm is not UP: `servoMs`, then `arm = "UP"`) followed by `wait(pivotMs)`, then it sets `down`.
+    - `flower` sets `back.down` and `back.running` at its start, sets the arm to DOWN at push-in start, then HOVER for the middle third of push-in, then DOWN, and clears `back.running` at its end.
+  - **simulate.ts:** copy `mech` into each `Frame`.
+  - **java.ts:** `pivot` emits `IntakeModuleLower <v> = new IntakeModuleLower(intake.getModule(IntakeSide.BACK));` (or `IntakeModuleRaise`, or `FRONT`), plus `setName`.
+- [ ] **Step 4: Fixture and golden.**
+  - Add `flowerTrip()` to the fixtures: preload shoot A, then Pivot back down, then Arm DOWN, then Flower 2, then Arm UP, then a Drive back, then shoot (auto).
+  - Add `FlowerTrip.java` to `export.test.ts` as a golden, generated once, read and checked by hand against handoff §6 constructors.
+  - Don't edit the existing goldens. They must still match.
+- [ ] **Step 5: Run** `rtk npm test` → all PASS, then `rtk npm run build`. Then `rtk npm run compile-check` with the FlowerTrip export, the same way as Task 7 → `compile-check: OK`.
+- [ ] **Step 6: Commit**: `git commit -am "Pivot step and mechanism state in the sim"`
+
+### Task 8c: Trips
+
+**Files:**
+- Create: `src/model/trips.ts`
+- Modify: `src/model/types.ts` (`Project.tripColors?: Record<number, string>`)
+- Test: `tests/trips.test.ts`
+
+**Interfaces:**
+- Consumes: `Project`, `Step`, `resolveDeps` (for `withPrev`).
+- Produces: `trips(p: Project): Map<string, number | null>`, mapping every step id in the tree (including sections, branch containers and their children) to a 1-based trip index, or `null` after the last shot. Also `tripCount(p: Project): number`.
+
+- [ ] **Step 1: Write the failing tests** (rules in spec §7 "Trip colours"):
+  - `preload alone`: [shoot, drive, intake, shoot] → 1, 2, 2, 2.
+  - `after last shot is null`: [shoot, drive(park)] → 1, null.
+  - `withPrev joins its partner`: [shoot, drive, intake(withPrev), shoot] → the intake gets the drive's trip, 2. And [shoot, shoot, intake(withPrev)], where the intake runs alongside the second shot → 2, not null.
+  - `section shares the walk`: [shoot, section[drive, shoot], drive, shoot] → section children 2, 2, and the last drive and shot 3. The section's own id gets the trip of its first child.
+  - `branch lineage`: [shoot, pickByHive{a:[drive, shoot, drive, shoot], b:[drive, shoot]}, drive, shoot]. Arm a gives 2, 2, 3, 3 and arm b gives 2, 2. The trailing drive and shot get 4, which is max(a, b) + 1. The pick's own id gets 2.
+  - `empty`: a project with no shoot maps every step to null, and `tripCount` is 0.
+- [ ] **Step 2: Run** → FAIL. **Step 3: Implement** as one recursive walk carrying the open trip index. **Step 4: Run** `rtk npm test` → PASS, then `rtk npm run build`.
+- [ ] **Step 5: Commit**: `git commit -am "Trips derived from shots"`
 
 ---
 
