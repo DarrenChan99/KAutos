@@ -24,7 +24,7 @@ class Seq extends SimAction {
   }
 }
 
-const DEFAULT_INTAKE_POSE: Record<1 | 2, Pose> = { 1: { x: 1200.15, y: 430, deg: 90 }, 2: { x: 463.5, y: 2400.3, deg: 0 } };
+export const DEFAULT_INTAKE_POSE: Record<1 | 2, Pose> = { 1: { x: 1200.15, y: 430, deg: 90 }, 2: { x: 463.5, y: 2400.3, deg: 0 } };
 type Wp = { x: number; y: number; deg: number };
 type DriveOpts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; straight?: boolean };
 
