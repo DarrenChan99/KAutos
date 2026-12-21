@@ -1,4 +1,6 @@
-// Fixed text of the exported OpMode, copied from handoff §7 (TwoTipSoloAuto, trimmed) with the set renamed to `auto`.
+// Fixed text of the exported OpMode. Imports and fields follow handoff §7; initializeRobot, the loops, initLoop() and
+// stopEverythingButDrive() are the code of the real TwoTipSoloAuto.java with the set renamed to `auto` and the KLog tag
+// set to the class name (strategy-specific comments dropped).
 
 const IMPORTS_BEFORE_PICK_BY_SIDE = `package org.firstinspires.ftc.teamcode.kalipsorobotics.biobuzz;
 
@@ -62,6 +64,7 @@ public class ${name} extends KOpMode {
     Shooter shooter; Intake intake; Stopper stopper; Turret turret; FlowerMech flowerMech;
     TurretAutoAlign turretAutoAlign; BallVision ballVision;
     ShooterRun shooterRun; // shared by every shot
+    final BallVision.Detector ballDetector = BallVision.Detector.TFLITE; // or COLOR_BLOB (tune its HSV first)
 
     final double AUTO_LENGTH_MS = 30000;
     static final boolean USE_LIMELIGHT = true;
@@ -94,12 +97,14 @@ export const initMethods = (alliance: "RED" | "BLUE"): string => `
         stopper = new Stopper(opModeUtilities);
         Turret.setInstanceNull();
         turret = Turret.getInstance(opModeUtilities);
-        turretAutoAlign = new TurretAutoAlign(opModeUtilities, turret);
-        SharedData.resetHiveState(Cell.A);            // statics outlive an OpMode
+        turretAutoAlign = new TurretAutoAlign(opModeUtilities, turret); // follows SharedData.getTargetPoint() (Cell on the robot's end); each ShooterRun names its own Cell
+        // Statics outlive an OpMode: never start with the last match's up Cell. Nothing has been shot yet, so A is up.
+        SharedData.resetHiveState(Cell.A);
         if (USE_LIMELIGHT) startAprilTagDetection(turret);
+
         flowerMech.getServo().setPosition(FlowerMech.UP_POS);
         SharedData.resetBallInformation();
-        ballVision = BallVision.start(hardwareMap, BallVision.Detector.TFLITE, false);
+        ballVision = BallVision.start(hardwareMap, ballDetector, false);
     }
 `;
 
@@ -121,20 +126,22 @@ export const runOpModeHead = (startDelayMs: string): string => `
 `;
 
 /** forcePark, the init loop and the main loop; the driver's delay defaults to the project's. */
-export const runOpModeTail = (startDelayMs: string): string => `
-        // ---------- force park (run by the main loop, not the set) ----------
+export const runOpModeTail = (name: string, startDelayMs: string): string => `
+        // FORCE PARK: with FORCE_PARK_MS_LEFT left in the match, drop everything and park
         IPurePursuitAction forcePark = new AdaptivePurePursuitAction(driveTrain);
-        forcePark.setMaxTimeOutMS(3000);
+        forcePark.setMaxTimeOutMS(3000); // give up if blocked, so the robot never keeps pushing
         forcePark.setName("forcePark");
         forcePark.addPosition(PARK_POSITION);
 
-        // ---------- init loop: pick delay while paths plan ----------
+        // Pick the start delay. Plan the paths meanwhile: if START is pressed here, a path left unplanned
+        // gets planned during the match, and the robot sits still until it is done.
         SetAutoDelayAction setAutoDelayAction = new SetAutoDelayAction(opModeUtilities, gamepad1${startDelayMs === "0" ? "" : `, ${startDelayMs}`});
         setAutoDelayAction.setName("setAutoDelayAction");
         while (!setAutoDelayAction.getIsDone() && opModeInInit()) {
             AdaptivePurePursuitAction.runPrecomputeStepForAll();
+            // Added before setAutoDelayAction, which sends the telemetry.
             telemetry.addLine(AdaptivePurePursuitAction.precomputeStatus());
-            addGoalStateTelemetry();
+            addGoalStateTelemetry(); // test the goal-state tracking before the match starts
             addOdometryTelemetry();
             setAutoDelayAction.updateCheckDone();
             initLoop();
@@ -142,21 +149,33 @@ export const runOpModeTail = (startDelayMs: string): string => `
         delayBeforeStart.setWaitTimeMS(setAutoDelayAction.getTimeMS());
 
         waitForStartPrecomputingPaths();
-        ElapsedTime matchTimer = new ElapsedTime();
+        ElapsedTime matchTimer = new ElapsedTime();   // starts when the match starts
         boolean forceParking = false;
+        ElapsedTime loopTimer = new ElapsedTime();
 
         while (opModeIsActive()) {
             opModeUtilities.clearBulkCache();
+            // Same tag as TeleOpRed so the two loop times compare directly; odoBad = invalid OctoQuad reads so far.
+            double loopMs = loopTimer.milliseconds();
+            loopTimer.reset();
+            KLog.d("Loop_Speed", () -> (int) loopMs + "ms odoBad=" + SharedData.getUnhealthyCounter());
             intake.update();
-            turretAutoAlign.updateCheckDone();
+            turretAutoAlign.updateCheckDone(); // the turret only moves while its action is updated
 
-            if (matchTimer.milliseconds() >= AUTO_LENGTH_MS - FORCE_PARK_MS_LEFT && !forceParking) {
+            boolean timeToPark = matchTimer.milliseconds() >= AUTO_LENGTH_MS - FORCE_PARK_MS_LEFT;
+            if (timeToPark && !forceParking) {
                 forceParking = true;
-                stopEverythingButDrive();
+                stopEverythingButDrive();   // the auto actions are not updated any more, so nothing turns them back on
+                KLog.d("${name}", "force park at " + matchTimer.milliseconds() + " ms");
             }
-            if (forceParking) forcePark.updateCheckDone();
-            else auto.updateCheckDone();
-            addGoalStateTelemetry();
+
+            if (forceParking) {
+                forcePark.updateCheckDone();   // the auto actions are not updated any more
+            } else {
+                auto.updateCheckDone();
+            }
+            KLog.d("Odometry", () -> "Position: " + SharedData.getOdometryWheelIMUPosition());
+            addGoalStateTelemetry(); // up Cell changes also log as Vision_Limelight event=goalState
             telemetry.update();
         }
         shooter.stop();
@@ -165,15 +184,20 @@ export const runOpModeTail = (startDelayMs: string): string => `
     }
 `;
 
-export const classTail = `
+export const classTail = (name: string): string => `
+    /** Aim the turret at the target from the start pose during init, so the first shot doesn't wait on the turret. */
     @Override
-    protected void initLoop() { turretAutoAlign.updateCheckDone(); }  // aim during init
+    protected void initLoop() {
+        turretAutoAlign.updateCheckDone();
+    }
 
+    /** Shooter, intake and turret off: parking only needs the drivetrain. */
     private void stopEverythingButDrive() {
         shooter.stop();
         intake.stop();
         turretAutoAlign.stop();
-        SharedData.stopHiveLook();
+        SharedData.stopHiveLook(); // a wait cut off by the park must not leave vision reading "no tags" as "down"
+        KLog.d("${name}", "stopped shooter, intake and turret before parking");
     }
 }
 `;

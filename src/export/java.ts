@@ -167,7 +167,7 @@ function listLines(ctx: Ctx, list: Step[], set: string, top: boolean, lastEnd: P
 
 function builder(method: string, set: string, lines: string[], description?: string): string {
   return [
-    ...(description ? [`    /** ${description} */`] : []),
+    ...(description ? [`    /** ${description.replace(/\*\//g, "*\\/")} */`] : []),
     `    private KActionSet ${method}() {`,
     `${IND}KActionSet ${set} = new KActionSet();`,
     `${IND}${set}.setName("${set}");`,
@@ -196,9 +196,9 @@ export function exportOpMode(p: Project, sim?: SimResult): string {
     + initMethods(p.alliance)
     + runOpModeHead(num(p.startDelayMs))
     + "\n" + body + "\n"
-    + runOpModeTail(String(Math.round(p.startDelayMs)))
+    + runOpModeTail(p.name, String(Math.round(p.startDelayMs)))
     + builders
-    + classTail;
+    + classTail(p.name);
 }
 
 /** The builder method(s) for one section, and the 3 lines that call it from its parent list. */
