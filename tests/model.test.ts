@@ -92,3 +92,32 @@ test("History", () => {
   expect(n).toBe(99); // 100 states kept
   expect(c.current).toBe(51);
 });
+
+test("validateStepName is project-wide unique", () => {
+  let p = newProject();
+  const sec: Step = { id: "sec", name: "sec", kind: "section", after: { mode: "prev" }, params: {}, children: [wait("k", { mode: "prev" })] };
+  p = insertStep(p, null, null, 0, sec);
+  p = insertStep(p, null, null, 1, wait("top", { mode: "prev" }));
+  expect(validateStepName(p, "top", "k")).not.toBeNull();
+  expect(validateStepName(p, "k", "top")).not.toBeNull();
+  expect(validateStepName(p, "k", "k")).toBeNull();
+});
+
+test("moveStep across lists drops cross-list references", () => {
+  const a = wait("a", { mode: "prev" });
+  const m: Step = { id: "m", name: "m", kind: "intake", after: { mode: "custom", ids: ["a", "b"] }, params: { side: "back", stopAfter: "a" } };
+  const b = wait("b", { mode: "prev" });
+  const ref: Step = { id: "ref", name: "ref", kind: "intake", after: { mode: "custom", ids: ["m", "b"] }, params: { side: "back", stopAfter: "m" } };
+  const sec: Step = { id: "sec", name: "sec", kind: "section", after: { mode: "prev" }, params: {}, children: [] };
+  let p = { ...newProject(), steps: [a, b, m, ref, sec] };
+  const q = moveStep(p, "m", "sec", null, 0);
+  const moved = findStep(q, "m")!.step as any;
+  expect(moved.after).toEqual({ mode: "none" });            // (a)
+  expect(moved.params.stopAfter).toBeUndefined();           // (b)
+  const r = findStep(q, "ref")!.step as any;                // (c)
+  expect(r.after).toEqual({ mode: "custom", ids: ["b"] });
+  expect(r.params.stopAfter).toBeUndefined();
+  // same-list move keeps everything
+  const s = moveStep(p, "m", null, null, 0);
+  expect((findStep(s, "m")!.step as any).after).toEqual({ mode: "custom", ids: ["a", "b"] });
+});

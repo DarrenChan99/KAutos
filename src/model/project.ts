@@ -68,9 +68,7 @@ export function newStep(p: Project, kind: StepKind): Step {
 export function validateStepName(p: Project, id: string, name: string): string | null {
   if (!/^[a-z][A-Za-z0-9]*$/.test(name)) return "Use lowerCamel letters and digits, starting with a lowercase letter";
   if (RESERVED.has(name)) return `"${name}" is reserved`;
-  const hit = findStep(p, id);
-  const siblings = hit ? hit.list : p.steps;
-  if (siblings.some(s => s.id !== id && s.name === name)) return `"${name}" is already used`;
+  if (allSteps(p).some(s => s.id !== id && s.name === name)) return `"${name}" is already used`;
   return null;
 }
 
@@ -101,6 +99,18 @@ export function insertStep(p: Project, owner: string | null, branch: Branch, ind
   return stamp(q);
 }
 
+/** Drop custom-dep ids and intake stopAfter that `bad` rejects, project-wide. */
+function dropRefs(p: Project, bad: (id: string) => boolean, only?: string): void {
+  walk(p.steps, s => {
+    if (only && s.id !== only) return;
+    if (s.after.mode === "custom") {
+      const ids = s.after.ids.filter(x => !bad(x));
+      s.after = ids.length ? { mode: "custom", ids } : { mode: "none" };
+    }
+    if (s.kind === "intake" && s.params.stopAfter && bad(s.params.stopAfter)) delete s.params.stopAfter;
+  });
+}
+
 export function removeStep(p: Project, id: string): Project {
   const q = clone(p);
   const hit = findStep(q, id);
@@ -108,13 +118,7 @@ export function removeStep(p: Project, id: string): Project {
   const gone = new Set<string>();
   walk([hit.step], s => gone.add(s.id));
   hit.list.splice(hit.list.indexOf(hit.step), 1);
-  walk(q.steps, s => {
-    if (s.after.mode === "custom") {
-      const ids = s.after.ids.filter(x => !gone.has(x));
-      s.after = ids.length ? { mode: "custom", ids } : { mode: "none" };
-    }
-    if (s.kind === "intake" && s.params.stopAfter && gone.has(s.params.stopAfter)) delete s.params.stopAfter;
-  });
+  dropRefs(q, s => gone.has(s));
   return stamp(q);
 }
 
@@ -141,5 +145,10 @@ export function moveStep(p: Project, id: string, owner: string | null, branch: B
   const dest = listOf(q, owner, branch);
   if (!dest) return p;
   dest.splice(index, 0, h.step);
+  if (dest !== h.list) {
+    const sib = new Set(dest.map(x => x.id));
+    dropRefs(q, x => x === id, undefined); // (c) others referencing the moved step
+    dropRefs(q, x => !sib.has(x), id);     // (a),(b) its own refs must be new siblings
+  }
   return stamp(q);
 }
