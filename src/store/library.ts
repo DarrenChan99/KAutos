@@ -17,22 +17,24 @@ export function isProject(v: unknown): v is Project {
     && Array.isArray(v.poses) && Array.isArray(v.steps);
 }
 
-/** Never throws. `bad` = the key held something unusable (kept untouched until a save). */
-function read(st: Store): { map: Record<string, unknown>; bad: string | null } {
+/** Never throws. `bad` = unparseable text (kept untouched until a save backs it up); `failed` = getItem threw, so nothing is known. */
+function read(st: Store): { map: Record<string, unknown>; bad: string | null; failed: boolean } {
   let raw: string | null;
-  try { raw = st.getItem(KEYS.autos); } catch { return { map: {}, bad: null }; }
-  if (raw === null) return { map: {}, bad: null };
+  try { raw = st.getItem(KEYS.autos); } catch { return { map: {}, bad: null, failed: true }; }
+  if (raw === null) return { map: {}, bad: null, failed: false };
   try {
     const v: unknown = JSON.parse(raw);
-    if (isObj(v)) return { map: v, bad: null };
+    if (isObj(v)) return { map: v, bad: null, failed: false };
   } catch { /* fall through */ }
-  return { map: {}, bad: raw };
+  return { map: {}, bad: raw, failed: false };
 }
 
-const projects = (st: Store): Project[] => Object.values(read(st).map).filter(isProject);
+const UNREADABLE = "Could not read saved autos; nothing was written";
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const projects = (map: Record<string, unknown>): Project[] => Object.values(map).filter(isProject);
 
 export function listAutos(st: Store): { id: string; name: string; updatedAt: number }[] {
-  return projects(st).map(({ id, name, updatedAt }) => ({ id, name, updatedAt })).sort((a, b) => b.updatedAt - a.updatedAt);
+  return projects(read(st).map).map(({ id, name, updatedAt }) => ({ id, name, updatedAt })).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export function loadAuto(st: Store, id: string): Project | null {
@@ -41,36 +43,44 @@ export function loadAuto(st: Store, id: string): Project | null {
 }
 
 export function saveAuto(st: Store, p: Project): { ok: true } | { ok: false; reason: string } {
-  const bad = validateProjectName(p.name);
-  if (bad) return { ok: false, reason: bad };
-  const { map, bad: corrupt } = read(st);
-  if (projects(st).some(q => q.name === p.name && q.id !== p.id)) return { ok: false, reason: `"${p.name}" is already used` };
+  const badName = validateProjectName(p.name);
+  if (badName) return { ok: false, reason: badName };
+  const { map, bad, failed } = read(st);
+  if (failed) return { ok: false, reason: UNREADABLE };
+  if (projects(map).some(q => q.name === p.name && q.id !== p.id)) return { ok: false, reason: `"${p.name}" is already used` };
+  if (bad !== null) {
+    // keep the unreadable text recoverable before this save replaces it
+    try { st.setItem(`${KEYS.autos}.corrupt.${Date.now()}`, bad); }
+    catch (e) { return { ok: false, reason: `Saved autos are unreadable and could not be backed up (${why(e)}); nothing was written` }; }
+  }
   try {
-    // keep the unreadable text recoverable before the first successful save replaces it
-    if (corrupt !== null && st.getItem(KEYS.autos + ".corrupt") === null) st.setItem(KEYS.autos + ".corrupt", corrupt);
     st.setItem(KEYS.autos, JSON.stringify({ ...map, [p.id]: { ...p, updatedAt: Date.now() } }));
     return { ok: true };
   } catch (e) {
-    return { ok: false, reason: `Could not save: ${e instanceof Error ? e.message : String(e)}` };
+    return { ok: false, reason: `Could not save: ${why(e)}` };
   }
 }
 
-export function deleteAuto(st: Store, id: string): void {
-  const { map, bad } = read(st);
-  if (bad !== null || !(id in map)) return;
+/** null on success, otherwise the reason (same convention as renameAuto). */
+export function deleteAuto(st: Store, id: string): string | null {
+  const { map, bad, failed } = read(st);
+  if (failed) return UNREADABLE;
+  if (bad !== null) return "Saved autos are unreadable; nothing was deleted";
+  if (!(id in map)) return "Auto not found";
   delete map[id];
-  try { st.setItem(KEYS.autos, JSON.stringify(map)); } catch { /* storage failure: the app banner handles it */ }
+  try { st.setItem(KEYS.autos, JSON.stringify(map)); return null; }
+  catch (e) { return `Could not delete: ${why(e)}`; }
 }
 
-export function duplicateAuto(st: Store, id: string): Project {
+export function duplicateAuto(st: Store, id: string): { ok: true; project: Project } | { ok: false; reason: string } {
   const src = loadAuto(st, id);
-  if (!src) throw new Error(`No auto ${id}`);
-  const taken = new Set(projects(st).map(p => p.name));
+  if (!src) return { ok: false, reason: "Auto not found" };
+  const taken = new Set(projects(read(st).map).map(p => p.name));
   let name = `${src.name}Copy`;
   for (let n = 2; taken.has(name); n++) name = `${src.name}Copy${n}`;
   const copy: Project = { ...structuredClone(src), id: newProject().id, name };
-  saveAuto(st, copy);
-  return copy;
+  const r = saveAuto(st, copy);
+  return r.ok ? { ok: true, project: copy } : r;
 }
 
 export function renameAuto(st: Store, id: string, name: string): string | null {

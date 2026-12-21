@@ -33,15 +33,33 @@ describe("library", () => {
     expect(saveAuto(mem(), newProject("bad name")).ok).toBe(false);
   });
   it("deleteAuto removes it", () => {
-    const st = mem(), p = tipOnce(); saveAuto(st, p); deleteAuto(st, p.id);
+    const st = mem(), p = tipOnce(); saveAuto(st, p);
+    expect(deleteAuto(st, p.id)).toBeNull();
     expect(loadAuto(st, p.id)).toBeNull();
+  });
+  it("deleteAuto returns a reason for a missing id and for a throwing setItem", () => {
+    const st = mem(), p = tipOnce(); saveAuto(st, p);
+    expect(deleteAuto(st, "nope")).toEqual(expect.any(String));
+    const before = st.m[KEYS.autos];
+    expect(deleteAuto({ ...st, setItem: () => { throw new Error("quota"); } }, p.id)).toEqual(expect.any(String));
+    expect(st.m[KEYS.autos]).toBe(before);
   });
   it("duplicateAuto numbers the copies and gives new ids", () => {
     const st = mem(), p = tipOnce(); saveAuto(st, p);
-    const c1 = duplicateAuto(st, p.id), c2 = duplicateAuto(st, p.id);
+    const r1 = duplicateAuto(st, p.id), r2 = duplicateAuto(st, p.id);
+    if (!r1.ok || !r2.ok) throw new Error("duplicate failed");
+    const c1 = r1.project, c2 = r2.project;
     expect([c1.name, c2.name]).toEqual(["TipOnceCopy", "TipOnceCopy2"]);
     expect(new Set([p.id, c1.id, c2.id]).size).toBe(3);
     expect(listAutos(st)).toHaveLength(3);
+  });
+  it("duplicateAuto fails without a project when the save fails or the id is unknown", () => {
+    const st = mem(), p = tipOnce(); saveAuto(st, p);
+    const r = duplicateAuto({ ...st, setItem: () => { throw new Error("quota"); } }, p.id);
+    expect(r.ok).toBe(false);
+    expect(r).not.toHaveProperty("project");
+    expect(listAutos(st)).toHaveLength(1);
+    expect(duplicateAuto(st, "nope").ok).toBe(false);
   });
   it("renameAuto returns a reason for bad or taken names, null on success", () => {
     const st = mem(), p = tipOnce(), q = newProject("Other"); saveAuto(st, p); saveAuto(st, q);
@@ -62,10 +80,40 @@ describe("corrupt storage", () => {
     expect(loadAuto(st, "x")).toBeNull();
     expect(st.m[KEYS.autos]).toBe("{not json");
   });
-  it("a successful save over corrupt data keeps the raw text in a backup key", () => {
+  it("a save over corrupt data backs the raw text up under a timestamped key", () => {
+    vi.useFakeTimers(); vi.setSystemTime(1000);
     const st = mem({ [KEYS.autos]: "{not json" });
     expect(saveAuto(st, tipOnce()).ok).toBe(true);
-    expect(Object.values(st.m)).toContain("{not json");
+    expect(st.m[`${KEYS.autos}.corrupt.1000`]).toBe("{not json");
+    vi.useRealTimers();
+  });
+  it("a second corruption keeps its own raw text", () => {
+    vi.useFakeTimers(); vi.setSystemTime(1000);
+    const st = mem({ [KEYS.autos]: "{first" });
+    saveAuto(st, tipOnce());
+    st.m[KEYS.autos] = "{second"; vi.setSystemTime(2000);
+    saveAuto(st, newProject("Other"));
+    expect(st.m[`${KEYS.autos}.corrupt.1000`]).toBe("{first");
+    expect(st.m[`${KEYS.autos}.corrupt.2000`]).toBe("{second");
+    vi.useRealTimers();
+  });
+  it("refuses to save over corrupt data when the backup cannot be written", () => {
+    const base = mem({ [KEYS.autos]: "{not json" });
+    const st = { ...base, setItem: () => { throw new Error("quota"); } };
+    const r = saveAuto(st, tipOnce());
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.reason).toMatch(/backed up/);
+    expect(base.m[KEYS.autos]).toBe("{not json");
+  });
+  it("deleteAuto on a corrupt key refuses and leaves it untouched", () => {
+    const st = mem({ [KEYS.autos]: "{not json" });
+    expect(deleteAuto(st, "x")).toEqual(expect.any(String));
+    expect(st.m[KEYS.autos]).toBe("{not json");
+  });
+  it("saveAuto preserves invalid sibling entries", () => {
+    const st = mem({ [KEYS.autos]: JSON.stringify({ bad: { foo: 1 } }) });
+    saveAuto(st, tipOnce());
+    expect(JSON.parse(st.m[KEYS.autos]).bad).toEqual({ foo: 1 });
   });
   it("autos that is valid JSON but not an object lists nothing", () => {
     for (const raw of ["[]", "null", "5", '"x"']) expect(listAutos(mem({ [KEYS.autos]: raw }))).toEqual([]);
@@ -76,10 +124,17 @@ describe("corrupt storage", () => {
     expect(listAutos(st).map(x => x.id)).toEqual([p.id]);
     expect(loadAuto(st, "bad")).toBeNull();
   });
-  it("getItem throwing is treated as empty", () => {
-    const st = { ...mem(), getItem: () => { throw new Error("denied"); } };
+  it("getItem throwing reads as empty but save, delete and rename refuse and write nothing", () => {
+    const p = tipOnce(), base = mem({ [KEYS.autos]: JSON.stringify({ [p.id]: p }) });
+    const set = vi.fn(base.setItem);
+    const st = { ...base, getItem: () => { throw new Error("denied"); }, setItem: set };
     expect(listAutos(st)).toEqual([]);
-    expect(loadAuto(st, "x")).toBeNull();
+    expect(loadAuto(st, p.id)).toBeNull();
+    expect(saveAuto(st, newProject("Other")).ok).toBe(false);
+    expect(deleteAuto(st, p.id)).toEqual(expect.any(String));
+    expect(renameAuto(st, p.id, "Fresh")).toEqual(expect.any(String));
+    expect(set).not.toHaveBeenCalled();
+    expect(Object.keys(base.m)).toEqual([KEYS.autos]);
   });
   it("saveAuto reports quota errors instead of throwing", () => {
     const st = { ...mem(), setItem: () => { throw new Error("quota"); } };
