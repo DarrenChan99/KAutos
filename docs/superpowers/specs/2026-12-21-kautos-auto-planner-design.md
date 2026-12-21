@@ -15,7 +15,7 @@ Priorities, in order:
 
 ### Success criteria
 - An auto equivalent to `TwoTipSoloAuto` can be built in the app in under 15 minutes, and its export compiles with `./gradlew :TeamCode:compileDebugJavaWithJavac`.
-- All 9 BIOBUZZ autos import with every drive path's waypoints and every dependency correct; only genuinely custom code (e.g. anonymous `WaitAction` subclasses) lands in raw-Java steps.
+- All 9 BIOBUZZ autos import, each with the expected, listed set of raw-Java steps (fixed per fixture in the tests). Every drive path whose waypoints are literal or constant expressions imports with correct waypoints, and every dependency between recognised steps is correct. Runtime-built paths (`for` loops over point lists, `PathPlanning`, `DecisionRoundTripAction` in `RedSmartSoloAuto`) and anonymous subclasses (`ShootSecondCheckAuto`) are expected raw steps.
 - Export, then import, then export is byte-identical for autos made in the app.
 - Every flag in handoff §8.3 is detected, plus the collision and G304 start rules below.
 
@@ -148,7 +148,7 @@ Palette (always visible): Drive, Shoot, Intake, Flower, Wait, Arm, Branch, Secti
 | Drive | `AdaptivePurePursuitAction` (or `PurePursuitAction`) | waypoints, colour | follower type, `setMaxTimeOutMS` (default: sim time × 1.5 rounded up to 100 ms, overridable), `setFinalSearchRadiusMM` 50, `setFinalAngleLockingThresholdDeg` 5, lookahead, plan start (auto / pose) |
 | Shoot | `ShootAllAction` | target: auto, Cell A, Cell B | fixed rps and hood, `setShooterReadyTimeoutMs`, `setShootTimeMs`, gate time (sim) |
 | Intake | `IntakeFullAction` + `IntakeStop` | side front/back/both, "stop when" step | power, fixed time instead of stop |
-| Flower | `FullFlowerAction` (boolean `flowerSideOnly` constructor) | flower 1–4, intake time | intake pose (default from the team's offset), `flowerSideOnly`, path waypoints override, plan start |
+| Flower | `FullFlowerAction` (boolean `flowerSideOnly` constructor) | flower 1 or 2 (3 and 4 are on the opponent half, so they are obstacles only during auto), intake time | intake pose (default from the team's offset), `flowerSideOnly`, path waypoints override, plan start |
 | Wait | `WaitAction` | ms | |
 | Arm | `KServoAutoAction(flowerMech.getServo(), FlowerMech.X_POS)` | UP / HOVER / DOWN | wait before, wait after |
 | Branch | `PickByHiveAction(Cell, whenUp, whenDown)` or `PickBySideAction(lowY, highY)` | type, Cell | |
@@ -177,7 +177,7 @@ A set is done when every non-disabled child is done. Sections and branches are s
 At `30 000 − forceParkMsLeft` the main set stops, and the shooter, intake and turret stop. Only `forcePark` (an adaptive path to `park`) runs. Steps still running then are recorded for the check.
 
 ### 8.2 Action models
-- **Drive:** a polyline from the actual pose at start through the waypoints. A trapezoid speed profile with the robot limits, slowing to a stop at the end; heading interpolated per segment by distance; angular velocity capped. Done at the end, or at its timeout (flagged).
+- **Drive:** a small kinematic pure-pursuit follower, so the simulated robot cuts corners like the real one and collisions are checked on the path it actually drives, not the polyline. It chases a lookahead point (150 mm, from the robot model) along the polyline from the actual start pose through the waypoints. Speed follows a trapezoid profile along the remaining path length with the robot limits, slowing to a stop at the last point. Heading blends toward the next waypoint's heading, with angular velocity capped. Done within the final search radius and angle lock of the last point, or at its timeout (flagged). Written for KAutos; Kalipsim's `sim/planner/follow.ts` is tied to its inch-based drive model, so it is a reference only. Both the polyline (thin) and the followed trajectory (bold) are drawn.
 - **MoveStraightPID:** a straight line along the heading at start with the same profile, ending at the distance or its timeout.
 - **Shoot:** gate time, then feed time, then all held balls go to the target Cell. Target "auto" resolves by robot y vs 1803.4 (Cell A if greater), as `SharedData.getTargetPoint()` does.
 - **Intake:** while running, each tick, any field ball within capture reach of the running side's mouth segment is collected at up to one ball per 150 ms, until 4 are held.
@@ -270,7 +270,7 @@ Codegen rules, all from handoff §1 and §8:
 - **Project JSON:** validated against the schema. Unknown kinds become raw steps.
 - **Java:** a tokenizer and statement matcher over the framework's patterns, not a full Java parser. It recognises:
   - `static final Position X = new Position(...)`, with a small expression evaluator for numbers, `+ − * /`, `Math.toRadians`, `FieldConfig.*_POINT.getX()/getY()`, known constants (`FullFlowerAction.PUSH_IN_MM`) and earlier constants;
-  - `T v = new T(args)`, `v.setName`, `v.setDependentActions`, `set.addAction(v)`, `v.addPosition(...)` in all three overloads, `v.setPlanStartPosition`, the common setters, and `getGoToFlower().<call>`;
+  - `D v = new T(args)` where the declared type `D` may differ (e.g. `IPurePursuitAction` for `AdaptivePurePursuitAction`, used in all 9 autos), `D v = FLAG ? new A(…) : new B(…)` on a static boolean (picks by the flag's value, with a note), static factories with chained setters (`CheckHiveStateAction.untilKnown(Cell.A, LOOK_MS).setKnownEndsOnTip(…)`), `v.setName`, `v.setDependentActions`, `set.addAction(v)`, `v.addPosition(...)` in all three overloads, `v.setPlanStartPosition`, the common setters, `getGoToFlower().<call>` including `clearPoints()` followed by new points;
   - `private KActionSet buildX()` methods and their call sites, which become sections or branch lists;
   - `PickByHiveAction` and `PickBySideAction` constructor args, which become branches;
   - the system rows (`delayBeforeStart`, `shooterRun`, `turretAutoAlign`, `forcePark`) and the start pose, which become project fields;
@@ -278,7 +278,8 @@ Codegen rules, all from handoff §1 and §8:
 - **Points CSV:** goes into the pose library.
 
 Rules for Java import:
-- A statement the matcher can't map, or an expression it can't evaluate, becomes a raw Java step that keeps the original text. It is flagged, and exported unchanged.
+- `while` loops in `runOpMode` (init loop, main loop) are the OpMode skeleton and are recognised as such, not imported as steps.
+- A statement the matcher can't map (including `for` loops, helper methods that build paths at runtime, and anonymous subclasses), or an expression it can't evaluate, becomes a raw Java step that keeps the original text. It is flagged, and exported unchanged.
 - Dependencies that equal the previous sibling become `prev`, so the imported list reads like a hand-made one.
 - After import, a summary lists the counts of steps, poses and raw steps, plus warnings.
 - Round trip is guaranteed (byte-identical) for app-made autos only. Imported hand-written autos re-export in the app's canonical form.
@@ -345,3 +346,14 @@ The UI is verified by running the app and walking the main workflow in a browser
 3. Robot height, stowed footprint, intake mouth width and reach, shot gate time, servo travel and HIVE look time are all unmeasured.
 4. Whether flower intake poses keep the `START_SHIFT_*` correction (handoff §10). The Flower step's default intake pose uses the uncorrected `FieldConfig` points plus the team's 400 mm offset, editable per step.
 5. The manual doesn't state whether LEAVE and PARK are per robot. The sim scores our robot only.
+
+## 17. Build order
+
+The scope is one app, built in milestones that put paths and dependencies first. Each milestone ends with tests green and the app runnable.
+
+| Milestone | Delivers |
+|---|---|
+| M1: core | Project model, dependency resolution, undo; scheduler; Drive, Shoot, Intake, Wait, Arm, Flower, Section and Branch models; HIVE tips and score; field canvas with path editing and robot ghost; step list with palette and dependency chip; inspector; library with autosave; whole-OpMode and section export; `compile-check` |
+| M2: checks | Collision engine, every check rule, branch coverage runs, checks panel with jump-to |
+| M3: import | Project JSON import, Java importer against the 9 fixtures, points CSV |
+| M4: everything else | Remaining exports (actions only, single action, points map, Mermaid), dependency graph view, Gantt timeline, pose library UI, More ▾ classes, keyboard shortcuts |
