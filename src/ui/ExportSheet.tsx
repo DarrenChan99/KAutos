@@ -133,6 +133,7 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
             <h3>{section ? "To use it" : "To run it"}</h3>
             {section ? <p>Paste the methods into your OpMode's class, and the lines at the end where that OpMode builds the list this section goes in. The OpMode needs the same fields and imports as one from KAutos.</p>
               : <p>Select {auto.name} in the OpMode list on the Driver Station.</p>}
+            <p>Corners and settling at the end of a drive take longer on the robot than here, so leave some spare time.</p>
           </section>
         </div>
       </div>

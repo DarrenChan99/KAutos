@@ -7,7 +7,7 @@ export interface SimEvent { t: number; stepId: string; type: "shot" | "tip" | "c
 /** One ball in the air. `ball` counts from 0 within its step; `from` is where the robot was. */
 export interface Launch { stepId: string; ball: number; leaveT: number; landT: number; cell: "A" | "B"; from: Vec; result: "in" | "miss" | "wasted" }
 
-export interface Mech { front: { down: boolean; running: boolean }; back: { down: boolean; running: boolean }; arm: "UP" | "HOVER" | "DOWN" }
+export interface Mech { front: { down: boolean; running: boolean }; back: { down: boolean; running: boolean; partly?: boolean }; arm: "UP" | "HOVER" | "DOWN" } // partly: a flower raised it a little and the robot still takes it as down, so lowering it does nothing until it has been raised
 
 const PRELOAD = 4;
 const TIP_POINTS = 20, LEAVE_POINTS = 3, PARK_POINTS = 5, WALL_TOUCH_MM = 10;

@@ -204,7 +204,7 @@ public class Nested extends KOpMode {
         tripDrive.setName("tripDrive");
         tripDrive.setPlanStartPosition(ROBOT_START_POS);
         tripDrive.addPosition(700, 2600, 0);
-        tripDrive.setMaxTimeOutMS(1200);
+        tripDrive.setMaxTimeOutMS(3500);
         tripDrive.setFinalSearchRadiusMM(50);
         tripDrive.setFinalAngleLockingThresholdDeg(5);
         tripDrive.setDependentActions(tripWait);

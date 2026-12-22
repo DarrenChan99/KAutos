@@ -1,4 +1,4 @@
-import { addsLoop, INTAKE_MS, repair, newProject, newStep, newStepAt, newStepsAt, updateStep, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
+import { addsLoop, INTAKE_MS, repair, newProject, newStep, newStepAt, newStepsAt, updateStep, validateProjectName, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
 import { neighbours, resolveDeps, findCycles } from "../src/model/deps";
 import { Draft, History } from "../src/model/history";
 import type { Project, Step, StepKind } from "../src/model/types";
@@ -323,4 +323,9 @@ it("neighbours are what a step waits for and what waits for it", () => {
   const list = [step("a", { mode: "prev" }), step("b", { mode: "prev" }), step("c", { mode: "withPrev" }), step("d", { mode: "custom", ids: ["a", "c"] })];
   const of = (id: string) => { const { waits, starts } = neighbours(list, id); return [waits, starts].map(l => l.map(s => s.id).join("")); };
   expect([of("a"), of("c"), of("d")]).toEqual([["", "bcd"], ["a", "d"], ["ac", ""]]);
+});
+
+it("an auto can't have the name of a class its Java uses", () => {
+  for (const name of ["DriveTrain", "Cell", "PickBySideAction", "Math"]) expect(validateProjectName(name)).toBe(`"${name}" is a class the Java uses. Choose another name`);
+  for (const name of ["TwoTips", "Red", "Auto"]) expect(validateProjectName(name)).toBeNull();
 });

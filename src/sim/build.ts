@@ -87,6 +87,9 @@ function stallAt({ robot, field }: Project, n: 1 | 2): (at: Pose) => Vec {
   };
 }
 
+/** How long a shot waits before it feeds. */
+export const shotWaitMs = ({ params }: Extract<Step, { kind: "shoot" }>, robot: Project["robot"]): number => Math.min(params.gateMs ?? robot.shotGateMs, params.readyTimeoutMs ?? 1000);
+
 /** How long after a flower starts the robot lowers the arm: the wait of flowerLowering in FullFlowerAction. */
 const FLOWER_ARM_DELAY_MS = 1000;
 
@@ -143,7 +146,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
   const wait = (ms: number): Phase => (ctx, t0) => ctx.t - t0 >= ms;
 
   function flower(s: Flower): Phase[] {
-    const n = s.params.flower, ip = intakePose(s), stalled = stallAt(p, n);
+    const n = s.params.flower, ip = intakePose(s), stalled = stallAt(p, n), sides = sidesOf(s.params.flowerSideOnly ? "back" : "both");
     const here = (): Pose => ({ x: world.pose.x, y: world.pose.y, deg: toDeg(world.pose.theta) });
     const stall = () => { world.pose = { ...stalled(here()), theta: world.pose.theta }; };
     const back = () => [pushTarget(here())];
@@ -153,15 +156,17 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
       if (armT0 < 0) armT0 = ctx.t + FLOWER_ARM_DELAY_MS;
       const e = ctx.t - armT0;
       if (e >= 0) world.mech.arm = e >= robot.servoMs && e < 2 * robot.servoMs ? "HOVER" : "DOWN";
+      if (e >= 0 && e < 3 * robot.servoMs) world.mech.back.partly = true; // FlowerMoveAction lifts the back pivot with each move, past IntakeModule
       return phase(ctx, t0);
     };
     const pushDrive = drive(s.id, back, { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 1000, straight: true }, false, stall);
     const phases: Phase[] = [
-      () => { world.mech.back.down = world.mech.back.running = true; intakeId = s.id; return true; },
-      drive(s.id, () => [{ x: ip.x, y: ip.y + 100, deg: ip.deg }, ip], { finalRadiusMm: 75, angleLockDeg: 15, timeoutMs: 5000 }),
+      () => { sides.forEach(x => { world.mech[x].down = world.mech[x].running = true; }); intakeId = s.id; return true; },
+      // The robot turns to the wrong heading here: FullFlowerAction gives addPosition(x, y, degrees) its heading in radians. Once that is fixed there, this is `deg: ip.deg`.
+      drive(s.id, () => [{ x: ip.x, y: ip.y + 100, deg: toRad(ip.deg) }, ip], { finalRadiusMm: 75, angleLockDeg: 15, timeoutMs: 5000 }),
       pushDrive,
       wait(s.params.intakeTimeMs),
-      ctx => { world.takeFlower(ctx.t, s.id, n); world.mech.back.running = false; return true; },
+      ctx => { world.takeFlower(ctx.t, s.id, n); sides.forEach(x => { world.mech[x].running = false; }); return true; },
       ctx => ctx.t - armT0 >= 3 * robot.servoMs, // the step isn't over until the arm is
     ];
     return phases.map(withArm);
@@ -204,7 +209,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
           finalRadiusMm: s.params.finalRadiusMm, angleLockDeg: s.params.angleLockDeg, timeoutMs: s.params.timeoutMs ?? 15000,
         })]));
       case "shoot": {
-        const gate = Math.min(s.params.gateMs ?? robot.shotGateMs, s.params.readyTimeoutMs ?? 1000);
+        const gate = shotWaitMs(s, robot);
         const total = gate + (s.params.shootTimeMs ?? robot.shotFeedMs);
         let cell: "A" | "B" | undefined, plan: { leaveT: number; landT: number }[] | undefined, next = 0;
         return reg(new Seq(s.id, [(ctx, t0) => {
@@ -258,7 +263,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
             return true;
           },
           wait(robot.pivotMs),
-          () => { world.mech[side].down = pos === "down"; return true; },
+          () => { world.mech[side].down = pos === "down"; if (side === "back" && pos === "up") world.mech.back.partly = false; return true; },
         ]));
       }
       case "section": return reg(new SimSet(s.id, buildList(s.children, null)));

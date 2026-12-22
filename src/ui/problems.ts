@@ -1,14 +1,14 @@
 import { exportOpMode, exportSection } from "../export/java";
 import { cap, num } from "../export/fmt";
-import type { Place } from "../export/aim";
-import { undecided, type Undecided } from "../export/values";
+import { looksAcross, movesAfterLook, overlaps, type Place } from "../export/aim";
+import { likelyMs, undecided, type Undecided } from "../export/values";
 import { findCycles, resolveDeps } from "../model/deps";
 import { findStep, isBranch, walk } from "../model/project";
-import type { Branching, Project, Step } from "../model/types";
+import type { Project, Step } from "../model/types";
 import { isAssumed, picksWithoutLook, PLAN, sameCause, search, unreached, wasRight, type Cause, type Outcome } from "../sim/outcomes";
-import { looksBefore } from "../sim/build";
+import { looksBefore, shotWaitMs } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
-import type { SimEvent } from "../sim/world";
+import { other, type SimEvent } from "../sim/world";
 import { frameAt } from "./fieldGeom";
 import { fmtS, pathLength } from "./format";
 import { lowerFirst, plural, whenText } from "../sim/words";
@@ -69,18 +69,16 @@ export interface Problem { key: string; severity: "error" | "warning"; title: st
 
 /** A drive that is over at once skips a path longer than this. */
 const LONG_MM = 200;
-/** A drive that ends this near its start ends where it starts. */
-const SAME_MM = 50;
 
-/** The length of the path a drive skipped, because it began near enough to its last point, and how near; or null. */
-function skipped(sim: SimResult, s: Step): { mm: number; near: number } | null {
+/** The length of the path a drive skipped, because all of it was close enough to its last point, or null. */
+function skipped(sim: SimResult, s: Step): number | null {
   const span = sim.spans.get(s.id), from = sim.driveStarts.get(s.id);
   if (s.kind !== "drive" || !from || span?.end !== span?.start || s.params.waypoints.length < 2) return null;
-  const mm = pathLength(from, s.params.waypoints), last = s.params.waypoints.at(-1)!;
-  return mm > LONG_MM ? { mm, near: Math.hypot(last.x - from.x, last.y - from.y) } : null;
+  const mm = pathLength(from, s.params.waypoints);
+  return mm > LONG_MM ? mm : null;
 }
 
-const assumes = (s: Branching) => `The robot assumes Cell A is up, so it takes the ${sideName(s, s.kind === "pickByHive" && s.params.cell === "A" ? "a" : "b")} side`;
+const NO_LOOK = "Without a look, the robot goes by the last thing its camera saw, or takes Cell A as up if it saw nothing. So it may take either side";
 
 const namer = (p: Project) => (id: string): string => findStep(p, id)!.step.name;
 /** The looks that saw nothing before `t`, and which of them the camera is made to miss in this run. */
@@ -114,7 +112,7 @@ function lookProblem(p: Project, sim: SimResult, cause: Cause[], s: Step): Pick<
   if (weak) return say(none ? `${nameOf(weak)} gives up before it can read. Set its ${ms}` : `${nameOf(weak)} gives up before it can read, so it goes by ${nameOf(pick.look!)}, from before the tip. Set ${nameOf(weak)}'s ${ms}`);
 
   const add = "Add a look just before this branch";
-  if (none) return blank.all.length ? say(`${nameOf(blank.all.at(-1)!)} gives up before it can read, and before ${nameOf(past[tipAt]!.stepId)} tips the HIVE. ${add}`, "look") : say(assumes(s), "look");
+  if (none) return blank.all.length ? say(`${nameOf(blank.all.at(-1)!)} gives up before it can read, and before ${nameOf(past[tipAt]!.stepId)} tips the HIVE. ${add}`, "look") : say(NO_LOOK, "look");
   const look = findStep(p, pick.look!)!.step, shot = nameOf(past[tipAt]!.stepId), old = `${shot} tips the HIVE after ${look.name} has looked`;
   const movable = pick.why === "reading" && s.after.mode === "prev" && look.after.mode === "prev" && !isNeeded(p, look.id, s.id);
   return movable ? say(`${old}. Move ${look.name} to after ${shot}, just before this branch`) : say(`${old}. ${add}`, "look");
@@ -148,17 +146,30 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
     key: `${s.id}:${rule}`, severity, title: `"${s.name}" ${title}`, detail: when ? `${when}: ${lowerFirst(detail)}` : detail, stepId: s.id, t, cause, ...(fix && { fix }),
   });
 
+  const crossing = new Set([...sim.spans.values()].some(x => x.timedOut !== undefined) ? overlaps(p).flat().map(s => s.id) : []); // that they run at once is said instead
+  const lifts = new Set<number>(); // when each flower lifted the back intake that an intake was already told about
   const noBalls: number[] = []; // when each intake that failed was over
   for (const s of steps.values()) {
     const span = sim.spans.get(s.id), stop = s.kind === "intake" && s.params.stopAfter ? steps.get(s.params.stopAfter) : undefined;
     // A group is cut because a step in it is, and an intake because the step that stops it isn't over.
     if (span?.cut && s.kind !== "section" && !isBranch(s) && !stop) add("cut", s, sim.forceParkT, `is still running at ${num(sim.forceParkT / 1000)} s`, "Force park stops it there. Shorten the auto or end this step sooner", { severity: "error" });
-    if (span?.timedOut !== undefined) add("timeout", s, span.timedOut, "hit its timeout", `It gave up at ${fmtS(span.timedOut)} before reaching its last point. ${s.kind === "flower" ? `Start it closer to Flower ${s.params.flower}` : "Raise its time limit or shorten its path"}`);
+    if (span?.timedOut !== undefined && !crossing.has(s.id)) add("timeout", s, span.timedOut, "hit its timeout", `It gave up at ${fmtS(span.timedOut)} before reaching its last point. ${s.kind === "flower" ? `Start it closer to Flower ${s.params.flower}` : "Raise its time limit or shorten its path"}`);
     const skip = skipped(sim, s);
-    if (skip && s.kind === "drive") {
-      const path = `skips its ${Math.round(skip.mm)} mm path`, near = Math.floor(skip.near);
-      if (skip.near <= SAME_MM) add("skip", s, span!.start, "ends where it starts, so it doesn't move", `It ${path}. Split it into two drives`);
-      else add("skip", s, span!.start, "doesn't move", `It starts ${near} mm from its last point and Close enough is ${num(s.params.finalRadiusMm)} mm, so it ${path}. Set Close enough below ${near} mm`);
+    if (skip !== null && s.kind === "drive") add("skip", s, span!.start, "doesn't move", `Its path is ${Math.floor(skip)} mm and Close enough is ${num(s.params.finalRadiusMm)} mm, so it is over at once. Set Close enough below ${Math.floor(skip)} mm`);
+    if (s.kind === "drive" && s.params.timeoutMs !== undefined && span && span.end !== null && !span.cut && span.timedOut === undefined && s.params.timeoutMs < likelyMs(span.end - span.start)) {
+      add("limit", s, span.start, "may run out of time", `Its time limit is ${num(s.params.timeoutMs)} ms, but the robot may need up to ${likelyMs(span.end - span.start)} ms. Raise it, or clear it to let KAutos choose`);
+    }
+    if ((s.kind === "intake" || s.kind === "flower") && span && !span.disabled) {
+      const shot = [...steps.values()].find(x => {
+        const on = x.kind === "shoot" && sim.spans.get(x.id);
+        return on && !on.disabled && sim.launches.some(l => l.stepId === x.id) && span.start >= on.start + shotWaitMs(x, p.robot) && span.start < (on.end ?? Infinity);
+      });
+      if (shot) add("feeding", s, span.start, `starts while "${shot.name}" is feeding`, `The robot closes the stopper when an intake starts, so balls may stay in. Start it after "${shot.name}"`);
+    }
+    if (s.kind === "intake" && s.params.side !== "front" && span && !span.disabled && frameAt(sim, span.start).back.partly) {
+      const since = sim.frames.findLastIndex(f => f.t <= span.start && !f.back.partly), told = lifts.has(since);
+      lifts.add(since);
+      if (!told) add("partly", s, span.start, "may run partly raised", "After a flower the back intake may still be partly raised. A Pivot up step for it before this one fixes that");
     }
     const blind = lookProblem(p, sim, cause, s);
     if (blind) add("blind", s, span!.start, blind.title, blind.detail, blind);
@@ -200,8 +211,8 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
   return out;
 }
 
-/** What is wrong with the steps themselves, whatever happens. */
-function setupProblems(p: Project): Problem[] {
+/** What is wrong with the steps themselves, whatever happens. `drawing`: the drive whose path is being drawn. */
+function setupProblems(p: Project, drawing?: string): Problem[] {
   const out: Problem[] = [], seen = new Set<Step[]>();
   walk(p.steps, (_, list) => {
     if (seen.has(list)) return;
@@ -209,8 +220,19 @@ function setupProblems(p: Project): Problem[] {
     const loop = findCycles(list);
     for (const s of list) if (loop.has(s.id)) out.push({ key: `${s.id}:loop`, severity: "error", title: `"${s.name}" waits on itself`, detail: "Its dependencies form a loop, so it never runs", stepId: s.id });
   });
+  const add = (rule: string, s: Step, title: string, detail: string, severity: Problem["severity"] = "warning") => out.push({ key: `${s.id}:${rule}`, severity, title: `"${s.name}" ${title}`, detail, stepId: s.id });
+  walk(p.steps, s => { if (isPathless(s) && s.id !== drawing) add("path", s, "has no path", "Draw its path or delete it", "error"); });
+  for (const s of looksAcross(p)) {
+    const { cell } = s.params, near = other(cell);
+    add("half", s, "may look at a Cell on the other half", `The camera faces the Cell on the robot's own half, and the robot can be on Cell ${near}'s half here. Look at Cell ${near}, or drive to Cell ${cell}'s half first`);
+  }
+  for (const [a, b] of overlaps(p)) add("overlap", b, `can run at the same time as "${a.name}"`, "The robot can only follow one path at a time. Set Starts to After previous, or make one wait for the other");
+  for (const { pick, look, mover } of movesAfterLook(p)) add("newer", pick, "may go by something newer than its look", `"${mover.name}" can run between "${look.name}" and this branch. The robot goes by the last thing its camera saw, so it may take the other side. Put the look just before the branch`);
   return out;
 }
+
+const isPathless = (s: Step): boolean => s.kind === "drive" && !s.params.waypoints.length;
+const hasPathless = (p: Project): boolean => { let any = false; walk(p.steps, s => { any ||= isPathless(s); }); return any; };
 
 /** Of the problems of a run made with `cause`, those to say. One that rests on an assumption speaks only for the steps nothing real gets to. */
 export function worthSaying(found: Problem[], cause: Cause[], list: Outcome[]): Problem[] {
@@ -236,7 +258,7 @@ function* idleProblems(p: Project, list: Outcome[], told: Problem[]): Generator<
     const side = shut(s);
     return side ? !side.listed : !late;
   });
-  const unread = blind.map((s): Problem => ({ key: `${s.id}:blind`, severity: "warning", title: `"${s.name}" picks without looking at the HIVE`, detail: assumes(s), stepId: s.id, fix: "look" }));
+  const unread = blind.map((s): Problem => ({ key: `${s.id}:blind`, severity: "warning", title: `"${s.name}" picks without looking at the HIVE`, detail: NO_LOOK, stepId: s.id, fix: "look" }));
   return unread.concat(steps.map(s => {
     const side = shut(s);
     return {
@@ -261,12 +283,12 @@ export function* survey(p: Project): Generator<void, { list: Outcome[]; problems
   return { list, problems: once(problems) };
 }
 
-/** What to show: `sim` is the plan, `others` what is known of other runs. One entry per step and rule, from the plan if it happens there. Errors come first, then what the plan does, then by time. */
-export function problems(p: Project, sim: SimResult, exp: Exported, others: Problem[] = []): Problem[] {
-  // Of an unplaced auto the field already asks where it starts.
-  const failed: Problem[] = exp.state !== "failed" || p.unplaced ? [] : [{ key: "export", severity: "error", title: "Java export failed", detail: exp.reason }];
+/** What to show: `sim` is the plan, `others` what is known of other runs. One entry per step and rule, from the plan if it happens there. `drawing`: a drive that gets its path just now. Errors come first, then what the plan does, then by time. */
+export function problems(p: Project, sim: SimResult, exp: Exported, others: Problem[] = [], drawing?: string): Problem[] {
+  // Of an unplaced auto the field already asks where it starts, and a drive without a path has an entry of its own.
+  const failed: Problem[] = exp.state !== "failed" || p.unplaced || hasPathless(p) ? [] : [{ key: "export", severity: "error", title: "Java export failed", detail: exp.reason }];
   const rank = (q: Problem) => (q.severity === "error" ? 0 : 2) + (!q.cause || sameCause(q.cause, PLAN) ? 0 : 1);
-  return once([...setupProblems(p), ...runProblems(p, sim), ...failed, ...others]).sort((a, b) => rank(a) - rank(b) || (a.t ?? Infinity) - (b.t ?? Infinity) || 0); // Infinity − Infinity is NaN
+  return once([...setupProblems(p, drawing), ...runProblems(p, sim), ...failed, ...others]).sort((a, b) => rank(a) - rank(b) || (a.t ?? Infinity) - (b.t ?? Infinity) || 0); // Infinity − Infinity is NaN
 }
 
 /** After an edit, until the search is done again: the problems found before it, without those of steps that are gone or of the runs simulated `again`. */

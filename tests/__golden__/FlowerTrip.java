@@ -137,9 +137,9 @@ public class FlowerTrip extends KOpMode {
 
         IPurePursuitAction drive1 = new AdaptivePurePursuitAction(driveTrain);
         drive1.setName("drive1");
-        drive1.setPlanStartPosition(new Position(379, 2431.76, Math.toRadians(0)));
+        drive1.setPlanStartPosition(new Position(379, 2432.21, Math.toRadians(0)));
         drive1.addPosition(ROBOT_START_POS);
-        drive1.setMaxTimeOutMS(1400);
+        drive1.setMaxTimeOutMS(3700);
         drive1.setFinalSearchRadiusMM(50);
         drive1.setFinalAngleLockingThresholdDeg(5);
         drive1.setDependentActions(arm2);

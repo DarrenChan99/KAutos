@@ -67,6 +67,9 @@ import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.cameraVision.HiveS
 export const imports = (pickBySide: boolean): string =>
   IMPORTS_BEFORE_PICK_BY_SIDE + (pickBySide ? PICK_BY_SIDE_IMPORT : "") + IMPORTS_AFTER_PICK_BY_SIDE;
 
+/** Classes the Java uses by their short names, so none of them can be the name of its own class. */
+export const TEMPLATE_CLASSES = ["Math", ...[...imports(true).matchAll(/\.(\w+);$/gm)].map(m => m[1]!)];
+
 /** Class header through the static fields; `poseFields` are the indented `Position` lines. */
 export const classHead = (name: string, forceParkMsLeft: string, poseFields: string): string => `
 @Config

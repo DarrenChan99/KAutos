@@ -2,7 +2,7 @@ import { DEFAULT_POSES } from "../field/field";
 import { endWaits, findCycles, reach, resolveDeps } from "./deps";
 import { DEFAULT_SETTINGS, settingsFrom } from "./settings";
 import type { Branching, NamedPose, Project, Step, StepKind, Waypoint } from "./types";
-import { TEMPLATE_CONSTANTS, TEMPLATE_IDENTIFIERS } from "../export/template";
+import { TEMPLATE_CLASSES, TEMPLATE_CONSTANTS, TEMPLATE_IDENTIFIERS } from "../export/template";
 
 const PALETTE = ["#C7B8FF", "#5FE0CF", "#FFC94D", "#FF8FC1", "#FFAD7A", "#E4EE7A", "#F59BFF", "#D3DAE6"];
 
@@ -147,7 +147,8 @@ export function validatePoseName(name: string): string | null {
 }
 
 export function validateProjectName(name: string): string | null {
-  return /^[A-Z][A-Za-z0-9]*$/.test(name) ? null : "Use UpperCamelCase letters and digits";
+  if (!/^[A-Z][A-Za-z0-9]*$/.test(name)) return "Use UpperCamelCase letters and digits";
+  return TEMPLATE_CLASSES.includes(name) ? `"${name}" is a class the Java uses. Choose another name` : null;
 }
 
 /** The name, or the first free one of `base`2, `base`3, … */

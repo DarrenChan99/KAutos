@@ -112,10 +112,11 @@ function useSessionState(boot: Boot) {
   const real = useMemo(() => unforced(run.auto), [run.auto]), planned = !run.test && real === run.auto;
   const plan = useMemo(() => planned ? sim : simulate(real), [planned, planned ? sim : null, real]);
   const exp = useMemo(() => exportNow(outcomes, auto, failedOn === auto), [outcomes, auto, failedOn]);
+  const drawing = tool === "draw" && rawSel.kind === "step" ? rawSel.id : undefined;
   const problems = useMemo(() => {
     const others = othersNow(outcomes, run.auto, failedOn === run.auto, real, [PLAN, ...(run.test ? [run.test] : [])]);
-    return allProblems(real, plan, exp, run.test ? [...others, ...worthSaying(runProblems(run.project, sim, run.test), run.test, outcomes?.list ?? [])] : others);
-  }, [outcomes, failedOn, run, real, plan, exp, sim]);
+    return allProblems(real, plan, exp, run.test ? [...others, ...worthSaying(runProblems(run.project, sim, run.test), run.test, outcomes?.list ?? [])] : others, drawing);
+  }, [outcomes, failedOn, run, real, plan, exp, sim, drawing]);
 
   const guide = guided.on ? checklist(auto, { ...guided, placed: !placing, checked: fresh }, problems.length) : null;
   if (guide?.every(Boolean)) setGuided(was => ({ ...was, on: false })); // done for good, whatever is edited next

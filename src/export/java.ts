@@ -61,6 +61,8 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
   declare(ctx, v);
   switch (s.kind) {
     case "drive": {
+      // On the robot it would never plan a path, and only a planned one can time out, so it would never end.
+      if (!s.params.waypoints.length) throw new Error(`KAutos export: "${v}" has no path. Draw its path or delete it`);
       const q = s.params, { start, note } = planStart(ctx, s, lastEnd), limit = limitOf(ctx.list, s.id);
       const timeout = q.timeoutMs !== undefined ? `${num(q.timeoutMs)});`
         : limit ? `${limit.ms});${source(ctx, "longest", limit.from)}` : `15000); // ${startOf(ctx.list, s.id) ? "always cut short by force park" : "not reached"} in the sim`;

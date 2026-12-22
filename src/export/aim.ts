@@ -2,7 +2,8 @@ import type { Vec } from "../field/geom";
 import { findCycles, reach, resolveDeps } from "../model/deps";
 import { isBranch, walk, type Hit } from "../model/project";
 import type { Branching, Project, Step } from "../model/types";
-import { flowerPoses } from "../sim/build";
+import { flowerPoses, looksBefore } from "../sim/build";
+import { other } from "../sim/world";
 
 type Mover = Extract<Step, { kind: "drive" | "flower" }>;
 /** Somewhere the robot could be: at the start pose, where a step ends, or during one that isn't sure to be over. */
@@ -10,11 +11,8 @@ export interface Place { how: "start" | "after" | "during"; step?: Mover }
 /** What an auto target could be, with the places for each Cell. `side`: the shot is on a side of this branch and nothing there surely moves the robot first. */
 export interface Aims { A: Place[]; B: Place[]; side?: Branching }
 
-/**
- * The Cells an auto target could be, whatever the HIVE does and however long each step takes. It depends only on the half the robot is on, so this
- * collects every place the robot could be when the shot starts, from the steps and what they wait for. Both sides of a branch are possible, unless the shot is on one.
- */
-export function aimsOf(p: Project, shot: Step): Aims {
+/** What the steps and what they wait for say of their order, however long each takes. */
+function order(p: Project) {
   const hits = new Map<Step, Hit[]>(); // each step with all it is in, the outermost first
   walk(p.steps, (step, list, parent) => { hits.set(step, [...(parent ? hits.get(parent)! : []), { step, list, parent }]); });
   const lists = new Map<Step[], { waits: Map<string, string[]>; loop: Set<string> }>();
@@ -41,13 +39,45 @@ export function aimsOf(p: Project, shot: Step): Aims {
   /** What has surely ended, if it runs at all, when `s` starts. */
   const before = (s: Step): Set<Step> => new Set(hits.get(s)!.flatMap(waits).flatMap(w => [...over(w)]));
 
-  const isMover = (s: Step): s is Mover => s.kind === "flower" || s.kind === "drive" && s.params.waypoints.length > 0;
+  const isIn = (s: Step, list: Step[]) => hits.get(s)!.some(h => h.list === list);
+  const isApart = (a: Step, b: Step) => hits.get(a)!.some(({ list, parent }) => parent && isBranch(parent) && isIn(b, parent.branches.a === list ? parent.branches.b : parent.branches.a));
+  const movers = [...hits.keys()].filter(isMover).filter(m => !isDead(m));
+  return { hits, isDead, before, isIn, isApart, movers };
+}
+
+const isMover = (s: Step): s is Mover => s.kind === "flower" || s.kind === "drive" && s.params.waypoints.length > 0;
+
+/** The drives and flowers that could run at the same time, in pairs. */
+export function overlaps(p: Project): [Mover, Mover][] {
+  const { movers, before, isApart } = order(p);
+  return movers.flatMap((b, i) => movers.slice(0, i).filter(a => !isApart(a, b) && !before(a).has(b) && !before(b).has(a)).map((a): [Mover, Mover] => [a, b]));
+}
+
+/** For each HIVE branch, the first drive or flower that could run after its look began and before the branch chooses. */
+export function movesAfterLook(p: Project): { pick: Branching; look: Step; mover: Mover }[] {
+  const { hits, movers, before, isApart, isDead } = order(p), looks = looksBefore(p.steps), all = [...hits.keys()];
+  return all.flatMap(pick => {
+    if (pick.kind !== "pickByHive" || isDead(pick)) return [];
+    const waits = [...before(pick)];
+    for (const look of all.filter(s => looks.get(pick.id)!.includes(s.id))) {
+      // What waits for all that the branch waits for can't start before the branch does.
+      const mover = movers.find(m => !isApart(m, pick) && !isApart(m, look) && !before(look).has(m) && !waits.every(w => before(m).has(w)));
+      if (mover) return [{ pick, look, mover }];
+    }
+    return [];
+  });
+}
+
+/**
+ * The Cells an auto target could be, whatever the HIVE does and however long each step takes. It depends only on the half the robot is on, so this
+ * collects every place the robot could be when the shot starts, from the steps and what they wait for. Both sides of a branch are possible, unless the shot is on one.
+ */
+export function aimsOf(p: Project, shot: Step): Aims {
+  const { hits, isDead, before, isIn, isApart, movers: all } = order(p);
   /** Does it move the robot whichever sides its branches take? */
   const moves = (s: Step): boolean => !isDead(s) && (isMover(s) || s.kind === "section" && s.children.some(moves) || isBranch(s) && s.branches.a.some(moves) && s.branches.b.some(moves));
-  const isIn = (s: Step, list: Step[]) => hits.get(s)!.some(h => h.list === list);
   /** Does `s` run whenever these do? */
   const runsWith = (s: Step, these: Step[]) => hits.get(s)!.every(h => !h.parent || !isBranch(h.parent) || these.some(x => isIn(x, h.list)));
-  const isApart = (a: Step, b: Step) => hits.get(a)!.some(({ list, parent }) => parent && isBranch(parent) && isIn(b, parent.branches.a === list ? parent.branches.b : parent.branches.a));
   const path = (m: Mover): Vec[] => {
     if (m.kind === "drive") return m.params.waypoints;
     const [at, end] = flowerPoses(p, m);
@@ -59,7 +89,7 @@ export function aimsOf(p: Project, shot: Step): Aims {
     const places = out[at.y > p.field.size / 2 ? "A" : "B"];
     if (!places.some(q => q.how === how && q.step === step)) places.push({ how, step });
   };
-  const movers = [...hits.keys()].filter(isMover).filter(m => !isDead(m) && !isApart(m, shot) && !before(m).has(shot)), rests = new Set<Mover | "start">();
+  const movers = all.filter(m => !isApart(m, shot) && !before(m).has(shot)), rests = new Set<Mover | "start">();
   // Where the robot could be when the shot starts, and when each drive it doesn't wait for does: a path begins where the robot is, and can lead back there.
   // With each, the drive to say: a path the shot does wait for only matters during another that began on it.
   const starts = new Map<Step, Mover | undefined>([[shot, undefined]]), waited = before(shot);
@@ -81,6 +111,12 @@ export function aimsOf(p: Project, shot: Step): Aims {
   }
   const side = hits.get(shot)!.findLast(({ list, parent }) => parent?.kind === "pickBySide" && !sureBefore(shot).some(n => isIn(n, list) && runsWith(n, [shot])))?.parent;
   return side ? { ...out, side: side as Branching } : out;
+}
+
+/** The looks that could run with the robot on the other half than the Cell they look at. */
+export function looksAcross(p: Project): Extract<Step, { kind: "look" }>[] {
+  const { hits, isDead } = order(p);
+  return [...hits.keys()].filter(s => s.kind === "look").filter(s => !isDead(s) && aimsOf(p, s)[other(s.params.cell)].length > 0);
 }
 
 /** The one Cell an auto target is, or null when it must be given one. */

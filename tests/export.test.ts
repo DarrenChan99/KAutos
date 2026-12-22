@@ -201,20 +201,16 @@ describe("exportOpMode: fix round 1", () => {
     expect(() => exportOpMode(p)).toThrow(/duplicate Java identifier "intake1Stop"/);
   });
 
-  it("drive timeout has a 1000 ms floor; longer drives use 1.5x the sim", () => {
-    let p = newProject("Short");
-    const d = newStep(p, "drive") as Extract<ReturnType<typeof newStep>, { kind: "drive" }>;
-    d.params.waypoints = [{ x: p.start.x + 40, y: p.start.y, deg: 0 }];
-    p = insertStep(p, null, null, 0, d);
-    const sim = simulate(p), span = sim.spans.get(d.id)!;
-    expect(Math.ceil((span.end! - span.start) * 1.5 / 100) * 100).toBeLessThan(1000);
-    expect(exportOpMode(p)).toContain(`${d.name}.setMaxTimeOutMS(1000);`);
+  it("refuses a drive without a path, which would never end on the robot", () => {
+    const q = nested();
+    walk(q.steps, s => { if (s.kind === "drive") s.params.waypoints = []; });
+    const reason = 'KAutos export: "tripDrive" has no path. Draw its path or delete it';
+    expect(() => exportOpMode(q)).toThrow(reason);
+    expect(() => exportSection(q, q.steps.find(s => s.kind === "section")!.id)).toThrow(reason);
+  });
 
-    const q = nested(), qs = simulate(q);
-    let id = ""; walk(q.steps, s => { if (s.name === "tripDrive") id = s.id; });
-    const sp = qs.spans.get(id)!, want = Math.max(1000, Math.ceil((sp.end! - sp.start) * 1.5 / 100) * 100);
-    expect(want).toBeGreaterThan(1000);
-    expect(exportOpMode(q)).toContain(`tripDrive.setMaxTimeOutMS(${want});`);
+  it("a drive gets at least 3 s; longer ones get twice the sim and 1.5 s more", () => {
+    expect([0, 740, 760, 2000].map(driveTimeoutMs)).toEqual([3000, 3000, 3100, 5500]);
   });
 
   it("a pose tag no longer matching the waypoint writes the literal coordinates", () => {
@@ -286,7 +282,7 @@ describe("every side of a branch", () => {
   it("a step the plan skips gets its start and time from the simplest run that reaches it, and says which", () => {
     const p = bothSides(), java = exportOpMode(p), miss = outcomes(p)[1]!.sim, { x, y, deg } = miss.driveStarts.get(id(p, "drive6"))!;
     expect(line(java, "drive6.setPlanStart")).toBe(`drive6.setPlanStartPosition(new Position(${num(x)}, ${num(y)}, Math.toRadians(${num(deg)}))); // plan start when shoot2 misses 1 ball`);
-    expect(line(java, "drive6.setMaxTime")).toMatch(/^drive6\.setMaxTimeOutMS\(1\d00\); \/\/ longest when shoot2 misses 1 ball$/);
+    expect(line(java, "drive6.setMaxTime")).toMatch(/^drive6\.setMaxTimeOutMS\(\d+\); \/\/ longest when shoot2 misses 1 ball$/);
     expect(line(java, "shoot6.setTarget")).toBe("shoot6.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target");
     expect(line(java, "shoot4.setTarget")).toBe("shoot4.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target");
     expect(line(java, "drive2.setPlanStart")).not.toContain("//");
@@ -310,8 +306,8 @@ describe("every side of a branch", () => {
   it("a drive both sides lead to starts where the plan does, with time for the longest way there", () => {
     const p = joined(800, 3000), d = id(p, "drive3"), java = exportOpMode(p), ms = (o: Outcome) => { const s = o.sim.spans.get(d)!; return s.end! - s.start; }, [plan, ...rest] = outcomes(p);
     const longest = Math.max(...rest.map(ms));
-    expect(longest).toBeGreaterThan(ms(plan!) * 1.5);
-    expect(line(java, "drive3.setMaxTime")).toBe(`drive3.setMaxTimeOutMS(${Math.ceil(longest * 1.5 / 100) * 100}); // longest when shoot2 misses 1 ball`);
+    expect(driveTimeoutMs(longest)).toBeGreaterThan(driveTimeoutMs(ms(plan!)));
+    expect(line(java, "drive3.setMaxTime")).toBe(`drive3.setMaxTimeOutMS(${driveTimeoutMs(longest)}); // longest when shoot2 misses 1 ball`);
     expect(line(java, "drive3.setPlanStart")).not.toContain("//");
   });
   const after = (p: Project, name: string, how: Step["after"]) => updateStep(p, id(p, name), s => ({ ...s, after: how }));

@@ -56,7 +56,7 @@ describe("one run", () => {
   it("timeout: a drive or a flower that gives up, at the time it did", () => {
     const [p] = add(newProject("T"), "drive", { ...to([800, 2000]), timeoutMs: 300 });
     expect(say(problems(p))).toEqual(['warning: "drive1" hit its timeout. It gave up at 0.3 s before reaching its last point. Raise its time limit or shorten its path']);
-    expect(problems(params(p, "drive1", { timeoutMs: 3000 }))).toEqual([]);
+    expect(problems(params(p, "drive1", { timeoutMs: 5000 }))).toEqual([]);
     const [slow] = add(robot(newProject("T"), { vMax: 300 }), "flower"), [q] = problems(slow);
     expect(q!.detail).toBe("It gave up at 5.0 s before reaching its last point. Start it closer to Flower 1");
     expect(q!.t).toBeLessThan(simulate(slow).spans.get(id(slow, "flower1"))!.end!);
@@ -122,7 +122,7 @@ describe("one run", () => {
   });
   it("a HIVE branch with no look that no outcome reaches", () => {
     const base = clear(branchAfterTip()), bare = { ...removeStep(base, id(base, "look1")), startDelayMs: 28000 };
-    expect(say(all(bare))).toContain('warning: "pickByHive1" picks without looking at the HIVE. The robot assumes Cell A is up, so it takes the Up side');
+    expect(say(all(bare))).toContain('warning: "pickByHive1" picks without looking at the HIVE. Without a look, the robot goes by the last thing its camera saw, or takes Cell A as up if it saw nothing. So it may take either side');
     expect(titles(all({ ...base, startDelayMs: 28000 })).filter(t => t.includes("looking"))).toEqual([]);
     const pick = findStep(base, id(base, "pickByHive1"))!.step, look = findStep(base, id(base, "look1"))!.step;
     const grouped = (ids: string[], last: Step): Project => {
@@ -139,8 +139,8 @@ describe("one run", () => {
   });
   it("a HIVE branch with no look before it", () => {
     const p = clear(branchAfterTip()), bare = removeStep(p, id(p, "look1"));
-    expect(problems(bare)).toMatchObject([{ title: '"pickByHive1" picks without looking at the HIVE', detail: "The robot assumes Cell A is up, so it takes the Up side", fix: "look" }]);
-    expect(problems(params(bare, "pickByHive1", { cell: "B" }))[0]!.detail).toBe("The robot assumes Cell A is up, so it takes the Down side");
+    expect(problems(bare)).toMatchObject([{ title: '"pickByHive1" picks without looking at the HIVE', detail: "Without a look, the robot goes by the last thing its camera saw, or takes Cell A as up if it saw nothing. So it may take either side", fix: "look" }]);
+    expect(problems(params(bare, "pickByHive1", { cell: "B" }))[0]!.detail).toBe("Without a look, the robot goes by the last thing its camera saw, or takes Cell A as up if it saw nothing. So it may take either side");
     expect(problems(p)).toEqual([]);
   });
   it("an intake that is stopped before it starts", () => {
@@ -160,12 +160,69 @@ describe("one run", () => {
     [p] = add(newProject("Full"), "intake", { timeMs: 1000 });
     expect(problems(p)).toEqual([]);
   });
-  it("a drive back to where it starts, which is over at once", () => {
+  it("a drive with no path, but not while it is being drawn", () => {
+    const [p, d] = add(shootOnly(), "drive"), exp = safeExport(p, outcomes(p));
+    expect(exp).toEqual({ state: "failed", reason: '"drive1" has no path. Draw its path or delete it' });
+    expect(say(all(p))).toEqual(['error: "drive1" has no path. Draw its path or delete it']); // once, not again as a failed export
+    expect(merged(p, simulate(p), exp, [], d)).toEqual([]);
+  });
+  it("a time limit under what the robot is likely to need", () => {
+    const [p, d] = add(newProject("T"), "drive", to([800, 2000])), { start, end } = simulate(p).spans.get(d)!, need = Math.ceil(((end! - start) * 2 + 1500) / 100) * 100;
+    expect(say(problems(params(p, "drive1", { timeoutMs: need - 100 })))).toEqual([`warning: "drive1" may run out of time. Its time limit is ${need - 100} ms, but the robot may need up to ${need} ms. Raise it, or clear it to let KAutos choose`]);
+    expect(problems(params(p, "drive1", { timeoutMs: need }))).toEqual([]);
+  });
+  it("a back intake after a flower, until a Pivot up", () => {
+    let [p] = add(shootOnly(), "flower", { flower: 2 });
+    const partly = (p: Project) => say(problems(p)).filter(t => t.includes("raised")), [bare] = add(p, "intake", { timeMs: 500 });
+    expect(partly(bare)).toEqual(['warning: "intake1" may run partly raised. After a flower the back intake may still be partly raised. A Pivot up step for it before this one fixes that']);
+    expect(partly(add(bare, "intake", { timeMs: 500 })[0])).toHaveLength(1); // the same Pivot up is for both
+    expect(partly(add(p, "intake", { timeMs: 500, side: "front" })[0])).toEqual([]);
+    [p] = add(p, "pivot", { side: "back", pos: "down" });
+    expect(partly(add(p, "intake", { timeMs: 500 })[0])).toHaveLength(1); // it is already down for the robot, so this does nothing
+    [p] = add(p, "pivot", { side: "back", pos: "up" });
+    expect(partly(add(p, "intake", { timeMs: 500 })[0])).toEqual([]);
+  });
+  it("a drive between a branch's look and the branch", () => {
+    const newer = (p: Project) => say(problems(clear(p))).filter(t => t.includes("something newer"));
+    let [p] = add(newProject("T"), "drive", to([800, 2900]));
+    [p] = add(p, "look");
+    const [plain] = add(p, "pickByHive");
+    expect(newer(add(plain, "drive", to([800, 2500]))[0])).toEqual([]);
+    [p] = add(p, "drive", to([800, 2500]));
+    const [late] = add(p, "pickByHive");
+    expect(newer(late)).toEqual(['warning: "pickByHive1" may go by something newer than its look. "drive2" can run between "look1" and this branch. The robot goes by the last thing its camera saw, so it may take the other side. Put the look just before the branch']);
+    let [beside] = add(plain, "drive", to([800, 2500]), null, null, { after: { mode: "withPrev" } });
+    expect(newer(beside)).toEqual([]); // starts with the branch, which has chosen by then
+  });
+  it("a look at the Cell on the other half", () => {
+    const other = (p: Project) => say(problems(clear(p))).filter(t => t.includes("other half")), [near] = add(newProject("T"), "look");
+    expect(other(near)).toEqual([]);
+    expect(other(params(near, "look1", { cell: "B" }))).toEqual(['warning: "look1" may look at a Cell on the other half. The camera faces the Cell on the robot\'s own half, and the robot can be on Cell A\'s half here. Look at Cell A, or drive to Cell B\'s half first']);
+  });
+  it("two drives at once, in place of their timeouts", () => {
+    let [p] = add(newProject("T"), "drive", to([800, 2000]));
+    [p] = add(p, "drive", to([300, 3000]), null, null, { after: { mode: "withPrev" } });
+    const both = 'warning: "drive2" can run at the same time as "drive1". The robot can only follow one path at a time. Set Starts to After previous, or make one wait for the other';
+    expect(titles(problems(p))).not.toContain('"drive1" hit its timeout');
+    expect(say(all(p))).toEqual([both]);
+    let [sides, pick] = add(newProject("T"), "pickBySide");
+    for (const side of ["a", "b"] as const) [sides] = add(sides, "drive", to([800, 2900]), pick, side);
+    expect(all(sides).filter(q => q.title.includes("same time"))).toEqual([]);
+  });
+  it("an intake that starts while a shot is feeding", () => {
+    const at = (ms: number) => {
+      let [p, wait] = add(shootOnly(), "wait", { ms }, null, null, { after: { mode: "none" } });
+      [p] = add(p, "intake", { timeMs: 100, side: "front" }, null, null, { after: { mode: "custom", ids: [wait] } });
+      return say(problems(p)).filter(t => t.includes("feeding"));
+    };
+    expect(at(1200)).toEqual(['warning: "intake1" starts while "shoot1" is feeding. The robot closes the stopper when an intake starts, so balls may stay in. Start it after "shoot1"']);
+    expect([at(400), at(2000)]).toEqual([[], []]); // before the stopper opens, and as the shot ends
+  });
+  it("a drive whose whole path is close enough, which is over at once", () => {
     const { x, y } = newProject().start, loop = (...points: To) => add(newProject("T"), "drive", to(...points))[0];
-    expect(say(problems(loop([800, 2800], [x, y])))).toEqual(['warning: "drive1" ends where it starts, so it doesn\'t move. It skips its 1235 mm path. Split it into two drives']);
-    expect(problems(loop([800, 2800], [x, y - 200]))).toEqual([]);
-    const near = params(loop([800, 2800], [x, y - 400]), "drive1", { finalRadiusMm: 500 });
-    expect(say(problems(near))).toEqual([expect.stringMatching(/^warning: "drive1" doesn't move\. It starts 400 mm from its last point and Close enough is 500 mm, so it skips its \d+ mm path\. Set Close enough below 400 mm$/)]);
+    expect(problems(loop([800, 2800], [x, y]))).toEqual([]);
+    const near = params(loop([x, y - 200], [x, y]), "drive1", { finalRadiusMm: 500 });
+    expect(say(problems(near))).toEqual(['warning: "drive1" doesn\'t move. Its path is 400 mm and Close enough is 500 mm, so it is over at once. Set Close enough below 400 mm']);
     expect(problems(params(near, "drive1", { finalRadiusMm: 390 }))).toEqual([]);
     expect(problems(loop([800, 2800], [x, y, 90]))).toEqual([]); // it turns, so it drives
     expect(problems(loop([x + 60, y], [x, y]))).toEqual([]);     // a detour that is no loss
@@ -174,12 +231,12 @@ describe("one run", () => {
   it("one cause, one problem: not the intake of a drive that failed, or the shot after an intake that did", () => {
     const { x, y } = newProject().start;
     const make = (kind: "loop" | "late" | "empty") => {
-      let [p, drive] = add(shootOnly(), "drive", kind === "loop" ? to([800, 2800], [x, y]) : { ...to([800, 2800]), ...(kind === "late" && { timeoutMs: 300 }) });
+      let [p, drive] = add(shootOnly(), "drive", kind === "loop" ? { ...to([x, y - 200], [x, y]), finalRadiusMm: 500 } : { ...to([800, 2800]), ...(kind === "late" && { timeoutMs: 300 }) });
       [p] = add(p, "intake", { stopAfter: drive }, null, null, { after: { mode: "withPrev" } });
       [p] = add(p, "shoot", {}, null, null, { after: { mode: "custom", ids: [drive] } });
       return titles(problems(p));
     };
-    expect(make("loop")).toEqual(['"drive1" ends where it starts, so it doesn\'t move']);
+    expect(make("loop")).toEqual(['"drive1" doesn\'t move']);
     expect(make("late")).toEqual(['"drive1" hit its timeout']);
     expect(make("empty")).toEqual(['"intake1" collects no balls']);
   });
@@ -429,7 +486,7 @@ describe("what a HIVE branch went by × right or wrong × plan or another outcom
     }
     return p;
   };
-  const OLD = "goes by an old look at the HIVE", NONE = "picks without looking at the HIVE", ADD = "The robot assumes Cell A is up, so it takes the Up side";
+  const OLD = "goes by an old look at the HIVE", NONE = "picks without looking at the HIVE", ADD = "Without a look, the robot goes by the last thing its camera saw, or takes Cell A as up if it saw nothing. So it may take either side";
   const longer = (name: string) => (p: Project) => params(p, name, { timeoutMs: 300 }), added = (p: Project) => addLook(p, id(p, "pickByHive1"));
   const move = (p: Project) => { const look = findStep(p, id(p, "look1"))!.step, rest = p.steps.filter(s => s !== look); return { ...p, steps: rest.toSpliced(-1, 0, look) }; };
   const after = (p: Project) => updateStep(p, id(p, "pickByHive1"), s => ({ ...s, after: { mode: "prev" } }) as Step);
@@ -447,8 +504,8 @@ describe("what a HIVE branch went by × right or wrong × plan or another outcom
     ["both looks before the tip", auto("look", "short", "tip", "pick"), "oldReading", false, true, `${OLD}. shoot1 tips the HIVE after look1 has looked. Add a look just before this branch`, added],
     ["no look", auto("pick"), "noReading", true, true, `${NONE}. ${ADD}`, added],
     ["no look", auto("tip", "pick"), "noReading", false, true, `${NONE}. ${ADD}`, added],
-    ["no look", auto("side", "pick"), "noReading", true, false, `${NONE}. Assuming the robot is at low y at pickBySide1: the robot assumes Cell A is up, so it takes the Up side`, added],
-    ["no look", auto("tip", "side", "pick"), "noReading", false, false, `${NONE}. Assuming the robot is at low y at pickBySide1: the robot assumes Cell A is up, so it takes the Up side`, added],
+    ["no look", auto("side", "pick"), "noReading", true, false, `${NONE}. Assuming the robot is at low y at pickBySide1: without a look, the robot goes by the last thing its camera saw, or takes Cell A as up if it saw nothing. So it may take either side`, added],
+    ["no look", auto("tip", "side", "pick"), "noReading", false, false, `${NONE}. Assuming the robot is at low y at pickBySide1: without a look, the robot goes by the last thing its camera saw, or takes Cell A as up if it saw nothing. So it may take either side`, added],
     ["a look not waited for", auto("tip", "look", "beside"), "noReading", false, true, `${NONE}. It starts before look1 is done. Set Starts to After previous`, after],
     ["a look that gives up", auto("tip", "short", "pick"), "noReading", false, true, `${NONE}. look1 gives up before it can read. Set its Give up after to 300 ms or more`, longer("look1")],
     ["a look that gives up before the tip", auto("short", "tip", "pick"), "noReading", false, true, `${NONE}. look1 gives up before it can read, and before shoot1 tips the HIVE. Add a look just before this branch`, added],

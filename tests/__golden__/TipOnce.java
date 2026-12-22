@@ -119,7 +119,7 @@ public class TipOnce extends KOpMode {
         drive1.setName("drive1");
         drive1.setPlanStartPosition(ROBOT_START_POS);
         drive1.addPosition(GARDEN_POS);
-        drive1.setMaxTimeOutMS(1000);
+        drive1.setMaxTimeOutMS(3100);
         drive1.setFinalSearchRadiusMM(50);
         drive1.setFinalAngleLockingThresholdDeg(5);
         drive1.setDependentActions(shoot1);

@@ -5,6 +5,8 @@ export interface RobotPose { x: number; y: number; theta: number } // theta in r
 
 /** Real AdaptivePurePursuitAction only finishes below this speed (mm/s). */
 const DONE_SPEED_MMPS = 150;
+/** The robot brakes at MAX_DECELERATION * STOPPING_ACCEL_FRACTION: half of what it speeds up at. */
+const BRAKING = 0.5;
 
 type Wp = { x: number; y: number; deg: number };
 type Opts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; straight?: boolean };
@@ -17,6 +19,7 @@ export class DriveFollower {
   private cum: number[] = [0];
   private degs: number[];
   private L: number;
+  private turns: number[] = []; // how far along the path goes straight back on itself: the robot drives there before it turns round
   private s = 0;
   private v = 0;
   private elapsed = 0;
@@ -29,6 +32,10 @@ export class DriveFollower {
       this.cum.push(this.cum[i - 1]! + Math.hypot(b.x - a.x, b.y - a.y));
     }
     this.L = this.cum[this.cum.length - 1]!;
+    for (let i = 1; i < this.pts.length - 1; i++) {
+      const [a, b, c] = [this.pts[i - 1]!, this.pts[i]!, this.pts[i + 1]!], dot = (b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y);
+      if (dot < -0.999 * Math.hypot(b.x - a.x, b.y - a.y) * Math.hypot(c.x - b.x, c.y - b.y)) this.turns.push(this.cum[i]!);
+    }
     const startDeg = toDeg(start.theta);
     this.degs = o.straight ? this.pts.map(() => startDeg) : [startDeg, ...waypoints.map(w => w.deg)];
   }
@@ -59,7 +66,8 @@ export class DriveFollower {
       const arc = cum[i - 1]! + t * Math.sqrt(l2);
       if (arc < this.s) continue;
       const q = { x: a.x + t * dx, y: a.y + t * dy }, d = Math.hypot(p.x - q.x, p.y - q.y);
-      if (d < bestD) { best = q; bestD = d; bestS = arc; }
+      // On a way back over the same line, only rounding is nearer.
+      if (d < bestD - 1e-6) { best = q; bestD = d; bestS = arc; }
     }
     this.s = bestS;
     return best;
@@ -70,15 +78,15 @@ export class DriveFollower {
     this.elapsed += dtMs;
     // Finish check on the incoming pose and last commanded speed (as the Java action checks before updating).
     const finalPt = this.pts[this.pts.length - 1]!;
+    const proj = this.project(pose), left = this.L - this.s; // near the last point isn't the end when the path only starts there
     const lockErr = Math.abs(wrapDeg(this.degs[this.degs.length - 1]! - toDeg(pose.theta)));
-    if (Math.hypot(pose.x - finalPt.x, pose.y - finalPt.y) <= o.finalRadiusMm && this.v < DONE_SPEED_MMPS && lockErr <= o.angleLockDeg) {
+    if (Math.hypot(pose.x - finalPt.x, pose.y - finalPt.y) <= o.finalRadiusMm && left <= o.finalRadiusMm && this.v < DONE_SPEED_MMPS && lockErr <= o.angleLockDeg) {
       this.trail.push({ x: pose.x, y: pose.y });
       return { pose: { ...pose }, done: true, timedOut: false };
     }
-    const proj = this.project(pose);
-    const rem = this.L - this.s + Math.hypot(pose.x - proj.x, pose.y - proj.y);
-    const tgt = this.at(Math.min(this.s + r.lookahead, this.L));
-    this.v = Math.min(r.vMax, this.v + r.aMax * dt, Math.sqrt(2 * r.aMax * Math.max(rem - o.finalRadiusMm / 2, 0)));
+    const rem = left + Math.hypot(pose.x - proj.x, pose.y - proj.y);
+    const tgt = this.at(Math.min(this.s + r.lookahead, this.turns.find(at => at > this.s + 1) ?? this.L));
+    this.v = Math.min(r.vMax, this.v + r.aMax * dt, Math.sqrt(2 * BRAKING * r.aMax * Math.max(rem - o.finalRadiusMm / 2, 0)));
 
     let x = pose.x, y = pose.y;
     const dx = tgt.x - x, dy = tgt.y - y, d = Math.hypot(dx, dy);

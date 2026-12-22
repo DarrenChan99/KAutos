@@ -119,7 +119,7 @@ public class BothSides extends KOpMode {
         drive1.setName("drive1");
         drive1.setPlanStartPosition(ROBOT_START_POS);
         drive1.addPosition(GARDEN_POS);
-        drive1.setMaxTimeOutMS(1000);
+        drive1.setMaxTimeOutMS(3100);
         drive1.setFinalSearchRadiusMM(50);
         drive1.setFinalAngleLockingThresholdDeg(5);
         drive1.setDependentActions(shoot1);
@@ -213,10 +213,10 @@ public class BothSides extends KOpMode {
 
         IPurePursuitAction drive5 = new AdaptivePurePursuitAction(driveTrain);
         drive5.setName("drive5");
-        drive5.setPlanStartPosition(new Position(283.84, 3402.62, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
+        drive5.setPlanStartPosition(new Position(284.31, 3402.63, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
         drive5.addPosition(500, 2900, 0);
         drive5.addPosition(850, 2700, 0);
-        drive5.setMaxTimeOutMS(1300); // longest when shoot2 misses 1 ball
+        drive5.setMaxTimeOutMS(3600); // longest when shoot2 misses 1 ball
         drive5.setFinalSearchRadiusMM(50);
         drive5.setFinalAngleLockingThresholdDeg(5);
         pickByHive1Up.addAction(drive5);
@@ -229,16 +229,16 @@ public class BothSides extends KOpMode {
 
         FullFlowerAction flower2 = new FullFlowerAction(stopper, intake, 1000, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(463.5, 2400.3, Math.toRadians(0)), true);
         flower2.setName("flower2");
-        flower2.getGoToFlower().setPlanStartPosition(new Position(829.38, 2712.58, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
+        flower2.getGoToFlower().setPlanStartPosition(new Position(828.7, 2713.13, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
         flower2.setDependentActions(shoot5);
         pickByHive1Up.addAction(flower2);
 
         IPurePursuitAction drive6 = new AdaptivePurePursuitAction(driveTrain);
         drive6.setName("drive6");
-        drive6.setPlanStartPosition(new Position(379, 2424.29, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
+        drive6.setPlanStartPosition(new Position(379, 2424.35, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
         drive6.addPosition(700, 1900, 0);
         drive6.addPosition(600, 1300, 0);
-        drive6.setMaxTimeOutMS(1500); // longest when shoot2 misses 1 ball
+        drive6.setMaxTimeOutMS(3900); // longest when shoot2 misses 1 ball
         drive6.setFinalSearchRadiusMM(50);
         drive6.setFinalAngleLockingThresholdDeg(5);
         drive6.setDependentActions(flower2);
@@ -258,9 +258,9 @@ public class BothSides extends KOpMode {
 
         IPurePursuitAction drive2 = new AdaptivePurePursuitAction(driveTrain);
         drive2.setName("drive2");
-        drive2.setPlanStartPosition(new Position(283.84, 3402.62, Math.toRadians(0)));
+        drive2.setPlanStartPosition(new Position(284.31, 3402.63, Math.toRadians(0)));
         drive2.addPosition(800, 2300, -60);
-        drive2.setMaxTimeOutMS(1500);
+        drive2.setMaxTimeOutMS(3900);
         drive2.setFinalSearchRadiusMM(50);
         drive2.setFinalAngleLockingThresholdDeg(5);
         pickByHive1Down.addAction(drive2);
@@ -273,10 +273,10 @@ public class BothSides extends KOpMode {
 
         IPurePursuitAction drive3 = new AdaptivePurePursuitAction(driveTrain);
         drive3.setName("drive3");
-        drive3.setPlanStartPosition(new Position(789.52, 2322.39, Math.toRadians(-60)));
+        drive3.setPlanStartPosition(new Position(788.62, 2324.34, Math.toRadians(-60)));
         drive3.addPosition(1000, 1500, 90);
         drive3.addPosition(1200, 700, 90);
-        drive3.setMaxTimeOutMS(1900);
+        drive3.setMaxTimeOutMS(4400);
         drive3.setFinalSearchRadiusMM(50);
         drive3.setFinalAngleLockingThresholdDeg(5);
         drive3.setDependentActions(shoot3);
@@ -284,15 +284,15 @@ public class BothSides extends KOpMode {
 
         FullFlowerAction flower1 = new FullFlowerAction(stopper, intake, 1000, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(1200.15, 430, Math.toRadians(90)), true);
         flower1.setName("flower1");
-        flower1.getGoToFlower().setPlanStartPosition(new Position(1194.01, 723.98, Math.toRadians(90)));
+        flower1.getGoToFlower().setPlanStartPosition(new Position(1193.86, 724.56, Math.toRadians(90)));
         flower1.setDependentActions(drive3);
         pickByHive1Down.addAction(flower1);
 
         IPurePursuitAction drive4 = new AdaptivePurePursuitAction(driveTrain);
         drive4.setName("drive4");
-        drive4.setPlanStartPosition(new Position(1199.59, 345.5, Math.toRadians(90)));
+        drive4.setPlanStartPosition(new Position(1199.55, 345.5, Math.toRadians(90)));
         drive4.addPosition(900, 1700, 0);
-        drive4.setMaxTimeOutMS(1700);
+        drive4.setMaxTimeOutMS(4100);
         drive4.setFinalSearchRadiusMM(50);
         drive4.setFinalAngleLockingThresholdDeg(5);
         drive4.setDependentActions(flower1);

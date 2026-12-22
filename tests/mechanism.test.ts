@@ -88,6 +88,20 @@ describe("mechanism state", () => {
     expect(at(r.frames, took).back.running).toBe(false);
   });
 
+  it("a flower for both intakes lowers and runs the front one too, and stops it", () => {
+    const { p, steps } = withSteps(newProject(), ["flower", s => { s.params.flower = 2; s.params.flowerSideOnly = false; }]);
+    const r = simulate(p), sp = r.spans.get(steps[0]!.id)!, both = { down: true, running: true };
+    expect(at(r.frames, sp.start)).toMatchObject({ front: both, back: both });
+    expect(at(r.frames, sp.end!)).toMatchObject({ front: { down: true, running: false }, back: { down: true, running: false } });
+  });
+
+  it("on the way to flower 1 it turns to the robot's wrong heading first, and still ends at the right one", () => {
+    const { p, steps } = withSteps({ ...newProject(), start: { x: 1200, y: 1200, deg: 0 } }, ["flower", () => {}]);
+    const r = simulate(p), sp = r.spans.get(steps[0]!.id)!, near = r.frames.find(f => f.y < 600)!;
+    expect(near.deg).toBeCloseTo(1.57, 1); // 90° in radians, taken as degrees
+    expect(Math.abs(at(r.frames, sp.end!).deg - 90)).toBeLessThanOrEqual(15);
+  });
+
   it("a garden ball at the back mouth during a flower is collected by the flower step", () => {
     const base = withSteps(newProject(), ["shoot", s => { s.params.target = "A"; }], ["flower", s => { s.params.flower = 2; }]);
     const flowerId = base.steps[1]!.id;

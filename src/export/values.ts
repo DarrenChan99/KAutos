@@ -15,8 +15,10 @@ export function startOf(list: Outcome[], id: string): { pose: Pose; from: Outcom
   return from ? { pose: from.sim.driveStarts.get(id)!, from } : null;
 }
 
-/** The time limit a drive gets when the step has none: half as long again as the sim took. */
-export const driveTimeoutMs = (simMs: number): number => Math.max(1000, Math.ceil(simMs * 1.5 / 100) * 100);
+/** The longest the robot is likely to need for a drive: corners and settling at the end take it longer than the sim. */
+export const likelyMs = (simMs: number): number => Math.ceil((simMs * 2 + 1500) / 100) * 100;
+/** The time limit a drive gets when the step has none. */
+export const driveTimeoutMs = (simMs: number): number => Math.max(3000, likelyMs(simMs));
 
 /** The time limit from the run where a drive takes longest. Force park cutting it short says nothing of how long it takes. */
 export function limitOf(list: Outcome[], id: string): { ms: number; from: Outcome } | null {

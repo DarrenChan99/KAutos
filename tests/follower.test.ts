@@ -17,9 +17,9 @@ function run(start: RobotPose, wps: { x: number; y: number; deg: number }[], opt
 describe("DriveFollower", () => {
   it("straight 2000 mm from rest matches the trapezoid", () => {
     const { f, pose, t } = run({ x: 0, y: 0, theta: 0 }, [{ x: 2000, y: 0, deg: 0 }]);
-    // Discrete decel runs ~1 tick ahead of the continuous braking curve and done is checked before the move (Java check-then-update): 1380 measured, 1340 leaves margin.
-    expect(t).toBeGreaterThanOrEqual(1340);
-    expect(t).toBeLessThanOrEqual(1480);
+    // Up to 2100 mm/s at 4500 mm/s²: 467 ms, 490 mm. Down again at 2250 mm/s², aimed at half the radius before the end: 980 mm. That leaves 505 mm, 240 ms, at full speed.
+    // It is done below 150 mm/s, (2100 - 150) / 2250 = 867 ms after it starts to brake. In all 1574 ms, give or take two ticks.
+    expect(Math.abs(t - 1574)).toBeLessThanOrEqual(40);
     expect(pose.x).toBeGreaterThanOrEqual(1950);
     expect(f.trail.every(p => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
   });
@@ -30,6 +30,13 @@ describe("DriveFollower", () => {
     expect(min).toBeGreaterThanOrEqual(40);
     expect(Math.hypot(pose.x - 1000, pose.y - 1000)).toBeLessThanOrEqual(50);
     expect(Math.abs(toDeg(pose.theta) - 90)).toBeLessThanOrEqual(5);
+  });
+
+  it("an out-and-back path is driven to its far end and back, not over at once", () => {
+    const there = { x: 1000, y: 0, deg: 0 }, { f, pose, timedOut } = run({ x: 0, y: 0, theta: 0 }, [there, { x: 0, y: 0, deg: 0 }]);
+    expect(timedOut).toBe(false);
+    expect(Math.max(...f.trail.map(p => p.x))).toBeGreaterThanOrEqual(990);
+    expect(Math.hypot(pose.x, pose.y)).toBeLessThanOrEqual(OPTS.finalRadiusMm);
   });
 
   it("turns in place at the angular limit", () => {
