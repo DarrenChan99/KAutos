@@ -18,7 +18,7 @@ const Logo = () => (
 );
 
 export function TopBar() {
-  const { project, save, theme, setTheme } = useSession();
+  const { project, save, theme, setTheme, settings, setSettings } = useSession();
   const { label, icon, next } = THEMES[theme];
   const red = project.alliance === "RED";
   const error = typeof save === "object" ? `Not saved: ${save.error}` : null;
@@ -33,6 +33,7 @@ export function TopBar() {
       </span>
       <span className="spacer" />
       <span className={error ? "save error" : "save"} role="status" title={error ?? undefined}>{error ?? (save === "saving" ? "Saving" : "Saved")}</span>
+      <Button className={settings ? "ghost icon on" : "ghost icon"} aria-label="Settings" title="Settings" aria-expanded={settings} onClick={() => setSettings(!settings)}><Icon name="gear" /></Button>
       <Button className="ghost icon" aria-label={`Theme: ${label}`} title={`Theme: ${label}`} onClick={() => setTheme(next)}><Icon name={icon} /></Button>
       <Button className="primary"><Icon name="export" />Export Java</Button>
     </header>

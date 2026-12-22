@@ -5,6 +5,7 @@ import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
 import { Field } from "./Field";
 import { Inspector } from "./Inspector";
 import { keyAction, openAuto, type KeyCmd } from "./session";
+import { Settings } from "./Settings";
 import { StepTree } from "./StepTree";
 import { Timeline } from "./Timeline";
 import { TopBar } from "./TopBar";
@@ -17,7 +18,7 @@ const fixture = import.meta.env.DEV ? params.get("fixture") : null;
 /** Has its own undo. The other controls only need the plain keys. */
 const TEXT = "input:not([type=range], [type=checkbox])";
 
-/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
+/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add|settings&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
 async function bootFixture(name: string): Promise<Boot> {
   const makers: Record<string, () => Project> = await import("../../tests/fixtures/projects");
   const stored = (make: () => Project): Project => {
@@ -36,6 +37,7 @@ async function bootFixture(name: string): Promise<Boot> {
   const theme = params.get("theme");
   if (theme === "light" || theme === "dark") boot.theme = theme;
   boot.adding = params.get("open") === "add";
+  boot.settings = params.get("open") === "settings";
   boot.t = Number(params.get("t")) || 0;
   const [missName, misses] = (params.get("miss") ?? "").split(":");
   if (params.get("select") === "start") boot.sel = { kind: "start" };
@@ -54,7 +56,7 @@ export function App() {
 }
 
 function Shell() {
-  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, setAdding, toast, showToast } = useSession();
+  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, setAdding, settings, toast, showToast } = useSession();
 
   // Space presses a button reached with Tab, but plays after a click on one. Read at focus time:
   // Chrome turns :focus-visible on for a clicked button as soon as any key goes down.
@@ -110,7 +112,7 @@ function Shell() {
         <div className="canvas"><Field tool={tool} /></div>
         <Timeline />
       </main>
-      <Inspector />
+      {settings ? <Settings /> : <Inspector />}
       <Toast msg={toast} onClose={() => showToast(null)} />
     </>
   );

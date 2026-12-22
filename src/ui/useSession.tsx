@@ -24,7 +24,7 @@ export const remember = (key: string, value: string): void => { try { store.setI
 const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "light" || v === "dark" ? v : "system"; };
 
 /** What the app opens with. The optional parts come from dev fixture URLs. */
-export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; adding?: boolean; theme?: ThemePref; test?: SimOptions }
+export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; adding?: boolean; settings?: boolean; theme?: ThemePref; test?: SimOptions }
 
 /** What Add step is open for: the gap that was pressed, or wherever the selection says. */
 export type Adding = "selection" | Spot & { gap: string };
@@ -41,12 +41,13 @@ function useSessionState(boot: Boot) {
   const [playing, setPlaying] = useState(false);
   const [tool, setTool] = useState<Tool>("select");
   const [adding, setAdding] = useState<Adding | null>(boot.adding ? "selection" : null);
+  const [settings, setSettings] = useState(boot.settings ?? false); // shown in place of the inspector
   const [startConfirmed, setStartConfirmed] = useState(false);
   const [toast, showToast] = useState<ToastMsg | null>(boot.error === null ? null : { text: boot.error });
 
   const sel = useMemo(() => validSel(project, rawSel), [project, rawSel]);
   // Drawing belongs to the selected drive: it ends when the selection moves on, or when undo takes the drive away.
-  const select = useCallback((next: Sel) => { setSel(next); setTool(was => was === "draw" ? "select" : was); }, []);
+  const select = useCallback((next: Sel) => { setSel(next); setSettings(false); setTool(was => was === "draw" ? "select" : was); }, []);
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
   if (tool === "draw" && (selId === null || findStep(project, selId)?.step.kind !== "drive")) setTool("select");
 
@@ -148,7 +149,7 @@ function useSessionState(boot: Boot) {
     save, openId, newAuto, libraryVersion,
     startConfirmed, confirmStart: () => setStartConfirmed(true),
     theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },
-    tool, setTool, toast, showToast,
+    tool, setTool, settings, setSettings, toast, showToast,
   };
 }
 

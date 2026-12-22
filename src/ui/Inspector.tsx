@@ -56,7 +56,7 @@ const Head = ({ title, color, children }: { title: string; color?: string; child
     <div className="meta">{color && <span className="swatch" style={{ background: color }} />}<span>{children}</span></div>
   </div>
 );
-const Sect = ({ title, children }: { title?: string; children: ReactNode }) => <section className="sect">{title && <h3>{title}</h3>}{children}</section>;
+export const Sect = ({ title, children }: { title?: string; children: ReactNode }) => <section className="sect">{title && <h3>{title}</h3>}{children}</section>;
 const Fld = ({ label, children }: { label: string; children: ReactNode }) => <div className="fld"><span className="l">{label}</span>{children}</div>;
 const Kv = ({ label, children }: { label: string; children: ReactNode }) => <div className="kv"><span>{label}</span>{children}</div>;
 const Num = ({ children }: { children: ReactNode }) => <span className="num">{children}</span>;

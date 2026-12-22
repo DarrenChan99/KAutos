@@ -20,13 +20,16 @@ type Branch = "a" | "b" | null;
 const clone = <T,>(v: T): T => structuredClone(v);
 const stamp = (p: Project): Project => ({ ...p, updatedAt: Date.now() });
 
+/** What Settings edits: the robot, the field and the auto's own times. */
+export type Settings = Pick<Project, "robot" | "field" | "forceParkMsLeft" | "startDelayMs">;
+export const DEFAULT_SETTINGS: Settings = { robot: DEFAULT_ROBOT, field: DEFAULT_FIELD, forceParkMsLeft: 2700, startDelayMs: 0 };
+
 export function newProject(name = "NewAuto"): Project {
   const pose = (n: string) => { const { x, y, deg } = DEFAULT_POSES.find(q => q.name === n)!; return { x, y, deg }; };
   return {
     version: 1, id: crypto.randomUUID(), name, alliance: "RED",
     start: pose("ROBOT_START_POS"), park: pose("PARK_POSITION"),
-    forceParkMsLeft: 2700, startDelayMs: 0,
-    field: clone(DEFAULT_FIELD), robot: clone(DEFAULT_ROBOT), poses: clone(DEFAULT_POSES),
+    ...clone(DEFAULT_SETTINGS), poses: clone(DEFAULT_POSES),
     steps: [], updatedAt: Date.now(),
   };
 }

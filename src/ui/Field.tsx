@@ -39,7 +39,8 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
   const { project, sim, sel, t, setTool, ghostAt } = useSession();
   const { field } = project;
   const fit = useMemo(() => fitView(field.size), [field.size]);
-  const [view, setView] = useState(fit);
+  const [view, setView] = useState(fit), [fitted, setFitted] = useState(fit);
+  if (fit !== fitted) { setFitted(fit); setView(fit); } // the field was measured again
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [grid, setGrid] = useState(() => recall(GRID_KEY) !== "off");
@@ -103,16 +104,16 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
               <Cell key={c} at={c === "A" ? field.cellA : field.cellB} name={c} lift={cellLift(sim, t, c)} n={f.up === c ? f.count : project.robot.tipThreshold} of={project.robot.tipThreshold} s={s} />
             ))}
             <Flowers project={project} tm={tm} selTrip={selTrip} s={s} />
-            {ballsAt(sim, t, field).map(b => <Ball key={b.x} at={b} d={field.ballDiameter} s={s} />)}
+            {ballsAt(sim, t, field).map((b, i) => <Ball key={i} at={b} d={field.ballDiameter} s={s} />)}
             <Label x={40} y={field.size - 100 - 6 / s} s={s}>Garden</Label>
-            <g style={{ color: "var(--text-3)" }}><Robot ghost {...project.start} s={s} /></g>
+            <g style={{ color: "var(--text-3)" }}><Robot ghost {...project.start} size={project.robot} s={s} /></g>
             <Trips project={project} sim={sim} tm={tm} selTrip={selTrip} s={s} />
             <Space value={space}>{children}</Space>
             <Park project={project} sim={sim} s={s} />
             <Looks project={project} sim={sim} t={t} s={s} />
-            <Robot {...at} state={robotState(f)} turret={turretDeg(at, aimCell(project, sim, f) === "A" ? field.cellA : field.cellB)} s={s} />
+            <Robot {...at} size={project.robot} state={robotState(f)} turret={turretDeg(at, aimCell(project, sim, f) === "A" ? field.cellA : field.cellB)} s={s} />
             <Shots sim={sim} t={t} field={field} s={s} />
-            {ghostAt !== null && <NewStep at={poseAt(sim, ghostAt)} t={ghostAt} size={field.size} s={s} />}
+            {ghostAt !== null && <NewStep at={poseAt(sim, ghostAt)} t={ghostAt} project={project} s={s} />}
           </>}
         </svg>
       </div>
@@ -153,11 +154,11 @@ const Mat = memo(function Mat({ field, s, grid }: { field: FieldParams; s: numbe
       <g transform={turned}><Tape zone={loadingZone} size={size} color={OTHER} /></g>
       <Axes size={size} s={s} />
       <g style={{ fill: "var(--hive-leg)" }}>
-        {hiveLegs.map(l => <rect key={l.x0} x={l.x0} y={l.y0} width={l.x1 - l.x0} height={l.y1 - l.y0} />)}
+        {hiveLegs.map((l, i) => <rect key={i} x={l.x0} y={l.y0} width={l.x1 - l.x0} height={l.y1 - l.y0} />)}
         <rect x={h.x0} y={midY - CROSSBAR / 2} width={h.x1 - h.x0} height={CROSSBAR} />
       </g>
       <g transform={turned}>
-        {[cellA, cellB].map(at => <CellShape key={at.y} at={at} color={`color-mix(in srgb, ${OTHER} 45%, var(--field))`} fill="var(--field)" />)}
+        {[cellA, cellB].map((at, i) => <CellShape key={i} at={at} color={`color-mix(in srgb, ${OTHER} 45%, var(--field))`} fill="var(--field)" />)}
       </g>
     </>
   );
@@ -316,11 +317,11 @@ const Trips = memo(function Trips({ project, sim, tm, selTrip, s }: Layer) {
 });
 
 /** Where the robot will be when the step being added starts. */
-function NewStep({ at, t, size, s }: { at: Pose; t: number; size: number; s: number }) {
-  const left = at.x > size * 0.6; // keep the chip over the field
+function NewStep({ at, t, project, s }: { at: Pose; t: number; project: Project; s: number }) {
+  const left = at.x > project.field.size * 0.6; // keep the chip over the field
   return (
     <g style={{ color: "var(--ink)", pointerEvents: "none" }}>
-      <Robot ghost {...at} s={s} />
+      <Robot ghost {...at} size={project.robot} s={s} />
       <foreignObject width={240} height={24} transform={`translate(${at.x + (left ? -320 : 320)} ${at.y - 120}) scale(${1 / s})`} x={left ? -240 : 0} style={{ textAlign: left ? "right" : "left" }}>
         <span className="chip ink-chip">New step starts here <span className="num">{(t / 1000).toFixed(1)} s</span></span>
       </foreignObject>
@@ -329,13 +330,13 @@ function NewStep({ at, t, size, s }: { at: Pose; t: number; size: number; s: num
 }
 
 /** Where the robot goes when time runs out. */
-function Park({ project: { park }, sim, s }: Pick<Layer, "project" | "sim" | "s">) {
+function Park({ project: { park, robot }, sim, s }: Pick<Layer, "project" | "sim" | "s">) {
   const trail = sim.trails.get("forcePark");
   return (
     <>
       {trail && <path d={polyD(trail)} fill="none" strokeLinecap="round" strokeDasharray={`${1 / s} ${5 / s}`} style={{ stroke: "var(--park)", strokeWidth: 2 / s }} />}
-      <g style={{ color: "var(--park)" }}><Robot ghost {...park} s={s} /></g>
-      <Label x={park.x - 230} y={park.y + 168.5 + 18 / s} s={s}>Park</Label>
+      <g style={{ color: "var(--park)" }}><Robot ghost {...park} size={robot} s={s} /></g>
+      <Label x={park.x - 230} y={park.y + robot.width / 2 + 18 / s} s={s}>Park</Label>
     </>
   );
 }

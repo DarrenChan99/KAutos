@@ -184,7 +184,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
         })]));
       case "shoot": {
         const gate = Math.min(s.params.gateMs ?? robot.shotGateMs, s.params.readyTimeoutMs ?? 1000);
-        const total = gate + (s.params.shootTimeMs ?? 1200);
+        const total = gate + (s.params.shootTimeMs ?? robot.shotFeedMs);
         let cell: "A" | "B" | undefined, plan: { leaveT: number; landT: number }[] | undefined, next = 0;
         return reg(new Seq(s.id, [(ctx, t0) => {
           cell ??= world.resolveTarget(s.params.target);

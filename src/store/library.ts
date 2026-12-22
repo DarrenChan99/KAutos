@@ -1,5 +1,5 @@
 import type { Project } from "../model/types";
-import { newProject, validateProjectName } from "../model/project";
+import { DEFAULT_SETTINGS, fill, newProject, validateProjectName, type Settings } from "../model/project";
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export const KEYS = { autos: "kautos.v1.autos", poses: "kautos.v1.poses", defaults: "kautos.v1.defaults", open: "kautos.v1.open" };
@@ -88,6 +88,17 @@ export function renameAuto(st: Store, id: string, name: string): string | null {
   if (!p) return "Auto not found";
   const r = saveAuto(st, { ...p, name });
   return r.ok ? null : r.reason;
+}
+
+/** The settings new autos start with in this browser. */
+export function loadDefaults(st: Store): Settings {
+  try { return fill(DEFAULT_SETTINGS, JSON.parse(st.getItem(KEYS.defaults) ?? "null")); } catch { return structuredClone(DEFAULT_SETTINGS); }
+}
+
+/** null on success, otherwise the reason. */
+export function saveDefaults(st: Store, p: Project): string | null {
+  try { st.setItem(KEYS.defaults, JSON.stringify(fill(DEFAULT_SETTINGS, p))); return null; }
+  catch (e) { return `Could not save: ${why(e)}`; }
 }
 
 export function debounce<T extends unknown[]>(fn: (...a: T) => void, ms: number): ((...a: T) => void) & { flush(): void; cancel(): void } {

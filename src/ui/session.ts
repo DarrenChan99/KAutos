@@ -1,7 +1,7 @@
 import { findStep, newProject, repair } from "../model/project";
 import type { Project } from "../model/types";
 import { simulate } from "../sim/simulate";
-import { listAutos, loadAuto, type Store } from "../store/library";
+import { listAutos, loadAuto, loadDefaults, type Store } from "../store/library";
 
 export type Sel = { kind: "none" } | { kind: "start" } | { kind: "step"; id: string } | { kind: "waypoint"; id: string; index: number };
 export type Tool = "select" | "draw" | "pan";
@@ -9,12 +9,12 @@ export type ThemePref = "system" | "light" | "dark";
 export const THEME_KEY = "kautos.v1.theme";
 export const GRID_KEY = "kautos.v1.grid";
 
-/** A new auto under the first free name of NewAuto, NewAuto2, … */
+/** A new auto under the first free name of NewAuto, NewAuto2, …, with this browser's default settings. */
 export function freshProject(st: Store, alliance: "RED" | "BLUE" = "RED"): Project {
   const taken = new Set(listAutos(st).map(a => a.name));
   let name = "NewAuto";
   for (let n = 2; taken.has(name); n++) name = `NewAuto${n}`;
-  return { ...newProject(name), alliance };
+  return { ...newProject(name), ...loadDefaults(st), alliance };
 }
 
 /** Never writes, though an old auto may come back repaired. A stored auto the sim can't run comes back as a fresh project plus the reason. */

@@ -3,22 +3,22 @@ import { wrapDeg } from "../field/geom";
 import { TEAM_NUMBER } from "../field/robot";
 import type { RobotState } from "./fieldGeom";
 
-type Props = { x: number; y: number; deg: number; s: number } & ({ ghost: true } | { ghost?: false; state: RobotState; turret: number });
+type Props = { x: number; y: number; deg: number; size: { length: number; width: number }; s: number } & ({ ghost: true } | { ghost?: false; state: RobotState; turret: number });
 
 const c = (name: string) => `var(--robot-${name})`;
 const MIN_TEXT_PX = 9;
 
 /**
  * Top view in mm, ported from design v4 `KF.robot()`. Local frame: +x = front (intake A, heading notch), −x = back
- * (intake B and flower arm). Everything stays inside the 504 × 337 envelope. `s` is px per mm.
+ * (intake B and flower arm). Drawn for a 504 × 337 footprint and stretched to `size`. `s` is px per mm.
  * A ghost is only the dashed footprint, in the parent's `color`.
  */
 export function Robot(props: Props) {
-  const { x, y, deg, s } = props;
+  const { x, y, deg, size, s } = props;
   return (
-    <g transform={`translate(${x} ${y}) rotate(${deg})`}>
+    <g transform={`translate(${x} ${y}) rotate(${deg}) scale(${size.length / 504} ${size.width / 337})`}>
       {props.ghost
-        ? <rect x={-252} y={-168.5} width={504} height={337} rx={34} fill="none" stroke="currentColor" strokeWidth={1 / s} strokeDasharray={`${4 / s} ${3 / s}`} />
+        ? <rect x={-252} y={-168.5} width={504} height={337} rx={34} fill="none" stroke="currentColor" vectorEffect="non-scaling-stroke" strokeWidth={1} strokeDasharray="4 3" />
         : <Body state={props.state} turret={props.turret} s={s} upsideDown={Math.abs(wrapDeg(deg)) > 90} />}
     </g>
   );

@@ -14,7 +14,7 @@ const TIP_POINTS = 20, LEAVE_POINTS = 3, PARK_POINTS = 5, WALL_TOUCH_MM = 10;
 
 export class World {
   pose: RobotPose;
-  held = PRELOAD;
+  held: number;
   balls: Ball[];
   flowerBalls: Record<1 | 2 | 3 | 4, number> = { 1: 4, 2: 4, 3: 4, 4: 4 };
   hive: { up: "A" | "B"; count: number; tips: number } = { up: "A", count: 0, tips: 0 };
@@ -28,6 +28,7 @@ export class World {
   mech: Mech = { front: { down: false, running: false }, back: { down: false, running: false }, arm: "UP" };
 
   constructor(private p: Project) {
+    this.held = Math.min(PRELOAD, p.robot.capacity);
     this.pose = { x: p.start.x, y: p.start.y, theta: toRad(p.start.deg) };
     this.balls = p.field.gardenBalls.map((b, i) => ({ id: `garden${i + 1}`, x: b.x, y: b.y, source: "garden", taken: false }));
   }
