@@ -6,6 +6,8 @@
 
 /* ---------- Theme-independent ---------- */
 :root {
+  --brand: #8466ff;   /* the logo mark, the same in both themes */
+
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
 
