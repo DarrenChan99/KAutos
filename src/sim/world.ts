@@ -1,9 +1,11 @@
 import type { Project } from "../model/types";
-import { distPointSeg, obbCorners, obbOverlapsRect, toDeg, toRad } from "../field/geom";
+import { distPointSeg, obbCorners, obbOverlapsRect, toDeg, toRad, type Vec } from "../field/geom";
 import type { RobotPose } from "./follower";
 
 export interface Ball { id: string; x: number; y: number; source: "garden"; taken: boolean }
-export interface SimEvent { t: number; stepId: string; type: "shot" | "tip" | "collect" | "flower"; cell?: "A" | "B"; balls?: number; ballId?: string; wasted?: number }
+export interface SimEvent { t: number; stepId: string; type: "shot" | "tip" | "collect" | "flower" | "look"; cell?: "A" | "B"; balls?: number; ballId?: string; wasted?: number; missed?: number; up?: "A" | "B" } // up: what a look saw, absent when the camera saw nothing
+/** One ball in the air. `ball` counts from 0 within its step; `from` is where the robot was. */
+export interface Launch { stepId: string; ball: number; leaveT: number; landT: number; cell: "A" | "B"; from: Vec; result: "in" | "miss" | "wasted" }
 
 export interface Mech { front: { down: boolean; running: boolean }; back: { down: boolean; running: boolean }; arm: "UP" | "HOVER" | "DOWN" }
 
@@ -16,7 +18,12 @@ export class World {
   balls: Ball[];
   flowerBalls: Record<1 | 2 | 3 | 4, number> = { 1: 4, 2: 4, 3: 4, 4: 4 };
   hive: { up: "A" | "B"; count: number; tips: number } = { up: "A", count: 0, tips: 0 };
+  /** The robot's own answer for the up Cell. The exported OpMode starts by assuming A; only a look changes it here. */
+  known: { up: "A" | "B"; read: boolean } = { up: "A", read: false };
   events: SimEvent[] = [];
+  launches: Launch[] = [];
+  private flying: Launch[] = [];
+  private claimed = 0;                 // held balls a running shot will fire
   mech: Mech = { front: { down: false, running: false }, back: { down: false, running: false }, arm: "UP" };
 
   constructor(private p: Project) {
@@ -42,20 +49,46 @@ export class World {
     }
   }
 
-  /** All held balls go to `cell`; the HIVE tips at the threshold; balls into the down Cell are wasted. */
-  shoot(t: number, stepId: string, cell: "A" | "B"): void {
-    const n = this.held, h = this.hive;
-    let wasted = 0, tips = 0;
-    this.held = 0;
-    for (let i = 0; i < n; i++) {
-      if (cell !== h.up) { wasted++; continue; }
-      if (++h.count >= this.p.robot.tipThreshold) {
-        h.count = 0; h.tips++; tips++;
+  /** The balls a shot starting to feed will fire: all that are held and not already another shot's. */
+  claim(): number {
+    const n = this.held - this.claimed;
+    this.claimed = this.held;
+    return n;
+  }
+
+  launch(l: Omit<Launch, "from" | "result">, miss: boolean): void {
+    const ball: Launch = { ...l, from: { x: this.pose.x, y: this.pose.y }, result: miss ? "miss" : "in" };
+    this.launches.push(ball);
+    this.flying.push(ball);
+  }
+
+  /** Balls due by `t` leave `held` and count. The HIVE tips at the threshold; balls into the down Cell are wasted. */
+  land(t: number): void {
+    const h = this.hive;
+    this.flying = this.flying.filter(l => {
+      if (l.landT > t) return true;
+      this.held--;
+      this.claimed--;
+      if (l.result === "miss") return false;
+      if (l.cell !== h.up) l.result = "wasted";
+      else if (++h.count >= this.p.robot.tipThreshold) {
+        h.count = 0; h.tips++;
         h.up = h.up === "A" ? "B" : "A";
+        this.events.push({ t, stepId: l.stepId, type: "tip", cell: l.cell });
       }
-    }
-    this.events.push({ t, stepId, type: "shot", cell, balls: n, wasted });
-    for (let i = 0; i < tips; i++) this.events.push({ t, stepId, type: "tip", cell });
+      return false;
+    });
+  }
+
+  /** The step's totals, once its last ball has landed. */
+  endShot(t: number, stepId: string, cell: "A" | "B"): void {
+    const mine = this.launches.filter(l => l.stepId === stepId), count = (r: Launch["result"]) => mine.filter(l => l.result === r).length;
+    this.events.push({ t, stepId, type: "shot", cell, balls: mine.length, wasted: count("wasted"), missed: count("miss") });
+  }
+
+  look(t: number, stepId: string, cell: "A" | "B", sees: boolean): void {
+    if (sees) this.known = { up: this.hive.up, read: true };
+    this.events.push({ t, stepId, type: "look", cell, ...(sees && { up: this.hive.up }) });
   }
 
   takeFlower(t: number, stepId: string, flower: 1 | 2): void {

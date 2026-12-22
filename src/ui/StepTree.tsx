@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { insertStep, newStepAt, updateStep } from "../model/project";
+import { insertStep, newStepsAt, updateStep } from "../model/project";
 import { trips } from "../model/trips";
 import type { Step, StepKind } from "../model/types";
 import { AddStepMenu } from "./AddStepMenu";
@@ -12,7 +12,7 @@ import { Button, Key } from "./ui";
 import { useSession } from "./useSession";
 
 const ICON: Record<Exclude<Step["kind"], "pivot" | "arm">, IconName> = {
-  drive: "route", shoot: "target", intake: "intake", flower: "push", wait: "wait", section: "file", pickByHive: "branch", pickBySide: "branch",
+  drive: "route", shoot: "target", intake: "intake", flower: "push", wait: "wait", look: "eye", section: "file", pickByHive: "branch", pickBySide: "branch",
 };
 const iconOf = (s: Step): IconName => s.kind === "pivot" ? s.params.pos : s.kind === "arm" ? (s.params.pos === "UP" ? "up" : "down") : ICON[s.kind];
 
@@ -90,8 +90,8 @@ export function StepTree() {
   };
 
   const choose = (kind: StepKind) => {
-    const s = newStepAt(project, addAt!.owner, addAt!.branch, addAt!.index, kind), at = addAt!;
-    apply(p => insertStep(p, at.owner, at.branch, at.index, s));
+    const at = addAt!, added = newStepsAt(project, at.owner, at.branch, at.index, kind), s = added.at(-1)!;
+    apply(p => added.reduce((q, step, i) => insertStep(q, at.owner, at.branch, at.index + i, step), p));
     select({ kind: "step", id: s.id });
     showStart(s.id);
     if (kind === "drive") setTool("draw");

@@ -14,6 +14,7 @@ const ITEMS: { kind: StepKind; key: string; label: string; icon: IconName }[] = 
   { kind: "flower", key: "F", label: "Flower", icon: "push" },
   { kind: "arm", key: "R", label: "Flower arm", icon: "up" },
   { kind: "wait", key: "W", label: "Wait", icon: "wait" },
+  { kind: "look", key: "L", label: "Look at the HIVE", icon: "eye" },
   { kind: "pickByHive", key: "B", label: "Branch on HIVE state", icon: "branch" },
   { kind: "pickBySide", key: "Y", label: "Branch on side", icon: "branch" },
   { kind: "section", key: "G", label: "Group", icon: "file" },

@@ -14,6 +14,7 @@ export type Step =
   | Base & { kind: "pivot"; params: { side: "front" | "back"; pos: "up" | "down" } }
   | Base & { kind: "wait"; params: { ms: number } }
   | Base & { kind: "arm"; params: { pos: "UP" | "HOVER" | "DOWN"; waitBeforeMs?: number; waitAfterMs?: number } }
+  | Base & { kind: "look"; params: { cell: "A" | "B"; timeoutMs?: number } }
   | Base & { kind: "section"; params: { description?: string }; children: Step[] }
   | Base & { kind: "pickByHive"; params: { cell: "A" | "B"; force?: "a" | "b" }; branches: { a: Step[]; b: Step[] } }   // a = whenUp, b = whenDown
   | Base & { kind: "pickBySide"; params: { force?: "a" | "b" }; branches: { a: Step[]; b: Step[] } };                // a = lowY, b = highY

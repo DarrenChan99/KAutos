@@ -3,7 +3,7 @@ import { trips } from "../src/model/trips";
 import type { Project, Step, StepKind } from "../src/model/types";
 import { simulate } from "../src/sim/simulate";
 import { tripLabel } from "../src/ui/labels";
-import { nextStart, stepStarts, timelineBlocks } from "../src/ui/blocks";
+import { endT, nextStart, stepStarts, stopT, timelineBlocks } from "../src/ui/blocks";
 import { branchAfterTip, longWait, tipOnce } from "./fixtures/projects";
 
 const P = newProject("T");
@@ -68,4 +68,11 @@ it("tripLabel", () => {
   expect(tripLabel([make("drive"), make("intake"), make("shoot")])).toBe("Garden");
   expect(tripLabel([make("drive"), shootAt("B")])).toBe("Cell B");
   expect(tripLabel([make("drive"), shootAt("auto")])).toBe("Shoot");
+});
+
+it("playing runs on until the last ball has settled, but not after a run that ends quietly", () => {
+  const shot = simulate(tipOnce()), quiet = simulate(project(make("shoot"), make("wait", s => { s.params.ms = 5000; })));
+  expect(stopT(shot)).toBeGreaterThan(endT(shot));
+  expect(stopT(quiet)).toBe(endT(quiet));
+  expect(stopT(simulate({ ...project(make("shoot")), startDelayMs: 27800, forceParkMsLeft: 0 }))).toBe(30000);
 });

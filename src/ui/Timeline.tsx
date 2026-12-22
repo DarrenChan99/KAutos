@@ -5,7 +5,7 @@ import type { SimResult } from "../sim/simulate";
 import { tripColor } from "./fieldGeom";
 import { Icon } from "./Icon";
 import type { Sel } from "./session";
-import { endT, nextStart, stepStarts, timelineBlocks } from "./blocks";
+import { endT, nextStart, stepStarts, stopT, timelineBlocks } from "./blocks";
 import { Button, Key } from "./ui";
 import { END_MS, TICK_MS, useSession } from "./useSession";
 
@@ -16,7 +16,7 @@ export function Timeline() {
   const { project, sim, sel, select, t, setT, playing, setPlaying, togglePlay } = useSession();
   const [scrubbing, setScrubbing] = useState(false);
   const press = useRef<{ x: number; dragged: boolean } | null>(null);
-  const end = endT(sim);
+  const end = endT(sim), stop = useMemo(() => stopT(sim), [sim]);
 
   // The loop adds to whatever time is showing, so a scrub, a jump or an arrow key just moves where it carries on from.
   const now = useRef({ t, setT });
@@ -27,16 +27,16 @@ export function Timeline() {
     let last: number | null = null, id = requestAnimationFrame(function tick(at) {
       const { t, setT } = now.current, next = t + (last === null ? 0 : Math.min(100, at - last)); // a hidden tab gets no frames: resume, don't leap
       last = at;
-      if (next < end) { setT(next); id = requestAnimationFrame(tick); return; }
-      if (t < end) setT(end);
+      if (next < stop) { setT(next); id = requestAnimationFrame(tick); return; }
+      if (t < stop) setT(stop);
       setPlaying(false);
     });
     return () => cancelAnimationFrame(id);
-  }, [running, end, setPlaying]);
+  }, [running, stop, setPlaying]);
 
   const jump = (dir: 1 | -1) => {
     const from = dir < 0 && playing ? t - 500 : t; // or a playing robot leaves a start faster than you can press again
-    setT(nextStart([...stepStarts(project, sim), end], from, dir));
+    setT(nextStart([...stepStarts(project, sim), stop], from, dir));
   };
 
   const scrubTo = (e: PointerEvent) => {
@@ -65,7 +65,7 @@ export function Timeline() {
         <Button className="primary lg play" disabled={end === 0} onClick={togglePlay}><Icon name={playing ? "pause" : "play"} />{playing ? "Pause" : "Play"}</Button>
         <Button className="ghost lg icon" aria-label="Previous step" title="Previous step" onClick={() => jump(-1)}><Icon name="back" /></Button>
         <Button className="ghost lg icon" aria-label="Next step" title="Next step" onClick={() => jump(1)}><Icon name="fwd" /></Button>
-        <div className="clock"><span className="big">{sec(t)}</span><span className="num muted">of {sec(end)}</span></div>
+        <div className="clock"><span className="big">{sec(t > end && t <= stop ? end : t)}</span><span className="num muted">of {sec(end)}</span></div>
         <span className="spacer" />
         <span className="keys"><Key>Space</Key>play <Key>←</Key><Key>→</Key>step</span>
       </div>

@@ -13,7 +13,7 @@ import { recall, remember, SessionProvider, store, useSession, type Boot } from 
 const params = new URLSearchParams(location.search);
 const fixture = import.meta.env.DEV ? params.get("fixture") : null;
 
-/** Dev only: `?fixture=<name>|all&select=<stepName>&t=<ms>&theme=light|dark&open=add`. `all` stores every fixture and opens the first. */
+/** Dev only: `?fixture=<name>|all&select=<stepName>&t=<ms>&theme=light|dark&open=add&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
 async function bootFixture(name: string): Promise<Boot> {
   const makers: Record<string, () => Project> = await import("../../tests/fixtures/projects");
   const stored = (make: () => Project): Project => {
@@ -33,7 +33,12 @@ async function bootFixture(name: string): Promise<Boot> {
   if (theme === "light" || theme === "dark") boot.theme = theme;
   boot.adding = params.get("open") === "add";
   boot.t = Number(params.get("t")) || 0;
-  walk(boot.project.steps, s => { if (s.name === params.get("select")) boot.sel = { kind: "step", id: s.id }; });
+  const [missName, misses] = (params.get("miss") ?? "").split(":");
+  walk(boot.project.steps, s => {
+    if (s.name === params.get("select")) boot.sel = { kind: "step", id: s.id };
+    if (s.name === missName) boot.test = { ...boot.test, misses: { [s.id]: Number(misses) } };
+    if (s.name === params.get("blind")) boot.test = { ...boot.test, blind: [s.id] };
+  });
   return boot;
 }
 

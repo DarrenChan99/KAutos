@@ -35,6 +35,7 @@ export function stepSummary(s: Step, p: Project): string {
     case "flower": return `Flower ${s.params.flower}`;
     case "wait": return `${s.params.ms / 1000} s`;
     case "arm": return s.params.pos;
+    case "look": return `Cell ${s.params.cell}`;
     case "section": return plural(s.children.length, "step");
     case "pickByHive": return `Cell ${s.params.cell}`;
     case "pickBySide": return "by side";

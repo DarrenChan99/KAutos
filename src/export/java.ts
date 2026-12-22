@@ -1,6 +1,6 @@
 import type { NamedPose, Pose, Project, Step } from "../model/types";
 import { findCycles, resolveDeps } from "../model/deps";
-import { findStep } from "../model/project";
+import { findStep, LOOK_TIMEOUT_MS } from "../model/project";
 import { simulate, type SimResult } from "../sim/simulate";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
 import { cap, num, posExpr, samePose } from "./fmt";
@@ -108,6 +108,10 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
       return { lines: [`${cls} ${v} = new ${cls}(intake.getModule(IntakeSide.${s.params.side.toUpperCase()}));`, named] };
     }
     case "wait": return { lines: [`WaitAction ${v} = new WaitAction(${num(s.params.ms)});`, named] };
+    case "look": {
+      const { cell, timeoutMs = LOOK_TIMEOUT_MS } = s.params;
+      return { lines: [`CheckHiveStateAction ${v} = CheckHiveStateAction.untilKnown(Cell.${cell}, ${num(timeoutMs)}).setKnownEndsOnTip(false);`, named] };
+    }
     case "arm": {
       const q = s.params, waits = q.waitBeforeMs !== undefined || q.waitAfterMs !== undefined
         ? `, ${num(q.waitBeforeMs ?? 0)}, ${num(q.waitAfterMs ?? 0)}` : "";

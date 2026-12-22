@@ -86,6 +86,17 @@ describe("exportOpMode", () => {
     expect(methodBody(java, `build${pick}Up`)).toContain(".addAction(upWait)");
   });
 
+  it("a look is a CheckHiveStateAction the branch waits for", () => {
+    const p = branchAfterTip(), java = exportOpMode(p);
+    expect(java).toContain([
+      "CheckHiveStateAction look1 = CheckHiveStateAction.untilKnown(Cell.A, 2000).setKnownEndsOnTip(false);",
+      'look1.setName("look1");', "look1.setDependentActions(shoot2);", "auto.addAction(look1);",
+    ].join("\n        "));
+    expect(java).toContain("pickByHive1.setDependentActions(look1);");
+    const slow = updateStep(p, p.steps[4]!.id, s => ({ ...s, params: { cell: "B", timeoutMs: 750 } }) as typeof s);
+    expect(exportOpMode(slow)).toContain("untilKnown(Cell.B, 750)");
+  });
+
   it("pickBySide: imports PickBySideAction and passes Low/High builders", () => {
     let p = newProject("SideAuto");
     const s = newStep(p, "pickBySide");

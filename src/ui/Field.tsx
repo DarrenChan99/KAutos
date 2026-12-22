@@ -1,11 +1,11 @@
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import type { FieldParams } from "../field/field";
 import type { Rect, Vec } from "../field/geom";
 import { walk } from "../model/project";
 import { trips } from "../model/trips";
 import type { Pose, Project } from "../model/types";
 import type { SimResult } from "../sim/simulate";
-import { aimCell, axisTicks, ballsAt, chevrons, frameAt, polyD, poseAt, robotState, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
+import { aimCell, axisTicks, ballsAt, CELL, cellEdge, cellLift, chevrons, frameAt, launchAt, looksAt, polyD, poseAt, robotState, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
 import { Icon, type IconName } from "./Icon";
 import { Robot } from "./Robot";
 import { GRID_KEY, type Tool } from "./session";
@@ -16,7 +16,6 @@ import { clientToField, fitView, panBy, pxPerMm, readout, zoomAt, zoomLabel } fr
 const TAPE = 25.4;                        // zone outline; also the wall and Cell outlines
 const GARDEN = { length: 583, width: 50.8 };
 const CROSSBAR = 50.8;
-const CELL = { w: 460, h: 400 };
 
 const OWN = "var(--alliance-own)", OTHER = "var(--alliance-other)";
 const TOOLS: { tool: Tool; label: string; icon: IconName }[] = [
@@ -99,16 +98,20 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
         <svg ref={svg} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} role="group" aria-label="Field">
           {s > 0 && <>
             <Mat field={field} s={s} grid={grid} />
-            <Cell at={field.cellA} name="A" up={f.up === "A"} n={f.count} of={project.robot.tipThreshold} s={s} />
-            <Cell at={field.cellB} name="B" up={f.up === "B"} n={f.count} of={project.robot.tipThreshold} s={s} />
+            {/* a Cell that is not up has no count; the full one shows while it swings down */}
+            {(["A", "B"] as const).map(c => (
+              <Cell key={c} at={c === "A" ? field.cellA : field.cellB} name={c} lift={cellLift(sim, t, c)} n={f.up === c ? f.count : project.robot.tipThreshold} of={project.robot.tipThreshold} s={s} />
+            ))}
             <Flowers project={project} tm={tm} selTrip={selTrip} s={s} />
-            {ballsAt(sim, t, field).map(b => <circle key={b.x} cx={b.x} cy={b.y} r={field.ballDiameter / 2} style={{ fill: "var(--ball)", stroke: "var(--ball-edge)", strokeWidth: 1.25 / s }} />)}
+            {ballsAt(sim, t, field).map(b => <Ball key={b.x} at={b} d={field.ballDiameter} s={s} />)}
             <Label x={40} y={field.size - 100 - 6 / s} s={s}>Garden</Label>
             <g style={{ color: "var(--text-3)" }}><Robot ghost {...project.start} s={s} /></g>
             <Trips project={project} sim={sim} tm={tm} selTrip={selTrip} s={s} />
             <Space value={space}>{children}</Space>
             <Park project={project} sim={sim} s={s} />
+            <Looks project={project} sim={sim} t={t} s={s} />
             <Robot {...at} state={robotState(f)} turret={turretDeg(at, aimCell(project, sim, f) === "A" ? field.cellA : field.cellB)} s={s} />
+            <Shots sim={sim} t={t} field={field} s={s} />
             {ghostAt !== null && <NewStep at={poseAt(sim, ghostAt)} t={ghostAt} size={field.size} s={s} />}
           </>}
         </svg>
@@ -200,18 +203,56 @@ function CellShape({ at, color, fill }: { at: Vec; color: string; fill: string }
   );
 }
 
-/** Up: full colour and a count. Down: faded and marked Down. A small Cell keeps only what fits. */
-function Cell({ at, name, up, n, of, s }: { at: Vec; name: "A" | "B"; up: boolean; n: number; of: number; s: number }) {
-  const small = CELL.w * s < 64;
+/** Up (`lift` 1): full colour and a count. Down (0): faded and marked Down. Between them, mid-tip. A small Cell keeps only what fits. */
+function Cell({ at, name, lift, n, of, s }: { at: Vec; name: "A" | "B"; lift: number; n: number; of: number; s: number }) {
+  const small = CELL.w * s < 64, up = lift >= 0.5;
   return (
     <g textAnchor="middle" fontSize={13 / s}>
-      <CellShape at={at} color={up ? OWN : `color-mix(in srgb, ${OWN} 35%, var(--cell-down))`} fill={up ? "var(--cell-up)" : "var(--cell-down)"} />
-      <text x={at.x} y={at.y - CELL.h * 0.17 + 4.5 / s} fontWeight={500} style={{ fill: up ? "var(--text)" : "var(--text-2)" }}>
+      <CellShape at={at} color={`color-mix(in srgb, ${OWN} ${35 + 65 * lift}%, var(--cell-down))`} fill={`color-mix(in srgb, var(--cell-up) ${100 * lift}%, var(--cell-down))`} />
+      <text x={at.x} y={at.y - CELL.h * 0.17 + 4.5 / s} fontWeight={500} opacity={Math.abs(2 * lift - 1)} style={{ fill: up ? "var(--text)" : "var(--text-2)" }}>
         {up ? <>{!small && "Up "}<tspan style={{ fontFamily: "var(--mono)" }}>{n}/{of}</tspan></> : "Down"}
       </text>
       <text x={at.x} y={at.y + CELL.h * 0.31 + 4.5 / s} style={{ fill: "var(--text-2)" }}>{small ? name : `Cell ${name}`}</text>
     </g>
   );
+}
+
+function Ball({ at, d, s, opacity }: { at: Vec; d: number; s: number; opacity?: number }) {
+  return <circle cx={at.x} cy={at.y} r={d / 2} opacity={opacity} style={{ fill: "var(--ball)", stroke: "var(--ball-edge)", strokeWidth: 1.25 / s }} />;
+}
+
+/** Balls between the robot and the HIVE. */
+function Shots({ sim, t, field, s }: { sim: SimResult; t: number; field: FieldParams; s: number }) {
+  return sim.launches.map(l => {
+    const b = launchAt(l, t, field);
+    if (!b) return null;
+    const left = b.x < (l.cell === "A" ? field.cellA : field.cellB).x;
+    return (
+      <Fragment key={`${l.stepId}${l.ball}`}>
+        <Ball at={b} d={field.ballDiameter * b.scale} s={s} opacity={b.opacity} />
+        {l.result === "miss" && t >= l.landT && (
+          <g opacity={b.opacity} textAnchor={left ? "end" : "start"}><Label x={b.x + (left ? -1 : 1) * (field.ballDiameter / 2 + 6 / s)} y={b.y + 4.5 / s} s={s} color="var(--text-2)">Miss</Label></g>
+        )}
+      </Fragment>
+    );
+  });
+}
+
+/** The camera looking at a Cell, then what it saw. */
+function Looks({ project, sim, t, s }: { project: Project; sim: SimResult; t: number; s: number }) {
+  const { cellA, cellB } = project.field;
+  return looksAt(project, sim, t).map(({ stepId, cell, from, word, opacity }) => {
+    const to = cellEdge(from, cell === "A" ? cellA : cellB);
+    const line = { x1: from.x, y1: from.y, x2: to.x, y2: to.y };
+    return (
+      <g key={stepId} opacity={opacity} textAnchor="middle">
+        <line {...line} style={{ stroke: "var(--field)", strokeWidth: 4 / s }} />{/* hides a shot's dotted line from the same spot */}
+        <line {...line} strokeDasharray={`${8 / s} ${6 / s}`} style={{ stroke: "var(--text-3)", strokeWidth: 1.5 / s }} />
+        {word && <text x={(from.x + to.x) / 2} y={(from.y + to.y) / 2 + 4.5 / s} fontSize={13 / s} fontWeight={500} paintOrder="stroke" strokeLinejoin="round"
+          style={{ fill: "var(--text)", stroke: "var(--field)", strokeWidth: 8 / s }}>{word}</text>}
+      </g>
+    );
+  });
 }
 
 /** Wall-mounted, facing in. A flower the selected trip visits takes the trip's colour. */
@@ -258,11 +299,10 @@ const Trips = memo(function Trips({ project, sim, tm, selTrip, s }: Layer) {
       )))}
       {last(shots).map(({ stepId, trip, at, cell, shift }) => {
         const on = trip === selTrip, color = tripColor(project, trip), to = cell === "A" ? field.cellA : field.cellB;
-        const dx = to.x - at.x, dy = to.y - at.y;
-        const k = Math.max(0, 1 - Math.min(CELL.w / 2 / Math.abs(dx), CELL.h / 2 / Math.abs(dy))); // stop at the Cell's edge, clear of its label
+        const edge = cellEdge(at, to);
         return (
           <g key={stepId}>
-            <line x1={at.x} y1={at.y} x2={at.x + dx * k} y2={at.y + dy * k} strokeDasharray={`${2 / s} ${4 / s}`} style={{ stroke: color, strokeWidth: (on ? 1.5 : 1.25) / s }} />
+            <line x1={at.x} y1={at.y} x2={edge.x} y2={edge.y} strokeDasharray={`${2 / s} ${4 / s}`} style={{ stroke: color, strokeWidth: (on ? 1.5 : 1.25) / s }} />
             <circle cx={at.x} cy={at.y} r={(on ? 7 : 5) / s} style={{ fill: "var(--mark-fill)", stroke: color, strokeOpacity: on ? 1 : "var(--trip-quiet)", strokeWidth: (on ? 2 : 1.5) / s }} />
             <g transform={`translate(${at.x + 200 + shift} ${at.y - 200})`}>
               <rect width={tag} height={tag} rx={5 / s} style={{ fill: color }} />

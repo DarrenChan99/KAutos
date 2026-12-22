@@ -3,6 +3,7 @@ import { toDeg, wrapDeg, type Vec } from "../field/geom";
 import { walk } from "../model/project";
 import type { Pose, Project } from "../model/types";
 import type { Frame, SimResult } from "../sim/simulate";
+import type { Launch } from "../sim/world";
 
 type TripMap = Map<string, number | null>;
 
@@ -93,6 +94,60 @@ export function aimCell(p: Project, sim: SimResult, f: Frame): "A" | "B" {
     cell = shot?.cell ?? (s.params.target === "auto" ? auto(frameAt(sim, span.start).y) : s.params.target);
   });
   return cell;
+}
+
+/** The drawn Cell, in mm. */
+export const CELL = { w: 460, h: 400 };
+const TIP_MS = 200;
+/** How long a landed ball or a look's answer stays on the field. */
+export const SETTLE_MS = 800;
+const IN_FADE_MS = 120;
+const MISS_GAP = 90;      // from the Cell's side, and between misses
+
+/** Where a line from `from` to the Cell's centre meets its edge, clear of the label. */
+export function cellEdge(from: Vec, cell: Vec): Vec {
+  const dx = cell.x - from.x, dy = cell.y - from.y;
+  const k = Math.max(0, 1 - Math.min(CELL.w / 2 / Math.abs(dx), CELL.h / 2 / Math.abs(dy)));
+  return { x: from.x + dx * k, y: from.y + dy * k };
+}
+
+const settle = (age: number) => Math.min(1, 2 * (1 - age / SETTLE_MS)); // holds, then fades
+
+/** A ball at `t`: flying, or fading where it came down. Null before it leaves and once it has faded. */
+export function launchAt(l: Launch, t: number, field: FieldParams): Vec & { scale: number; opacity: number } | null {
+  const age = t - l.landT, stay = l.result === "in" ? IN_FADE_MS : SETTLE_MS;
+  if (t < l.leaveT || age >= stay) return null;
+  const cell = l.cell === "A" ? field.cellA : field.cellB, side = l.from.x > cell.x ? 1 : -1;
+  const to = l.result === "in" ? cell : l.result === "wasted" ? cellEdge(l.from, cell)
+    : { x: cell.x + side * (CELL.w / 2 + MISS_GAP), y: cell.y + (l.ball % 4 - 1.5) * MISS_GAP };
+  const k = age >= 0 ? 1 : (t - l.leaveT) / (l.landT - l.leaveT);
+  return {
+    x: l.from.x + (to.x - l.from.x) * k, y: l.from.y + (to.y - l.from.y) * k,
+    scale: 1 + 0.35 * Math.sin(Math.PI * k), // nearer the viewer at the top of its arc
+    opacity: age <= 0 ? 1 : l.result === "in" ? 1 - age / IN_FADE_MS : settle(age),
+  };
+}
+
+/** 1 = up, 0 = down, easing between them just after a tip. */
+export function cellLift(sim: SimResult, t: number, cell: "A" | "B"): number {
+  const tip = sim.events.filter(e => e.type === "tip" && e.t <= t).at(-1), k = tip ? Math.min(1, (t - tip.t) / TIP_MS) : 1;
+  const eased = k * k * (3 - 2 * k);
+  return frameAt(sim, t).up === cell ? eased : 1 - eased;
+}
+
+/** Looks to draw at `t`: a line while the camera looks, then its answer. The line stays where the robot looked from. */
+export function looksAt(p: Project, sim: SimResult, t: number): { stepId: string; cell: "A" | "B"; from: Vec; word: string | null; opacity: number }[] {
+  const out: ReturnType<typeof looksAt> = [];
+  walk(p.steps, s => {
+    const span = s.kind === "look" ? sim.spans.get(s.id) : undefined;
+    if (s.kind !== "look" || !span || span.disabled) return;
+    const end = span.end ?? sim.forceParkT, age = Math.max(0, t - end);
+    if (t < span.start || (span.cut ? t >= end : age >= SETTLE_MS)) return;
+    const seen = sim.events.find(e => e.type === "look" && e.stepId === s.id);
+    const { cell } = s.params, word = t < end || !seen ? null : !seen.up ? "Not seen" : seen.up === cell ? "Up" : "Down";
+    out.push({ stepId: s.id, cell, from: poseAt(sim, Math.min(t, end)), word, opacity: settle(age) });
+  });
+  return out;
 }
 
 /** Angle from the robot to `at`, relative to the heading. */

@@ -1,6 +1,6 @@
 import { simulate } from "../src/sim/simulate";
 import { World } from "../src/sim/world";
-import { insertStep, newProject, newStep, walk } from "../src/model/project";
+import { insertStep, newProject, newStep, removeStep, updateStep, walk } from "../src/model/project";
 import type { Project } from "../src/model/types";
 import { DEFAULT_POSES, flowerRect } from "../src/field/field";
 import { obbCorners, obbOverlapsRect } from "../src/field/geom";
@@ -148,10 +148,110 @@ describe("World", () => {
     expect(w.held).toBe(4);
   });
 
+});
+
+describe("shots, ball by ball", () => {
+  const at = (r: ReturnType<typeof simulate>, t: number) => r.frames[t / 20]!;
+  const shotOf = (r: ReturnType<typeof simulate>, id: string) => r.events.find(e => e.type === "shot" && e.stepId === id);
+
+  it("balls leave from the gate's end, spread out, and the last lands as the step ends", () => {
+    const p = shootOnly(), r = simulate(p), { launches } = r;
+    expect(launches.map(l => [l.ball, l.cell, l.result])).toEqual([0, 1, 2, 3].map(i => [i, "A", "in"]));
+    expect(launches[0]).toMatchObject({ leaveT: 800, from: { x: p.start.x, y: p.start.y } });
+    expect(launches[3]!.landT).toBe(2000);
+    const gaps = launches.slice(1).map((l, i) => l.leaveT - launches[i]!.leaveT);
+    expect(Math.min(...gaps)).toBeGreaterThan(0);
+    expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(20);
+  });
+
+  it("held and count change as each ball lands", () => {
+    const r = simulate(shootOnly());
+    r.launches.forEach(({ landT }, i) => {
+      expect([at(r, landT - 20).held, at(r, landT - 20).count]).toEqual([4 - i, i]);
+      expect([at(r, landT).held, at(r, landT).count]).toEqual([3 - i, i + 1]);
+    });
+  });
+
+  it("a short feed still lands every ball by the step's end", () => {
+    const base = shootOnly(), id = base.steps[0]!.id;
+    const r = simulate(updateStep(base, id, s => ({ ...s, params: { target: "A", gateMs: 90, shootTimeMs: 130 } }) as typeof s));
+    const end = r.spans.get(id)!.end!;
+    expect(r.launches).toHaveLength(4);
+    for (const l of r.launches) expect(l.leaveT >= 100 && l.leaveT <= l.landT && l.landT <= end).toBe(true);
+    expect(r.launches[3]!.landT).toBe(end);
+  });
+
+  it("two shots at once don't fire the same ball twice", () => {
+    const base = shootOnly(), twin = { ...newStep(base, "shoot"), after: { mode: "none" as const } };
+    const r = simulate(insertStep(base, null, null, 1, twin));
+    expect(r.launches).toHaveLength(4);
+    expect(r.frames.at(-1)!.held).toBe(0);
+  });
+
+  it("balls in the air when the run is cut still land, and the rest stay in the robot", () => {
+    const base = shootOnly(), r = simulate({ ...base, startDelayMs: 26240 }); // the gate opens 260 ms before force park
+    expect(r.launches.length).toBeGreaterThan(0);
+    expect(r.launches.length).toBeLessThan(4);
+    expect(r.launches.at(-1)!.landT).toBeGreaterThan(r.forceParkT);
+    expect([r.frames.at(-1)!.held, r.frames.at(-1)!.count]).toEqual([4 - r.launches.length, r.launches.length]);
+  });
+
   it("balls into the down Cell are wasted", () => {
-    const w = new World(newProject());
-    w.shoot(0, "s", "B");
-    expect(w.hive.count).toBe(0);
-    expect(w.events[0]).toMatchObject({ type: "shot", cell: "B", wasted: 4 });
+    const base = shootOnly(), id = base.steps[0]!.id;
+    const r = simulate(updateStep(base, id, s => ({ ...s, params: { target: "B" } }) as typeof s));
+    expect(r.launches.map(l => l.result)).toEqual(Array(4).fill("wasted"));
+    expect(shotOf(r, id)).toMatchObject({ cell: "B", balls: 4, wasted: 4, missed: 0 });
+    expect(r.frames.at(-1)).toMatchObject({ held: 0, count: 0 });
+  });
+
+  it("one miss, the last ball, leaves 7 and no tip", () => {
+    const p = tipOnce(), id = idOf(p, "shoot2"), r = simulate(p, { misses: { [id]: 1 } });
+    expect(r.launches.filter(l => l.stepId === id).map(l => l.result)).toEqual(["in", "in", "in", "miss"]);
+    expect(shotOf(r, id)).toMatchObject({ balls: 4, wasted: 0, missed: 1 });
+    expect(r.frames.at(-1)).toMatchObject({ up: "A", count: 7, tips: 0, held: 0 });
+    expect(r.spans).toEqual(simulate(p).spans);
+  });
+});
+
+describe("looking at the HIVE", () => {
+  const pickOf = (p: Project) => idOf(p, "pickByHive1");
+  const withoutLook = () => { const p = branchAfterTip(); return removeStep(p, idOf(p, "look1")); };
+
+  it("a look takes hiveLookMs and the branch goes by what it saw", () => {
+    const p = branchAfterTip(), r = simulate(p), span = r.spans.get(idOf(p, "look1"))!;
+    expect(span.end! - span.start).toBe(p.robot.hiveLookMs);
+    expect(r.events.find(e => e.type === "look")).toMatchObject({ t: span.end, cell: "A", up: "B" });
+    expect(r.picks.get(pickOf(p))).toEqual({ side: "b", why: "reading", actual: "B" });
+  });
+  it("a miss, then a look, picks the other branch", () => {
+    const p = branchAfterTip(), r = simulate(p, { misses: { [idOf(p, "shoot2")]: 1 } });
+    expect(r.picks.get(pickOf(p))).toEqual({ side: "a", why: "reading", actual: "A" });
+    expect(r.spans.has(idOf(p, "upWait"))).toBe(true);
+  });
+  it("without a look the branch picks up, even after a tip", () => {
+    const p = withoutLook();
+    expect(simulate(p).picks.get(pickOf(p))).toEqual({ side: "a", why: "noReading", actual: "B" });
+  });
+  it("without a look a branch on Cell B goes by the assumption the exported init makes, that A is up", () => {
+    const p = withoutLook(), q = updateStep(p, pickOf(p), s => ({ ...s, params: { cell: "B" } }) as typeof s);
+    expect(simulate(q).picks.get(pickOf(p))).toMatchObject({ side: "b", why: "noReading" });
+  });
+  it("blind: the look runs out its timeout and the branch picks up", () => {
+    const p = branchAfterTip(), r = simulate(p, { blind: [pickOf(p)] }), span = r.spans.get(idOf(p, "look1"))!;
+    expect(span.end! - span.start).toBe(2000);
+    expect(r.events.find(e => e.type === "look")!.up).toBeUndefined();
+    expect(r.picks.get(pickOf(p))).toEqual({ side: "a", why: "noReading", actual: "B" });
+  });
+  it("blind takes away only the look before that branch", () => {
+    let p = branchAfterTip();
+    const pick = { ...newStep(p, "pickByHive") }, look = newStep(p, "look");
+    p = insertStep(insertStep(p, null, null, 99, look), null, null, 99, pick);
+    const r = simulate(p, { blind: [pick.id] });
+    expect(r.picks.get(pickOf(p))!.why).toBe("reading");
+    expect(r.picks.get(pick.id)).toMatchObject({ side: "b", why: "noReading" }); // the robot keeps its earlier answer
+  });
+  it("forced sides say so", () => {
+    const p = branchAfterTip();
+    expect(simulate(p, { force: { [pickOf(p)]: "a" } }).picks.get(pickOf(p))).toEqual({ side: "a", why: "forced", actual: "B" });
   });
 });

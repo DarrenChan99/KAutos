@@ -1,4 +1,4 @@
-import { INTAKE_MS, newProject, newStep, newStepAt, updateStep, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
+import { INTAKE_MS, newProject, newStep, newStepAt, newStepsAt, updateStep, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
 import { resolveDeps, findCycles } from "../src/model/deps";
 import { History } from "../src/model/history";
 import type { Project, Step, StepKind } from "../src/model/types";
@@ -182,4 +182,13 @@ test("generated and template names are reserved", () => {
 test("validatePoseName rejects template fields", () => {
   for (const n of ["AUTO_LENGTH_MS", "USE_LIMELIGHT", "FORCE_PARK_MS_LEFT", "ROBOT_START_POS", "PARK_POSITION"]) expect(validatePoseName(n)).not.toBeNull();
   expect(validatePoseName("GARDEN_POS")).toBeNull();
+});
+
+test("a HIVE branch from the menu brings a Look, unless one at that Cell is just before it", () => {
+  const p = newProject(), kinds = (q: Project, index: number) => newStepsAt(q, null, null, index, "pickByHive").map(s => s.kind);
+  expect(kinds(p, 0)).toEqual(["look", "pickByHive"]);
+  const look = (cell: "A" | "B") => insertStep(p, null, null, 0, { ...newStep(p, "look"), params: { cell } } as Step);
+  expect(kinds(look("A"), 1)).toEqual(["pickByHive"]);
+  expect(kinds(look("A"), 0)).toEqual(["look", "pickByHive"]);
+  expect(kinds(look("B"), 1)).toEqual(["look", "pickByHive"]);
 });

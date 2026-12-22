@@ -2,8 +2,8 @@ import { DEFAULT_FIELD } from "../src/field/field";
 import { newProject, updateStep } from "../src/model/project";
 import { trips } from "../src/model/trips";
 import { simulate, type Frame } from "../src/sim/simulate";
-import { aimCell, axisTicks, ballsAt, chevrons, frameAt, poseAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "../src/ui/fieldGeom";
-import { flowerTrip, shootOnly, tipOnce } from "./fixtures/projects";
+import { CELL, SETTLE_MS, aimCell, axisTicks, ballsAt, chevrons, cellLift, frameAt, launchAt, looksAt, poseAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "../src/ui/fieldGeom";
+import { branchAfterTip, flowerTrip, shootOnly, tipOnce } from "./fixtures/projects";
 
 const v = (x: number, y: number) => ({ x, y });
 const frame = (f: Partial<Frame>): Frame => ({
@@ -96,6 +96,47 @@ describe("from the sim", () => {
     expect(marks.map(m => [m.trip, m.cell])).toEqual([[1, "A"], [2, "A"]]);
     expect(marks[0]!.at).toEqual({ x: p.start.x, y: p.start.y });
   });
+});
+
+describe("a ball in the air", () => {
+  const from = v(787, 3417.5), cell = DEFAULT_FIELD.cellA;
+  const ball = (result: "in" | "miss" | "wasted") => ({ stepId: "s", ball: 0, leaveT: 1000, landT: 1500, cell: "A" as const, from, result });
+  const inside = (p: { x: number; y: number }) => Math.abs(p.x - cell.x) < CELL.w / 2 && Math.abs(p.y - cell.y) < CELL.h / 2;
+
+  it("goes from the robot to the Cell, larger midway", () => {
+    const [a, b, c] = [1000, 1250, 1500].map(t => launchAt(ball("in"), t, DEFAULT_FIELD)!);
+    expect(a).toMatchObject(from);
+    expect(b).toMatchObject({ x: (from.x + cell.x) / 2, y: (from.y + cell.y) / 2 });
+    expect(c).toMatchObject(cell);
+    expect(b!.scale).toBeGreaterThan(Math.max(a!.scale, c!.scale));
+  });
+  it("shows only from leaving until it has settled", () => {
+    for (const r of ["in", "miss", "wasted"] as const) expect([launchAt(ball(r), 999, DEFAULT_FIELD), launchAt(ball(r), 1500 + SETTLE_MS, DEFAULT_FIELD)]).toEqual([null, null]);
+  });
+  it("a miss comes down outside the Cell, a wasted ball stops at its edge, and both fade there", () => {
+    for (const r of ["miss", "wasted"] as const) {
+      const land = launchAt(ball(r), 1500, DEFAULT_FIELD)!, later = launchAt(ball(r), 1500 + SETTLE_MS * 0.8, DEFAULT_FIELD)!;
+      expect(inside(land)).toBe(false);
+      expect(Math.hypot(land.x - cell.x, land.y - cell.y)).toBeLessThan(400);
+      expect([later.x, later.y]).toEqual([land.x, land.y]);
+      expect(later.opacity).toBeLessThan(land.opacity);
+    }
+  });
+});
+
+it("cellLift swaps the Cells over 200 ms after a tip", () => {
+  const sim = simulate(tipOnce()), tip = sim.events.find(e => e.type === "tip")!.t;
+  const at = (t: number) => (["A", "B"] as const).map(c => cellLift(sim, t, c));
+  expect(at(tip - 20)).toEqual([1, 0]);
+  expect(at(tip + 100)[0]).toBeCloseTo(0.5);
+  expect(at(tip + 200)).toEqual([0, 1]);
+});
+
+it("looksAt has a line while the camera looks and the answer when it ends", () => {
+  const p = branchAfterTip(), sim = simulate(p), id = p.steps[4]!.id, { start, end } = sim.spans.get(id)!;
+  const at = (t: number) => looksAt(p, sim, t).map(l => [l.cell, l.word]);
+  expect([start - 20, start, end!, end! + SETTLE_MS].map(at)).toEqual([[], [["A", null]], [["A", "Down"]], []]);
+  expect(looksAt(p, simulate(p, { blind: [p.steps[5]!.id] }), start + 2000)[0]!.word).toBe("Not seen");
 });
 
 it("poseAt moves between ticks and turns the short way", () => {

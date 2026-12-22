@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useDeferredValue, useEffect, us
 import { History } from "../model/history";
 import { findStep } from "../model/project";
 import type { Project } from "../model/types";
+import type { SimOptions } from "../sim/build";
 import { simulate } from "../sim/simulate";
 import { debounce, KEYS, saveAuto, type Store } from "../store/library";
 import { freshProject, openAuto, THEME_KEY, validSel, type Sel, type ThemePref, type Tool } from "./session";
@@ -23,7 +24,7 @@ export const remember = (key: string, value: string): void => { try { store.setI
 const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "light" || v === "dark" ? v : "system"; };
 
 /** What the app opens with. The optional parts come from dev fixture URLs. */
-export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; adding?: boolean; theme?: ThemePref }
+export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; adding?: boolean; theme?: ThemePref; test?: SimOptions }
 
 /** What Add step is open for: the gap that was pressed, or wherever the selection says. */
 export type Adding = "selection" | Spot & { gap: string };
@@ -104,7 +105,7 @@ function useSessionState(boot: Boot) {
   const newAuto = () => { if (settled()) replace(freshProject(store)); };
 
   const simmed = useDeferredValue(project);
-  const sim = useMemo(() => simulate(simmed), [simmed]);
+  const sim = useMemo(() => simulate(simmed, boot.test), [simmed, boot.test]);
 
   // A step just added has a start only once the sim has run with it.
   const awaited = useRef<string | null>(null);

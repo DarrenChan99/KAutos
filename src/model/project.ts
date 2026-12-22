@@ -11,6 +11,8 @@ const RESERVED = new Set([...JAVA_KEYWORDS, ...TEMPLATE_IDENTIFIERS]);
 
 /** How long an intake runs when no step ends it. */
 export const INTAKE_MS = 1500;
+/** How long a look waits for the camera unless the step says. */
+export const LOOK_TIMEOUT_MS = 2000;
 
 type Hit = { step: Step; list: Step[]; parent: Step | null };
 type Branch = "a" | "b" | null;
@@ -64,6 +66,7 @@ export function newStep(p: Project, kind: StepKind): Step {
     case "pivot": return { ...base, kind, params: { side: "back", pos: "down" } };
     case "wait": return { ...base, kind, params: { ms: 500 } };
     case "arm": return { ...base, kind, params: { pos: "DOWN" } };
+    case "look": return { ...base, kind, params: { cell: "A" } };
     case "section": return { ...base, kind, params: {}, children: [] };
     case "pickByHive": return { ...base, kind, params: { cell: "A" }, branches: { a: [], b: [] } };
     case "pickBySide": return { ...base, kind, params: {}, branches: { a: [], b: [] } };
@@ -78,6 +81,14 @@ export function newStepAt(p: Project, owner: string | null, branch: Branch, inde
   return prev?.kind === "drive"
     ? { ...s, after: { mode: "withPrev" }, params: { ...s.params, stopAfter: prev.id } }
     : { ...s, params: { ...s.params, timeMs: INTAKE_MS } };
+}
+
+/** What Add step inserts, in order; the step asked for is last. A HIVE branch only knows what a look before it saw, so it brings one. */
+export function newStepsAt(p: Project, owner: string | null, branch: Branch, index: number, kind: StepKind): Step[] {
+  const s = newStepAt(p, owner, branch, index, kind);
+  if (s.kind !== "pickByHive") return [s];
+  const { cell } = s.params, prev = listOf(p, owner, branch)?.[index - 1];
+  return prev?.kind === "look" && prev.params.cell === cell ? [s] : [{ ...newStep(p, "look"), kind: "look", params: { cell } }, s];
 }
 
 /** Java identifiers the exporter declares for a step besides its own name (each set var also names a build<Cap> method). */

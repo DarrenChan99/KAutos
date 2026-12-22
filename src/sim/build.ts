@@ -1,9 +1,46 @@
 import type { Pose, Project, Step } from "../model/types";
 import { findCycles, resolveDeps } from "../model/deps";
+import { LOOK_TIMEOUT_MS } from "../model/project";
 import { obbCorners, toDeg, type Vec } from "../field/geom";
 import { PickAction, SimAction, SimSet, WaitSim, type SimCtx } from "./scheduler";
 import { DriveFollower } from "./follower";
 import type { World } from "./world";
+
+/** Test settings. None of them changes the auto or the exported Java. */
+export interface SimOptions {
+  force?: Record<string, "a" | "b">; // branch id → side
+  misses?: Record<string, number>;   // shoot id → how many of its balls miss, the last ones first
+  blind?: string[];                  // HIVE branch ids where the camera saw nothing
+}
+
+/** `actual` is the Cell really up when the branch chose. */
+export interface HivePick { side: "a" | "b"; why: "reading" | "noReading" | "forced"; actual: "A" | "B" }
+
+/** How long a ball is in the air. A display assumption, not measured; a short feed shortens it. */
+const SHOT_FLIGHT_MS = 500;
+
+/** `n` balls leave evenly from `from`; the last lands at `end`. All on sim ticks. */
+function feed(n: number, from: number, end: number, dt: number): { leaveT: number; landT: number }[] {
+  const flight = Math.min(SHOT_FLIGHT_MS, Math.floor((end - from) / 2 / dt) * dt), last = end - flight;
+  return Array.from({ length: n }, (_, i) => {
+    const leaveT = last - Math.round(((last - from) * (n - 1 - i)) / Math.max(1, n - 1) / dt) * dt;
+    return { leaveT, landT: leaveT + flight };
+  });
+}
+
+/** The looks the blind branches go by: the last one before each, in list order along its own path. */
+function blindLooks(steps: Step[], blind: string[]): Set<string> {
+  const out = new Set<string>();
+  const visit = (list: Step[], before: string[]): string[] => list.reduce((last, s) => {
+    if (s.kind === "look") return [s.id];
+    if (s.kind === "section") return visit(s.children, last);
+    if (s.kind !== "pickByHive" && s.kind !== "pickBySide") return last;
+    if (blind.includes(s.id)) last.forEach(id => out.add(id));
+    return [...new Set([...visit(s.branches.a, last), ...visit(s.branches.b, last)])];
+  }, before);
+  visit(steps, []);
+  return out;
+}
 
 /** One stage of an action; `t0` is the tick the stage started. Returns true when the stage is done. */
 type Phase = (ctx: SimCtx, t0: number) => boolean;
@@ -33,15 +70,17 @@ export interface Built {
   forcePark: SimAction;
   actions: SimAction[];           // every step and generated action with a span (not branch sets or main)
   picks: PickAction[];
+  hivePicks: Map<string, HivePick>;
   driveStarts: Map<string, Pose>;
   trails: Map<string, Vec[]>;
   timedOut: Set<string>;
   intakeId: () => string;         // ponytail: last-started intake owns collect events; per-side owners if two intakes overlap
 }
 
-export function build(p: Project, world: World, force: Record<string, "a" | "b"> = {}): Built {
+export function build(p: Project, world: World, { force = {}, misses = {}, blind = [] }: SimOptions = {}): Built {
   const { robot, field } = p;
   const actions: SimAction[] = [], picks: PickAction[] = [];
+  const hivePicks = new Map<string, HivePick>(), unseen = blindLooks(p.steps, blind);
   const driveStarts = new Map<string, Pose>(), trails = new Map<string, Vec[]>(), timedOut = new Set<string>();
   let intakeId = "";
   const reg = <T extends SimAction>(a: T): T => { actions.push(a); return a; };
@@ -146,11 +185,16 @@ export function build(p: Project, world: World, force: Record<string, "a" | "b">
       case "shoot": {
         const gate = Math.min(s.params.gateMs ?? robot.shotGateMs, s.params.readyTimeoutMs ?? 1000);
         const total = gate + (s.params.shootTimeMs ?? 1200);
-        let cell: "A" | "B" | undefined;
+        let cell: "A" | "B" | undefined, plan: { leaveT: number; landT: number }[] | undefined, next = 0;
         return reg(new Seq(s.id, [(ctx, t0) => {
           cell ??= world.resolveTarget(s.params.target);
+          if (ctx.t - t0 < gate) return false;
+          plan ??= feed(world.claim(), ctx.t, t0 + Math.ceil(total / ctx.dt) * ctx.dt, ctx.dt);
+          for (; next < plan.length && plan[next]!.leaveT <= ctx.t; next++) {
+            world.launch({ stepId: s.id, ball: next, cell, ...plan[next]! }, next >= plan.length - (misses[s.id] ?? 0));
+          }
           if (ctx.t - t0 < total) return false;
-          world.shoot(ctx.t, s.id, cell);
+          world.endShot(ctx.t, s.id, cell);
           return true;
         }]));
       }
@@ -165,6 +209,13 @@ export function build(p: Project, world: World, force: Record<string, "a" | "b">
       }
       case "flower": return reg(new Seq(s.id, flower(s)));
       case "wait": return reg(new WaitSim(s.id, s.params.ms));
+      case "look": {
+        const { cell, timeoutMs = LOOK_TIMEOUT_MS } = s.params, sees = !unseen.has(s.id) && robot.hiveLookMs <= timeoutMs;
+        return reg(new Seq(s.id, [
+          wait(sees ? robot.hiveLookMs : timeoutMs),
+          ctx => { world.look(ctx.t, s.id, cell, sees); return true; },
+        ]));
+      }
       case "arm": return reg(new Seq(s.id, [
         wait((s.params.waitBeforeMs ?? 0) + robot.servoMs + (s.params.waitAfterMs ?? 0)),
         () => { world.mech.arm = s.params.pos; return true; },
@@ -186,8 +237,13 @@ export function build(p: Project, world: World, force: Record<string, "a" | "b">
       case "section": return reg(new SimSet(s.id, buildList(s.children, null)));
       case "pickByHive":
       case "pickBySide": {
-        const pick = reg(new PickAction(s.id, () => force[s.id] ?? s.params.force ?? (
-          s.kind === "pickByHive" ? (world.hive.up === s.params.cell ? "a" : "b") : (world.pose.y < field.size / 2 ? "a" : "b")),
+        const pick = reg(new PickAction(s.id, () => {
+          const forced = force[s.id] ?? s.params.force;
+          if (s.kind === "pickBySide") return forced ?? (world.pose.y < field.size / 2 ? "a" : "b");
+          const { up, read } = world.known, side = forced ?? (up === s.params.cell ? "a" : "b");
+          hivePicks.set(s.id, { side, why: forced ? "forced" : read && !blind.includes(s.id) ? "reading" : "noReading", actual: world.hive.up });
+          return side;
+        },
           new SimSet(`${s.id}:a`, buildList(s.branches.a, null)), new SimSet(`${s.id}:b`, buildList(s.branches.b, null))));
         picks.push(pick);
         return pick;
@@ -198,5 +254,5 @@ export function build(p: Project, world: World, force: Record<string, "a" | "b">
   const delay = reg(new WaitSim("delayBeforeStart", p.startDelayMs));
   const main = new SimSet("main", [delay, ...buildList(p.steps, delay)]);
   const forcePark = reg(new Seq("forcePark", [drive("forcePark", () => [p.park], { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 3000 })]));
-  return { main, forcePark, actions, picks, driveStarts, trails, timedOut, intakeId: () => intakeId };
+  return { main, forcePark, actions, picks, hivePicks, driveStarts, trails, timedOut, intakeId: () => intakeId };
 }

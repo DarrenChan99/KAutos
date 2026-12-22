@@ -35,6 +35,7 @@ export function longWait(): Project {
 
 export function branchAfterTip(): Project {
   let p = tipSteps(newProject("BranchAfterTip")), pick: Step;
+  [p] = add(p, "look", s => { s.params.cell = "A"; });
   [p, pick] = add(p, "pickByHive", s => { s.params.cell = "A"; });
   [p] = add(p, "wait", s => { s.name = "upWait"; s.params.ms = 100; s.after = { mode: "none" }; }, pick.id, "a");
   [p] = add(p, "wait", s => { s.name = "downWait"; s.params.ms = 100; s.after = { mode: "none" }; }, pick.id, "b");

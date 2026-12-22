@@ -1,7 +1,7 @@
 import type { Pose, Project } from "../model/types";
 import { toDeg, wrapDeg, type Vec } from "../field/geom";
-import { build } from "./build";
-import { World, type Mech, type SimEvent } from "./world";
+import { build, type HivePick, type SimOptions } from "./build";
+import { World, type Launch, type Mech, type SimEvent } from "./world";
 
 export interface Frame { t: number; x: number; y: number; deg: number; held: number; up: "A" | "B"; count: number; tips: number; front: Mech["front"]; back: Mech["back"]; arm: Mech["arm"] }
 /** `start` is −1 for a disabled step that never started (then `disabled: true`, `end: null`). */
@@ -10,17 +10,19 @@ export interface SimResult {
   frames: Frame[];                      // one per tick, t = 0, 20, …, 30000
   spans: Map<string, Span>;             // every step and generated id that started, plus disabled steps
   events: SimEvent[];
+  launches: Launch[];                   // every ball shot, in the order they left
   driveStarts: Map<string, Pose>;       // drive and flower step id (and forcePark) → pose where its path starts (deg)
   trails: Map<string, Vec[]>;           // drive and flower step id (and forcePark) → driven points
   chosen: Map<string, "a" | "b">;       // branch step id → chosen side
+  picks: Map<string, HivePick>;         // pickByHive step id → why it chose that side
   mainDoneT: number | null; forceParkT: number; score: ReturnType<World["score"]>;
 }
 
 const TICK_MS = 20, END_MS = 30000;
 
-export function simulate(p: Project, opts: { force?: Record<string, "a" | "b"> } = {}): SimResult {
+export function simulate(p: Project, opts: SimOptions = {}): SimResult {
   const world = new World(p);
-  const b = build(p, world, opts.force);
+  const b = build(p, world, opts);
   const forceParkT = END_MS - p.forceParkMsLeft;
   const frames: Frame[] = [];
   const cut = new Set<string>();
@@ -28,6 +30,7 @@ export function simulate(p: Project, opts: { force?: Record<string, "a" | "b"> }
 
   for (let t = 0; t <= END_MS; t += TICK_MS) {
     const ctx = { t, dt: TICK_MS };
+    world.land(t); // before the steps, so a shot's last ball is in as the shot ends
     if (t < forceParkT) b.main.tick(ctx);
     else {
       if (!parking) {
@@ -53,8 +56,8 @@ export function simulate(p: Project, opts: { force?: Record<string, "a" | "b"> }
   }
 
   return {
-    frames, spans, events: world.events, driveStarts: b.driveStarts, trails: b.trails,
-    chosen: new Map(b.picks.filter(k => k.chosen).map(k => [k.id, k.chosen!])),
+    frames, spans, events: world.events, launches: world.launches, driveStarts: b.driveStarts, trails: b.trails,
+    chosen: new Map(b.picks.filter(k => k.chosen).map(k => [k.id, k.chosen!])), picks: b.hivePicks,
     mainDoneT: b.main.done ? b.main.endT : null, forceParkT, score: world.score(),
   };
 }
