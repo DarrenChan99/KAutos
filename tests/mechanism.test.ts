@@ -68,18 +68,24 @@ describe("mechanism state", () => {
     expect(at(r.frames, sp.end!).arm).toBe("HOVER");
   });
 
-  it("flower arm runs DOWN, HOVER (servoMs), DOWN in parallel with the push-in drive, not the dwell", () => {
-    const dwell = 2000;
-    const { p, steps } = withSteps(newProject(), ["flower", s => { s.params.flower = 2; s.params.intakeTimeMs = dwell; }]);
+  it("flower arm goes DOWN 1 s after the step starts, then HOVER and DOWN, without waiting for the drive there", () => {
+    const { p, steps } = withSteps(newProject(), ["flower", s => { s.params.flower = 2; }]);
     const r = simulate(p), sp = r.spans.get(steps[0]!.id)!;
-    const during = r.frames.filter(f => f.t >= sp.start && f.t <= sp.end!);
-    const pushStart = during.find(f => f.arm !== "UP")!.t, hover = during.filter(f => f.arm === "HOVER");
-    expect(r.spans.get(steps[0]!.id)!.end! - dwell).toBeGreaterThan(hover[0]!.t); // HOVER begins before the dwell starts
-    expect(hover[0]!.t - pushStart).toBe(p.robot.servoMs);
-    expect(hover).toHaveLength(p.robot.servoMs / 20);
+    const during = r.frames.filter(f => f.t >= sp.start && f.t <= sp.end!), from = (arm: Frame["arm"]) => during.find(f => f.arm === arm)!.t - sp.start;
+    expect([from("DOWN"), from("HOVER")]).toEqual([1000, 1000 + p.robot.servoMs]);
+    expect(during.filter(f => f.arm === "HOVER")).toHaveLength(p.robot.servoMs / 20);
     expect(during.some(f => f.back.running)).toBe(true);
     const end = at(r.frames, sp.end!);
     expect([end.arm, end.back.down, end.back.running]).toEqual(["DOWN", true, false]);
+  });
+
+  it("a flower that is over sooner stops its intake, then waits for the arm's three moves", () => {
+    const there = { x: 463.5, y: 2400.3, deg: 0 };
+    const { p, steps } = withSteps({ ...newProject(), start: there }, ["flower", s => { s.params.flower = 2; s.params.intakeTimeMs = 0; }]);
+    const r = simulate(p), sp = r.spans.get(steps[0]!.id)!, took = r.events.find(e => e.type === "flower")!.t;
+    expect(sp.end! - sp.start).toBe(1000 + 3 * p.robot.servoMs);
+    expect(took).toBeLessThan(sp.end!);
+    expect(at(r.frames, took).back.running).toBe(false);
   });
 
   it("a garden ball at the back mouth during a flower is collected by the flower step", () => {

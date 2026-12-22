@@ -87,6 +87,9 @@ function stallAt({ robot, field }: Project, n: 1 | 2): (at: Pose) => Vec {
   };
 }
 
+/** How long after a flower starts the robot lowers the arm: the wait of flowerLowering in FullFlowerAction. */
+const FLOWER_ARM_DELAY_MS = 1000;
+
 const intakePose = (s: Flower): Pose => s.params.intakePose ?? DEFAULT_INTAKE_POSE[s.params.flower];
 
 /** Where a flower takes the robot: its intake pose, then pushed back against the flower. */
@@ -144,22 +147,24 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
     const here = (): Pose => ({ x: world.pose.x, y: world.pose.y, deg: toDeg(world.pose.theta) });
     const stall = () => { world.pose = { ...stalled(here()), theta: world.pose.theta }; };
     const back = () => [pushTarget(here())];
-    // FullFlowerAction runs the arm DOWN → HOVER → DOWN (one servoMs each) in parallel with the push-in drive,
-    // by time from push-in start; it keeps going through the dwell if the drive ends first.
+    // FullFlowerAction runs the arm DOWN → HOVER → DOWN (one servoMs each) by time from the step's start, whatever the robot is doing.
     let armT0 = -1;
-    const armTick = (ctx: SimCtx) => {
-      armT0 = armT0 < 0 ? ctx.t : armT0;
+    const withArm = (phase: Phase): Phase => (ctx, t0) => {
+      if (armT0 < 0) armT0 = ctx.t + FLOWER_ARM_DELAY_MS;
       const e = ctx.t - armT0;
-      world.mech.arm = e >= robot.servoMs && e < 2 * robot.servoMs ? "HOVER" : "DOWN";
+      if (e >= 0) world.mech.arm = e >= robot.servoMs && e < 2 * robot.servoMs ? "HOVER" : "DOWN";
+      return phase(ctx, t0);
     };
     const pushDrive = drive(s.id, back, { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 1000, straight: true }, false, stall);
-    return [
+    const phases: Phase[] = [
       () => { world.mech.back.down = world.mech.back.running = true; intakeId = s.id; return true; },
       drive(s.id, () => [{ x: ip.x, y: ip.y + 100, deg: ip.deg }, ip], { finalRadiusMm: 75, angleLockDeg: 15, timeoutMs: 5000 }),
-      (ctx, t0) => { armTick(ctx); return pushDrive(ctx, t0); },
-      (ctx, t0) => { armTick(ctx); return ctx.t - t0 >= s.params.intakeTimeMs; },
-      ctx => { world.takeFlower(ctx.t, s.id, n); world.mech.back.running = false; world.mech.arm = "DOWN"; return true; },
+      pushDrive,
+      wait(s.params.intakeTimeMs),
+      ctx => { world.takeFlower(ctx.t, s.id, n); world.mech.back.running = false; return true; },
+      ctx => ctx.t - armT0 >= 3 * robot.servoMs, // the step isn't over until the arm is
     ];
+    return phases.map(withArm);
   }
 
   function buildList(list: Step[], gate: SimAction | null): SimAction[] {
