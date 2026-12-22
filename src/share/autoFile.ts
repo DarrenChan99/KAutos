@@ -55,12 +55,12 @@ function guess(a: string, b: string): number {
   for (let i = 1; i <= a.length; i++) row = row.reduce<number[]>((next, up, j) => [...next, j === 0 ? i : Math.min(up + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1))], []);
   return row[b.length]! <= (short.length < 6 ? 1 : 2) ? 2 : Infinity;
 }
-/** Refuses a key KAutos doesn't know: left out, it could mean another auto. `others`: keys that belong somewhere else, and where. */
-function known(o: Obj, keys: readonly string[], at?: At, ...others: [keys: readonly string[], where: string][]): void {
+/** Refuses a key KAutos doesn't know: left out, it could mean another auto. `others`: keys KAutos has elsewhere, and what is wrong with them here. */
+function known(o: Obj, keys: readonly string[], at?: At, ...others: [keys: readonly string[], wrong: string][]): void {
   const key = Object.keys(o).find(k => !keys.includes(k));
   if (key === undefined) return;
-  const where = others.find(([ks]) => ks.includes(key))?.[1], best = Math.min(...keys.map(k => guess(key, k))), like = best < Infinity ? keys.filter(k => guess(key, k) === best) : [];
-  if (where) refuse(`${quoted(key)} belongs ${where}`, at);
+  const wrong = others.find(([ks]) => ks.includes(key))?.[1], best = Math.min(...keys.map(k => guess(key, k))), like = best < Infinity ? keys.filter(k => guess(key, k) === best) : [];
+  if (wrong) refuse(`${quoted(key)} ${wrong}`, at);
   refuse(`${quoted(key)} isn't a KAutos setting`, at, like.length === 1 ? `. Did you mean ${quoted(like[0])}?` : "");
 }
 function required(o: Obj, key: string, at?: At): unknown {
@@ -134,6 +134,7 @@ const KINDS = anyOf(Object.keys(RULES));
 // Records, so that a key added to the type can't be forgotten here.
 const PROJECT_KEYS = Object.keys({ version: 1, id: 1, name: 1, alliance: 1, start: 1, park: 1, forceParkMsLeft: 1, startDelayMs: 1, field: 1, robot: 1, poses: 1, steps: 1, tripColors: 1, updatedAt: 1 } satisfies Record<keyof Project, 1>);
 const STEP_KEYS = Object.keys({ id: 1, name: 1, kind: 1, after: 1, params: 1, color: 1, note: 1, collapsed: 1 } satisfies Record<keyof Step, 1>);
+const OTHER_KIND: [string[], string] = [[...Object.values(RULES).flatMap(r => Object.keys(r)), "children", "branches"], "isn't a setting of this kind of step"];
 
 // ---- the parts of an auto
 
@@ -216,8 +217,8 @@ function readSteps(v: unknown, at: At): Step[] {
       if (typeof kind !== "string" || !Object.hasOwn(RULES, kind)) refuse(`${kind === undefined ? "it has no kind" : `there is no kind ${quoted(kind)}`}. Use ${KINDS}`, here);
       const step = { ...newStep(NO_STEPS, kind as StepKind), name }, params = o.params === undefined ? {} : obj(o.params, "params", here), values = Object.keys(RULES[step.kind]);
       const holds = step.kind === "section" ? "children" : step.kind === "pickByHive" || step.kind === "pickBySide" ? "branches" : null, keys = holds ? [...STEP_KEYS, holds] : STEP_KEYS;
-      known(o, keys, here, [values, 'inside "params"']);
-      known(params, values, here, [keys, 'beside "params"']);
+      known(o, keys, here, [values, 'belongs inside "params"'], OTHER_KIND);
+      known(params, values, here, [keys, 'belongs beside "params"'], OTHER_KIND);
       const needs = REQUIRED[step.kind];
       if (needs) required(params, needs, here);
       for (const [key, rule] of Object.entries<Rule>(RULES[step.kind])) if (params[key] !== undefined) (step.params as Obj)[key] = rule.read(params[key], key, here);
@@ -274,6 +275,20 @@ function jsonIn(text: string): string {
   return blocks[0]?.join("\n") ?? text;
 }
 
+/** JSON.parse keeps the last of two equal keys without a word. `json` is valid, so a text with a colon after it is a key. */
+function noRepeats(json: string): void {
+  const open: Set<string>[] = [];
+  for (const [mark, key] of json.matchAll(/("[^"\\]*(?:\\.[^"\\]*)*")(?=\s*:)|"[^"\\]*(?:\\.[^"\\]*)*"|[{}]/g)) {
+    if (mark === "{") open.push(new Set());
+    else if (mark === "}") open.pop();
+    else if (key) {
+      const name = JSON.parse(key) as string, keys = open.at(-1)!;
+      if (keys.has(name)) refuse(`The key ${quoted(name)} is written twice in the same place`);
+      keys.add(name);
+    }
+  }
+}
+
 const message = (e: unknown): string => e instanceof Error ? e.message : String(e);
 
 const names = (all: string[]): string => new Intl.ListFormat("en-GB").format(all);
@@ -299,10 +314,11 @@ function readAuto(input: string, taken: string[]): { project: Project; note?: st
   if (typeof file.version === "number" && file.version > VERSION) refuse("This file is from a newer KAutos. Reload this page and try again");
   if (file.version !== VERSION) refuse(`version must be ${VERSION}`);
 
-  known(file, ["app", "version", "project"], undefined, [PROJECT_KEYS, 'inside "project"']);
+  noRepeats(json);
+  known(file, ["app", "version", "project"], undefined, [PROJECT_KEYS, 'belongs inside "project"']);
   const o = obj(file.project, "project"), fresh = newProject(), name = o.name === undefined ? fresh.name : str(o.name, "name"), bad = validateProjectName(name);
   if (bad) refuse(`The name ${quoted(name)} can't be used. ${bad}`);
-  known(o, PROJECT_KEYS, undefined, [Object.keys(DEFAULT_SETTINGS.robot), 'inside "robot"'], [Object.keys(DEFAULT_FIELD), 'inside "field"']);
+  known(o, PROJECT_KEYS, undefined, [Object.keys(DEFAULT_SETTINGS.robot), 'belongs inside "robot"'], [Object.keys(DEFAULT_FIELD), 'belongs inside "field"']);
   if (o.version !== undefined && o.version !== VERSION) refuse(`version must be ${VERSION} in project`);
   const settings = readSettings(o), poses = o.poses === undefined ? fresh.poses : readPoses(o.poses);
   const at: At = { poses: new Set([...DEFAULT_POSES, ...poses].map(q => q.name)) };
@@ -311,7 +327,7 @@ function readAuto(input: string, taken: string[]): { project: Project; note?: st
     ...(o.alliance !== undefined && { alliance: oneOf("RED", "BLUE").read(o.alliance, "alliance", at) }),
     start: pose.read(required(o, "start"), "start", at),
     ...(o.park !== undefined && { park: pose.read(o.park, "park", at) }),
-    ...(o.steps !== undefined && { steps: readSteps(o.steps, at) }),
+    steps: readSteps(required(o, "steps"), at),
     ...(o.tripColors !== undefined && { tripColors: readColors(o.tripColors) }),
   };
   walk(p.steps, s => { s.name ||= newStep(p, s.kind).name; });

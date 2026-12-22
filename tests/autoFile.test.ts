@@ -11,7 +11,7 @@ const good = (text: string, taken: string[] = []): Project => { const r = parseA
 const why = (text: string): string => { const r = parseAuto(text, []); return r.ok ? "accepted" : r.reason; };
 /** A file as an agent might write it: only what it has to say. */
 const START = { x: 700, y: 3000, deg: 0 };
-const file = (project: object, more: object = {}) => JSON.stringify({ app: "kautos", version: 1, project: { name: "Short", start: START, ...project }, ...more });
+const file = (project: object, more: object = {}) => JSON.stringify({ app: "kautos", version: 1, project: { name: "Short", start: START, steps: [], ...project }, ...more });
 const note = (text: string) => { const r = parseAuto(text, []); if (!r.ok) throw new Error(r.reason); return r.note; };
 const REST = { kind: "wait", params: { ms: 500 } };
 const steps = (...list: object[]) => file({ steps: list });
@@ -82,6 +82,11 @@ describe("a short file", () => {
   });
   it("can sit in one code block, with prose around it", () => {
     for (const fence of ["```", "````json", "~~~"]) expect(good(`Here it is:\r\n\r\n${fence}\r\n${steps(drive("go"))}\r\n${/^[`~]+/.exec(fence)![0]}\r\nMissing: { nothing }`).steps).toHaveLength(1);
+  });
+  it("may have texts that look like keys written twice", () => {
+    const description = '{"x": 1, "x": 2} \\" "x": \\';
+    expect(good(steps({ kind: "section", name: "trip", params: { description }, children: [drive("go"), drive("back")] })).steps[0]!.params).toEqual({ description });
+    expect(note(steps({ kind: "section", name: "trip", params: { description: "\\\"a".repeat(200000) }, children: [] }))).toMatch(/^The file has no park/);
   });
   it("may leave lists empty, if it writes them", () => {
     expect(good(steps({ kind: "drive", name: "go", params: { waypoints: [] } }, { kind: "section", name: "trip", children: [] }, { kind: "pickBySide", name: "side", branches: { a: [], b: [] } })).steps).toHaveLength(3);
@@ -167,7 +172,9 @@ describe("what is refused, and why", () => {
     ["a key in after", steps({ ...REST, name: "rest", after: { mode: "none", step: 1 } }), 'Step "rest": "step" isn\'t a KAutos setting in after'],
     ["up and down", steps({ kind: "pickByHive", name: "hive", branches: { up: [], down: [] } }), 'Step "hive": "up" isn\'t a KAutos setting in branches'],
     ["steps inside a section", steps({ kind: "section", name: "trip", steps: [REST] }), 'Step "trip": "steps" isn\'t a KAutos setting'],
-    ["children of a step that has none", steps({ ...REST, name: "rest", children: [REST] }), 'Step "rest": "children" isn\'t a KAutos setting'],
+    ["children of a step that has none", steps({ ...REST, name: "rest", children: [REST] }), 'Step "rest": "children" isn\'t a setting of this kind of step'],
+    ["a value of another kind", steps({ kind: "shoot", name: "fire", params: { finalRadiusMm: 50 } }), 'Step "fire": "finalRadiusMm" isn\'t a setting of this kind of step'],
+    ["a value of another kind, beside params", steps({ ...go, ms: 5 }), 'Step "go": "ms" isn\'t a setting of this kind of step'],
     ["a key in a point", steps({ ...go, params: { waypoints: [{ x: 1, y: 1, deg: 0, heading: 5 }] } }), 'Step "go": "heading" isn\'t a KAutos setting in point 1'],
     ["a key in a pose", file({ start: { ...START, X: 5 } }), '"X" isn\'t a KAutos setting in start. Did you mean "x"?'],
     ["a key in a named pose", file({ poses: [{ name: "P1", x: 1, y: 1, deg: 0, theta: 1 }] }), '"theta" isn\'t a KAutos setting in the pose P1'],
@@ -181,6 +188,9 @@ describe("what is refused, and why", () => {
     ["__proto__", file({}).replace('"name"', '"__proto__":{"alliance":"BLUE"},"name"'), '"__proto__" isn\'t a KAutos setting'],
     ["constructor", steps({ ...REST, name: "rest", params: { constructor: 1 } }), 'Step "rest": "constructor" isn\'t a KAutos setting'],
     ["no start", bare({}), '"start" is missing'],
+    ["no steps", bare({ start: START }), '"steps" is missing'],
+    ["a key written twice", steps(drive("go", 1)).replace('"x":1', '"x":1,"x":2'), 'The key "x" is written twice in the same place'],
+    ["a key written twice, once in disguise", file({}).replace('"name"', '"n\\u0061me" : "Other","name"'), 'The key "name" is written twice in the same place'],
     ["no waypoints", steps(go), 'Step "go": "waypoints" is missing'],
     ["no ms", steps({ kind: "wait", name: "rest" }), 'Step "rest": "ms" is missing'],
     ["no children", steps({ kind: "section", name: "trip" }), 'Step "trip": "children" is missing'],

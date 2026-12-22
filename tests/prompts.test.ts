@@ -35,6 +35,7 @@ describe("importFromTeamCode", () => {
   it("says what must be there, and that nothing else may be", () => {
     expect(text).toMatch(/refuses the whole file when it has a key/);
     for (const [kind, key] of [["drive", "waypoints"], ["wait", "ms"]] as const) expect(text.split(`\n### ${kind}\n`)[1]!.split("\n").find(l => l.startsWith(`- \`${key}\``))).toContain("Required.");
+    expect(text).toContain("- `steps`: the list of steps. Required.");
   });
   it("describes every kind of step and every value it takes", () => {
     for (const [kind, rules] of Object.entries(RULES)) {

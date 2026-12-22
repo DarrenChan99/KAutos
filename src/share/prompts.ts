@@ -13,7 +13,7 @@ const REPO = "KAutos is a 2D planner for an FTC robot's autos. The robot's code 
 /** What every number means. Each prompt with poses says it once. */
 const FRAME = "Positions are in mm and headings in degrees, in the field frame of the robot's own alliance. A position of the robot is its centre. Red and Blue use the same numbers, so never mirror, flip or convert them for the other alliance. In the Java, `new Position(x, y, theta)` takes theta in radians and `addPosition(x, y, headingDeg)` takes degrees.";
 const COMPILE = "Compile it from the root of the repo with `./gradlew :TeamCode:compileDebugJavaWithJavac` (`gradlew.bat` on Windows). This only compiles; it sends nothing to the robot.";
-const ARCHIVE = "The Java imports `AdaptivePurePursuitAction` from the package `org.firstinspires.ftc.teamcode.kalipsorobotics.navigation.archive`. It is marked deprecated, but it is what the current autos use, so keep it. If the class isn't in that package, this copy of TeamCode is out of date: stop, change nothing, and tell me to update it.";
+const ARCHIVE = "The Java imports `AdaptivePurePursuitAction` from the package `org.firstinspires.ftc.teamcode.kalipsorobotics.navigation.archive`. It is marked deprecated, but most of this season's autos use it, so keep it. If the class isn't in that package, this copy of TeamCode is out of date: stop, change nothing, and tell me to update it.";
 const HANDS_OFF = "Don't commit, push, or install or deploy anything to the robot or the Driver Station.";
 
 /** A code block that nothing in `text` can end. */
@@ -113,12 +113,12 @@ const ABOUT: { [K in StepKind]: { what: string; java: string; params: { [P in ke
     params: { target: '`setTargetPoint`: `TARGET_POINT_1` is "A" and `TARGET_POINT_2` is "B". Without that call the shooter keeps the target it had, so write the Cell only if you can tell, and list it either way. A constructor that ends in a shooter speed and a hood position shoots at a fixed speed, which isn\'t in KAutos. Don\'t use "auto", with which KAutos picks the Cell.', readyTimeoutMs: "`setShooterReadyTimeoutMs`. Without it KAutos uses 1000.", shootTimeMs: `\`setShootTimeMs\`. Without it KAutos uses ${DEFAULT_SETTINGS.robot.shotFeedMs}.`, gateMs: "How soon the simulated shooter is ready. It isn't in the Java, so leave it out." },
   },
   intake: {
-    what: "Runs an intake, until another step ends or for a fixed time.", java: "`IntakeFullAction`. An `IntakeStop` for it isn't a step of its own: it is this step's `stopAfter`",
-    params: { side: '"both" is the whole `intake`, not one `getModule`.', stopAfter: "The one step the `IntakeStop` depends on. If it depends on more, list that. An `IntakeStop` made with the whole `intake` stops every intake running then, so give each of those steps this `stopAfter`.", timeMs: `The intake's own time. Leave it out when \`stopAfter\` ends the intake and the Java's time is only a very large number. Without both, KAutos uses ${INTAKE_MS}.` },
+    what: "Runs an intake, until another step ends or for a fixed time.", java: "`IntakeFullAction`. An `IntakeStop` made with this action isn't a step of its own: it is this step's `stopAfter`",
+    params: { side: '"both" is the whole `intake`, not one `getModule`.', stopAfter: "The one step the `IntakeStop` depends on. If it depends on more, list that. An `IntakeStop` made with the whole `intake` doesn't stop an `IntakeFullAction`, which sets the power again in every loop until its own time is over. Write no `stopAfter` for that one, and list it as not in KAutos.", timeMs: `The intake's own time. Leave it out when \`stopAfter\` ends the intake and the Java's time is only a very large number. Without both, KAutos uses ${INTAKE_MS}.` },
   },
   flower: {
     what: "Drives to a wall flower, pushes against it and takes its balls.", java: "`FullFlowerAction`",
-    params: { flower: `The one whose intake pose is nearest: ${[1, 2].map(n => `flower ${n} is at ${at(DEFAULT_INTAKE_POSE[n as 1 | 2])}`).join(", ")}.`, intakeTimeMs: "The time given to the constructor, or to `setIntakeTime` after it.", intakePose: "The first position given to the constructor. Without it KAutos uses the one above. If its x and y are 0, the robot skips the flower: leave the step out and list it.", flowerSideOnly: "The constructor's last value, when that is true or false. When the last value is a position instead, both intakes run: write false, and list that exit position as not in KAutos.", planStart: "Leave it out: KAutos works it out." },
+    params: { flower: `The one whose intake pose is nearest: ${[1, 2].map(n => `flower ${n} is at ${at(DEFAULT_INTAKE_POSE[n as 1 | 2])}`).join(", ")}.`, intakeTimeMs: "The time given to the constructor. Ignore `setIntakeTime`: the wait is already made from the constructor's time by then.", intakePose: "The first position given to the constructor. Without it KAutos uses the one above. An x and y of 0 usually mean that nobody measured it yet. The robot doesn't skip it: it would drive to that corner of the field. Leave the step out and list it.", flowerSideOnly: "The constructor's last value, when that is true or false. When the last value is a position instead, both intakes run and the robot never uses that position: write false, and list the position as not in KAutos.", planStart: "Leave it out: KAutos works it out." },
   },
   pivot: { what: "Lowers or raises one intake.", java: "`IntakeModuleLower` or `IntakeModuleRaise`", params: { side: "`IntakeSide`.", pos: '"down" lowers it, "up" raises it.' } },
   wait: { what: "Waits.", java: "`WaitAction`", params: { ms: "How long." } },
@@ -211,11 +211,11 @@ The file is \`{ "app": "kautos", "version": 1, "project": { … } }\`. The proje
 - \`park\`: the same, usually \`PARK_POSITION\`. When left out, the auto gets KAutos' usual park position.
 - \`startDelayMs\`: how long the auto waits before its first step, from 0 to 30000. ${startDelayMs} when left out.
 - \`forceParkMsLeft\`: how much of the 30 s is left when the robot drops everything and parks, from 0 to 30000. ${forceParkMsLeft} when left out.
-- \`steps\`: the list of steps.
+- \`steps\`: the list of steps. Required.
 
 The field is ${DEFAULT_FIELD.size} mm square. A place outside it is allowed up to the range given, but list it.
 
-Leave out ids, \`robot\`, \`field\` and \`poses\`: KAutos has its own. The start delay, the action that keeps the shooter running (\`ShooterRun\`) and the drive to the park position at the end aren't steps.
+Leave out ids, \`robot\`, \`field\` and \`poses\`: KAutos has its own. The start delay, the action that keeps the shooter running (\`ShooterRun\`) and the drive that the main loop starts when it is time to park (often \`forcePark\`) aren't steps. A drive to the park position among the auto's own actions is a step like any other.
 
 A step is \`{ "kind", "name", "after", "params" }\`.
 
@@ -276,8 +276,8 @@ Length is along the robot's driving direction. "Shooter ready in" is how long a 
 
 ${numbers(p)}
 
-### Where the robot takes balls from a flower
-These are KAutos' defaults for the position given to \`FullFlowerAction\`. Compare them with the ones the current autos use.
+### Where the robot drives to at a flower
+These are KAutos' defaults for the position given to \`FullFlowerAction\`. From there the robot backs into the flower. Compare them with the ones the current autos use.
 ${([1, 2] as const).map(n => `- Flower ${n}: ${at(DEFAULT_INTAKE_POSE[n])}.`).join("\n")}
 
 ### Named positions
