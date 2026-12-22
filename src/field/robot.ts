@@ -6,6 +6,9 @@ export interface RobotParams {
   hiveLookMs: number; tipThreshold: number;
 }
 
+/** Shown on the robot's number plates. */
+export const TEAM_NUMBER = "23346";
+
 export const DEFAULT_ROBOT: RobotParams = {
   length: 504, width: 337, stowedLength: 457, height: 457,
   mouthOffset: 212, mouthWidth: 300, captureReach: 60,

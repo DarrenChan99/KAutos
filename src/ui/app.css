@@ -49,7 +49,11 @@
   /* Canvas + timeline */
   main { display: grid; grid-template-rows: 1fr 144px; min-width: 0; }
   .canvas { position: relative; background: var(--canvas); display: grid; place-items: center; overflow: hidden; }
-  .canvas .field { margin-top: 40px; filter: drop-shadow(0 1px 2px rgba(0,0,0,.06)); }
+  .canvas .field { position: absolute; inset: 0; filter: var(--shadow-field); }
+  /* The box the field is fitted into: clear of the banner, the tools and the axis labels. Zoomed content runs past it to the pane's edge. */
+  .field > svg { position: absolute; left: 104px; top: 64px; width: calc(100% - 104px - clamp(24px, 100% - 752px, 104px)); height: calc(100% - 88px); overflow: visible; user-select: none; }
+  .field.pan { cursor: grab; }
+  .field.pan:active { cursor: grabbing; }
   .banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 4px 0 12px;
     background: var(--problem-bg); border: 1px solid var(--problem-line); border-radius: 10px; color: var(--problem-ink); white-space: nowrap; box-shadow: var(--shadow-sm); }
   .banner b { font-weight: 500; }
@@ -153,7 +157,6 @@
 .tools, .zoom, .banner { z-index: 3; }
 .probrow svg.i { color: var(--problem); }
 main { grid-template-rows: minmax(0, 1fr) 144px; }
-.field svg { display: block; }
 
 /* ---------- App additions ---------- */
 button:focus-visible, summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -174,3 +177,12 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--ink); out
   display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow-pop); }
 .toast .t { min-width: 0; overflow-wrap: anywhere; margin-right: 4px; }
 .toast .btn { flex: none; }
+
+button.tool { border: 0; background: none; font: inherit; transition: background-color var(--dur-fast) var(--ease); }
+button.tool:hover:not(:disabled) { background: var(--raised); }
+button.tool.on, button.tool.on:hover { background: var(--raised-2); }
+button.tool:disabled { opacity: .45; }
+.zoom button.num { height: 24px; min-width: 40px; padding: 0; border: 0; border-radius: 6px; background: none; }
+.zoom button.num:hover { background: var(--raised); }
+.zoom .sep { width: 32px; height: 1px; margin: 2px 0; background: var(--line); }
+.readout { position: absolute; z-index: 3; right: 8px; bottom: 8px; height: 28px; padding: 0 6px; display: flex; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-ctl); color: var(--text-2); white-space: pre; pointer-events: none; }

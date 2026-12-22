@@ -1,4 +1,5 @@
-/* KAutos v4 design system. Direction B (Linear), light and dark on one semantic token set.
+/* Started as a copy of design v4 and has since diverged (flowers, zones, robot number plate).
+   KAutos v4 design system. Direction B (Linear), light and dark on one semantic token set.
    Names are B's v3 names plus additions, so screens built on B pick this up unchanged.
    Theme: <html data-theme="light|dark">. Any element can also carry data-theme to scope a theme (used by the robot sheet).
    No attribute → light. The app sets data-theme from the user's setting or matchMedia('(prefers-color-scheme: dark)'). */
@@ -56,10 +57,13 @@
   --field-seam: #dcdde0;
   --field-wall: #c4c6ca;
   --hive-leg: #c9cbcf;
-  --hive-fill: rgba(255, 255, 255, 0.35);
   --cell-up: #ffffff;
   --cell-down: #dfe0e3;
   --mark-fill: #ffffff;   /* waypoint nodes, shot rings, flower fill */
+  --flower-fill: #e7dcb9;
+  --flower-line: #a58c4e;
+  --flower-core: #c6a43c;
+  --zone-tint: 0.08;      /* opacity of the loading zone fill */
   --tape-red: #c25b45;
   --tape-blue: #5b7bae;
 
@@ -89,8 +93,9 @@
   --robot-housing: #1f2226;   /* intake housings, turret base */
   --robot-metal: #d4d8dd;     /* bare aluminium: turret cap and barrel, rollers, flower arm, heading notch */
   --robot-metal-2: #9aa0a8;   /* shaded aluminium: raised intake outline, arm link */
+  --robot-plate-accent: #6d5aa8;  /* number plates */
+  --robot-plate-ink: #ffffff;
   --robot-ball: #f2efe8;
-  --robot-slot: rgba(255, 255, 255, 0.30);
   --robot-shadow: rgba(16, 17, 20, 0.22);
 }
 
@@ -121,10 +126,13 @@
   --field-seam: #292a2e;
   --field-wall: #3a3c41;
   --hive-leg: #35373c;
-  --hive-fill: rgba(255, 255, 255, 0.025);
   --cell-up: #2a2c30;
   --cell-down: #1a1b1e;
   --mark-fill: #202124;
+  --flower-fill: #5c5038;
+  --flower-line: #9a8453;
+  --flower-core: #d0b65a;
+  --zone-tint: 0.10;
   --tape-red: #b66757;
   --tape-blue: #6785ad;
 
@@ -151,14 +159,15 @@
   --robot-housing: #26282d;
   --robot-metal: #d7dbe0;
   --robot-metal-2: #a3a9b1;
+  --robot-plate-accent: #7b68b8;
+  --robot-plate-ink: #ffffff;
   --robot-ball: #f2efe8;
-  --robot-slot: rgba(255, 255, 255, 0.34);
   --robot-shadow: rgba(0, 0, 0, 0.50);
 }
 /* Alliance is data, not theme */
 /* Declared after both themes so it recomputes inside every theme scope */
-:root, [data-theme] { --robot-alliance: color-mix(in srgb, var(--tape-red) 78%, var(--robot-chassis)); }
-[data-alliance="blue"] { --robot-alliance: color-mix(in srgb, var(--tape-blue) 78%, var(--robot-chassis)); }
+:root, [data-theme] { --alliance-own: var(--tape-red); --alliance-other: var(--tape-blue); }
+[data-alliance="blue"] { --alliance-own: var(--tape-blue); --alliance-other: var(--tape-red); }
 
 /* ---------- Base ---------- */
 * { box-sizing: border-box; margin: 0; padding: 0; }

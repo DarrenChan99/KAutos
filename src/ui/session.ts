@@ -7,6 +7,7 @@ export type Sel = { kind: "none" } | { kind: "start" } | { kind: "step"; id: str
 export type Tool = "select" | "draw" | "pan";
 export type ThemePref = "system" | "light" | "dark";
 export const THEME_KEY = "kautos.v1.theme";
+export const GRID_KEY = "kautos.v1.grid";
 
 /** A new auto under the first free name of NewAuto, NewAuto2, … */
 export function freshProject(st: Store, alliance: "RED" | "BLUE" = "RED"): Project {

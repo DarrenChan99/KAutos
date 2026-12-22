@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { walk } from "../model/project";
 import type { Project } from "../model/types";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
+import { Field } from "./Field";
 import { keyAction, openAuto, type KeyCmd } from "./session";
 import { TopBar } from "./TopBar";
 import { Toast } from "./ui";
@@ -84,7 +85,7 @@ function Shell() {
       <TopBar />
       <aside className="left" />
       <main>
-        <div className="canvas" />
+        <div className="canvas"><Field tool={tool} /></div>
         <div className="timeline" />
       </main>
       <aside className="right" />
