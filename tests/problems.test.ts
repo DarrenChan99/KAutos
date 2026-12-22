@@ -198,22 +198,45 @@ describe("one run", () => {
     [beside] = add(beside, "pickByHive");
     expect(newer(beside)).toEqual([expect.stringMatching(/ Set "look1"'s Starts to After previous$/)]);
   });
-  it("a Pivot up that something lowers again before it is done", () => {
-    type Make = [kind: "intake" | "flower" | "pivot", more: object, after?: "prev" | "withPrev" | "none"];
-    const make = (...list: Make[]) => say(problems(list.reduce((p, [kind, more, mode = "prev"]) => add(p, kind, more, null, null, { after: { mode } })[0], shootOnly()))).filter(t => t.includes("never finish"));
-    const up: Make = ["pivot", { side: "back", pos: "up" }], front: Make = ["pivot", { side: "front", pos: "up" }], suck = { side: "back", timeMs: 500 }, FLOWER = { flower: 2, flowerSideOnly: true };
-    const why = (what: string) => `error: "pivot1" may never finish. "${what}" can start while it is still rising. That stops it on the robot, and what waits for it waits until force park. Make "${what}" wait for "pivot1"`;
-    expect(make(up, ["intake", suck, "withPrev"])).toEqual([why("intake1")]);
-    expect(make(up, ["intake", { ...suck, side: "both" }, "none"])).toEqual([why("intake1")]);
-    expect(make(up, ["pivot", { side: "back", pos: "down" }, "withPrev"])).toEqual([why("pivot2")]);
-    expect(make(front, ["flower", { ...FLOWER, flowerSideOnly: false }, "withPrev"])).toEqual([why("flower1")]);
-    expect(make(up, ["intake", suck])).toEqual([]);
-    expect(make(up, ["intake", { ...suck, side: "front" }, "withPrev"])).toEqual([]);
-    expect(make(front, ["flower", FLOWER, "withPrev"])).toEqual([]);
-    expect(make(["intake", suck], ["pivot", up[1], "withPrev"])).toEqual([]); // the intake has lowered it by then
-    // A flower keeps moving the arm that a back Pivot up has to raise first.
-    expect(make(["flower", FLOWER], ["pivot", up[1], "withPrev"])).toEqual(['error: "pivot1" may never finish. "flower1" can move the arm down while this raises it. On the robot neither ends, and what waits for them waits until force park. Make one wait for the other']);
-    expect(make(["flower", FLOWER], up)).toEqual([]);
+  describe("a Pivot up that the robot never finishes", () => {
+    type Make = [kind: StepKind, more?: object, after?: "prev" | "withPrev" | "none"];
+    const make = (...list: Make[]) => say(problems(clear(list.reduce((p, [kind, more = {}, mode = "prev"]) => add(p, kind, more, null, null, { after: { mode } })[0], newProject("T"))))).filter(t => t.includes("never finish"));
+    const up = (after: Make[2] = "prev", side = "back"): Make => ["pivot", { side, pos: "up" }, after], suck = (side = "back", after: Make[2] = "prev"): Make => ["intake", { side, timeMs: 500 }, after];
+    const flower = (after: Make[2] = "prev", flowerSideOnly = true): Make => ["flower", { flower: 2, flowerSideOnly }, after], arm = (pos: string, after: Make[2] = "prev", more = {}): Make => ["arm", { pos, ...more }, after];
+    const drive = (after: Make[2] = "prev", y = 2000): Make => ["drive", to([800, y]), after], wait = (ms: number): Make => ["wait", { ms }, "withPrev"];
+    const lowered = (by: string) => [`error: "pivot1" may never finish. "${by}" can start while it is still rising. That stops it on the robot, and what waits for it waits until force park. Make "${by}" wait for "pivot1"`];
+    const fought = (by: string) => [`error: "pivot1" may never finish. "${by}" can move the arm down while this raises it. On the robot neither ends, and what waits for them waits until force park. Make one wait for the other`];
+
+    it.each<[string, Make[]]>([
+      ["a back intake seconds after it", [["shoot"], flower(), up(), drive("withPrev"), ["shoot"], drive("prev", 2600), suck("back", "withPrev")]],
+      ["a flower for both sides after a shot", [up("prev", "front"), ["shoot", {}, "withPrev"], flower("prev", false)]],
+      ["both intakes after a shot", [up("prev", "front"), ["shoot", {}, "withPrev"], drive(), suck("both", "withPrev")]],
+      ["a back intake after a 5 s wait beside it", [flower(), up(), wait(5000), suck()]],
+      ["an intake after it", [up(), suck()]],
+      ["an intake on the other side", [up(), suck("front", "withPrev")]],
+      ["a flower on the other side", [up("prev", "front"), flower("withPrev")]],
+      ["an intake listed first, which has lowered it by then", [suck(), up("withPrev")]],
+      ["a flower listed first: it is up before the arm moves", [flower(), up("withPrev")]],
+      ["the arm going up", [suck(), arm("UP"), up("withPrev")]],
+      ["the arm, with the back intake never lowered", [arm("DOWN"), up("withPrev")]],
+      ["the arm, with the back intake lowered only as it ends", [arm("DOWN"), up("withPrev"), suck()]],
+      ["the arm, for a front Pivot up", [suck("both"), arm("DOWN"), up("withPrev", "front")]],
+      ["the arm listed after it: it saw the arm up, so it leaves it alone", [suck(), up(), arm("DOWN", "withPrev")]],
+      ["the arm down before it", [suck(), arm("DOWN"), up()]],
+      ["the arm down seconds before it", [suck(), arm("DOWN"), wait(3000), up()]],
+    ])("not with %s", (_, list) => expect(make(...list)).toEqual([]));
+
+    it.each<[string, Make[], string[]]>([
+      ["an intake beside it", [up(), suck("back", "withPrev")], lowered("intake1")],
+      ["both intakes beside it", [up("prev", "front"), suck("both", "withPrev")], lowered("intake1")],
+      ["an intake soon after it, as the robot may be slower", [up(), wait(1000), suck()], lowered("intake1")],
+      ["a Pivot down beside it", [up(), ["pivot", { side: "back", pos: "down" }, "withPrev"]], lowered("pivot2")],
+      ["a flower for both sides beside it", [up("prev", "front"), flower("withPrev", false)], lowered("flower1")],
+      ["a flower that is moving the arm", [flower(), wait(1100), up()], fought("flower1")],
+      ["the arm going down", [suck(), arm("DOWN"), up("withPrev")], fought("arm1")],
+      ["the arm going to Hover", [suck(), arm("HOVER"), up("withPrev")], fought("arm1")],
+      ["the arm, down already and sent down again", [suck(), arm("DOWN"), up(), arm("HOVER", "withPrev")], fought("arm2")],
+    ])("with %s", (_, list, says) => expect(make(...list)).toEqual(says));
   });
   it("an intake that its drive stops is over before the Pivot up after that drive", () => {
     let [p, drive] = add(newProject("T"), "drive", to([800, 2500]));

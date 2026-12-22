@@ -2,7 +2,8 @@ import type { Vec } from "../field/geom";
 import { findCycles, reach, resolveDeps } from "../model/deps";
 import { isBranch, walk, type Hit } from "../model/project";
 import type { Branching, Project, Step } from "../model/types";
-import { flowerPoses, looksBefore } from "../sim/build";
+import { FLOWER_ARM_DELAY_MS, FLOWER_ARM_MOVES, flowerPoses, looksBefore } from "../sim/build";
+import type { SimResult } from "../sim/simulate";
 import { other } from "../sim/world";
 
 type Mover = Extract<Step, { kind: "drive" | "flower" }>;
@@ -53,24 +54,49 @@ export function overlaps(p: Project): [Mover, Mover][] {
   return movers.flatMap((b, i) => movers.slice(0, i).filter(a => !isApart(a, b) && !before(a).has(b) && !before(b).has(a)).map((a): [Mover, Mover] => [a, b]));
 }
 
+/** How far apart two steps can drift between the sim and the robot. A raise itself takes about 400 ms. */
+const DRIFT_MS = 1000;
+
+/** When a step sends the flower arm down, from its start: `after` it, for `ms`. */
+function armDown(s: Step, { servoMs }: Project["robot"]): { after: number; ms: number } | null {
+  if (s.kind === "flower") return { after: FLOWER_ARM_DELAY_MS, ms: FLOWER_ARM_MOVES * servoMs };
+  return s.kind === "arm" && s.params.pos !== "UP" ? { after: s.params.waitBeforeMs ?? 0, ms: servoMs } : null;
+}
+
+interface Ran { step: Step; start: number; end: number }
+interface Stuck { raise: Step; by: Step; fights: boolean }
 /**
- * What can keep a Pivot up from ever ending on the robot, with the pivot. IntakeModuleRaise asks for the raise once, so a lower() of that side after it,
- * which an intake, a flower or a Pivot down does once as it starts, leaves it waiting. And a back raise that finds the arm down keeps sending it up, while a
- * running flower keeps sending it down (`fights`), so neither servo is ever done.
+ * The Pivot ups that may never end on the robot in this run, each with what keeps it from ending. IntakeModuleRaise asks for the raise once, so a lower()
+ * of that side during it, which an intake, a flower or a Pivot down does once as it starts, leaves it waiting. And a back raise that finds the arm down
+ * first sends it up in every loop, while a step that is moving the arm down sends it down in every loop (`fights`), so neither servo is ever done.
  */
-export function stuckRaises(p: Project): { raise: Step; by: Step; fights: boolean }[] {
-  const { hits, waits, before, isApart, isDead } = order(p), all = [...hits.keys()], at = new Map(all.map((s, i) => [s, i]));
+export function stuckRaises(p: Project, sim: SimResult): Stuck[] {
+  const { hits, waits, before } = order(p), all = [...hits.keys()], at = new Map(all.map((s, i) => [s, i]));
+  const ran = all.flatMap((step): Ran[] => { const span = sim.spans.get(step.id); return span && span.start >= 0 ? [{ step, start: span.start, end: span.end ?? Infinity }] : []; });
   const lowers = (s: Step, side: "front" | "back") => s.kind === "intake" ? s.params.side === side || s.params.side === "both"
     : s.kind === "flower" ? side === "back" || !s.params.flowerSideOnly : s.kind === "pivot" && s.params.side === side && s.params.pos === "down";
-  return all.flatMap(raise => {
-    if (raise.kind !== "pivot" || raise.params.pos !== "up" || isDead(raise)) return [];
-    const { side } = raise.params, first = before(raise);
-    /** Over when the raise starts. An intake is over with its stop step, even if it never ran. */
-    const isOver = (s: Step) => first.has(s) || s.kind === "intake" && [...first].some(x => x.id === s.params.stopAfter);
-    /** Started by then, in the same loop at the latest: the robot goes down the list, so there the order in it decides. */
-    const hasStarted = (s: Step) => at.get(s)! < at.get(raise)! && hits.get(s)!.flatMap(waits).every(w => isOver(w) && at.get(w)! < at.get(s)!);
-    return all.filter(s => lowers(s, side) && !isDead(s) && !isApart(s, raise) && !isOver(s) && !before(s).has(raise))
-      .map(by => ({ raise, by, fights: hasStarted(by) })).filter(({ by, fights }) => !fights || by.kind === "flower" && side === "back");
+  /** Is `s` surely over when `then` starts? An intake is over with its stop step, even if it never ran. */
+  const isOver = (s: Step, then: Step) => { const old = before(then); return old.has(s) || s.kind === "intake" && [...old].some(x => x.id === s.params.stopAfter); };
+  /** Has `a` surely started when `b` does, in the same loop at the latest? The robot goes down the list, so there the order in it decides. */
+  const isFirst = (a: Ran, b: Ran) => a.start <= b.start && at.get(a.step)! < at.get(b.step)! && hits.get(a.step)!.flatMap(waits).every(w => isOver(w, b.step) && at.get(w)! < at.get(a.step)!);
+
+  return ran.flatMap(up => {
+    const { step: raise, start: from, end: to } = up;
+    if (raise.kind !== "pivot" || raise.params.pos !== "up") return [];
+    const { side } = raise.params, during = sim.frames.filter(f => f.t >= from && f.t < to), armUp = during[0]?.arm === "UP";
+    // A side that was never lowered doesn't wait for the arm. The sim shows a Pivot down only once it is done.
+    const isDown = side === "back" && (during.some(f => f.back.down) || ran.some(x => x.step.kind === "pivot" && lowers(x.step, side) && x.start <= from && x.end > from));
+    return ran.flatMap((other): Stuck[] => {
+      const { step: by, start } = other, lower = lowers(by, side) && start >= from && start <= to + DRIFT_MS, arm = isDown && armDown(by, p.robot);
+      if (!lower && !arm || isOver(by, raise) || before(by).has(raise)) return [];
+      const together = start === from && (isFirst(other, up) || isFirst(up, other));
+      if (lower && !(start === from && isFirst(other, up))) return [{ raise, by, fights: false }];
+      if (!arm) return [];
+      const drift = together ? 0 : DRIFT_MS, moves = start + arm.after;
+      if (moves > to + drift || moves + arm.ms + drift < from) return [];
+      // A raise that finds the arm up leaves it alone, whatever moves it later.
+      return armUp && (isFirst(up, other) || together && arm.after > 0) ? [] : [{ raise, by, fights: true }];
+    });
   });
 }
 

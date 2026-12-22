@@ -189,6 +189,11 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
     }
   }
 
+  if ([...steps.values()].some(s => s.kind === "pivot" && s.params.pos === "up")) for (const { raise, by, fights } of stuckRaises(p, sim)) {
+    add("stuck", raise, sim.spans.get(raise.id)!.start, "may never finish", fights ? `"${by.name}" can move the arm down while this raises it. On the robot neither ends, and what waits for them waits until force park. Make one wait for the other`
+      : `"${by.name}" can start while it is still rising. That stops it on the robot, and what waits for it waits until force park. Make "${by.name}" wait for "${raise.name}"`, { severity: "error" });
+  }
+
   let since = -1, dry = false; // when the robot last had balls, and whether a shot without any has been said since
   for (const e of sim.events) {
     const s = steps.get(e.stepId);
@@ -229,10 +234,6 @@ function setupProblems(p: Project, drawing?: string): Problem[] {
     add("half", s, "may look at a Cell on the other half", `The camera faces the Cell on the robot's own half, and the robot can be on Cell ${near}'s half here. Look at Cell ${near}, or drive to Cell ${cell}'s half first`);
   }
   for (const [a, b] of overlaps(p)) add("overlap", b, `can run at the same time as "${a.name}"`, "The robot can only follow one path at a time. Set Starts to After previous, or make one wait for the other");
-  for (const { raise, by, fights } of stuckRaises(p)) {
-    add("stuck", raise, "may never finish", fights ? `"${by.name}" can move the arm down while this raises it. On the robot neither ends, and what waits for them waits until force park. Make one wait for the other`
-      : `"${by.name}" can start while it is still rising. That stops it on the robot, and what waits for it waits until force park. Make "${by.name}" wait for "${raise.name}"`, "error");
-  }
   /** Would the look be late enough after the step before it? */
   const helps = (look: Step, pick: Step) => {
     const late: Step = { ...look, after: { mode: "prev" } };

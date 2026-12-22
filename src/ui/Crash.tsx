@@ -25,7 +25,7 @@ export class Crash extends Component<{ children: ReactNode }, { crashed: boolean
       <div className="crash" role="alert">
         <h1>KAutos stopped working</h1>
         <p>{nothing ? "No saved autos were found in this browser. Reload the page to try again."
-          : `${unsaved ? "Your last change may not have been saved. Autos saved before it are" : "Your saved autos are"} still stored in this browser. Reload the page to try again. If this comes back, download a copy and open a new auto: the others stay in the list.`}</p>
+          : `${unsaved ? "Your last change may not have been saved. Any autos saved before it are" : "Any autos you saved are"} still stored in this browser. Reload the page to try again. If this comes back, download a copy and open a new auto: any others stay in the list.`}</p>
         <div className="acts">
           <button type="button" className="btn lg" onClick={copy}>Download a copy</button>
           <button type="button" className="btn primary lg" onClick={fresh}>Open a new auto</button>
