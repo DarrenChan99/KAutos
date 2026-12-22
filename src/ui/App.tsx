@@ -4,7 +4,7 @@ import type { Project } from "../model/types";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
 import { Field } from "./Field";
 import { keyAction, openAuto, type KeyCmd } from "./session";
-import { Timeline } from "./Timeline.tsx"; // the extension tells it from timeline.ts on a case-insensitive disk
+import { Timeline } from "./Timeline";
 import { TopBar } from "./TopBar";
 import { Toast } from "./ui";
 import { recall, remember, SessionProvider, store, useSession, type Boot } from "./useSession";

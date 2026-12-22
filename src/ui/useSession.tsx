@@ -4,7 +4,7 @@ import type { Project } from "../model/types";
 import { simulate } from "../sim/simulate";
 import { debounce, KEYS, saveAuto, type Store } from "../store/library";
 import { freshProject, openAuto, THEME_KEY, validSel, type Sel, type ThemePref, type Tool } from "./session";
-import { endT } from "./timeline";
+import { endT } from "./blocks";
 import type { ToastMsg } from "./ui";
 
 /** Looks localStorage up on every call: with storage blocked, merely naming it throws, and library.ts handles a throwing store. */
@@ -24,6 +24,7 @@ const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "
 export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; theme?: ThemePref }
 
 export const END_MS = 30000;
+export const TICK_MS = 20;
 
 function useSessionState(boot: Boot) {
   const [hist, setHist] = useState(() => new History(boot.project));
@@ -90,10 +91,11 @@ function useSessionState(boot: Boot) {
   const simmed = useDeferredValue(project);
   const sim = useMemo(() => simulate(simmed), [simmed]);
 
-  /** Playing again from the end starts over. An empty auto has nothing to play. */
+  /** Playing again from the end starts over. An empty auto has nothing to play. Pausing lands on a sim tick. */
   const togglePlay = () => {
     const end = endT(sim);
-    if (!playing && t >= end) setTime(0);
+    if (playing) setTime(Math.round(t / TICK_MS) * TICK_MS);
+    else if (t >= end) setTime(0);
     setPlaying(!playing && end > 0);
   };
 

@@ -5,11 +5,10 @@ import type { SimResult } from "../sim/simulate";
 import { tripColor } from "./fieldGeom";
 import { Icon } from "./Icon";
 import type { Sel } from "./session";
-import { endT, nextStart, stepStarts, timelineBlocks } from "./timeline";
+import { endT, nextStart, stepStarts, timelineBlocks } from "./blocks";
 import { Button, Key } from "./ui";
-import { END_MS, useSession } from "./useSession";
+import { END_MS, TICK_MS, useSession } from "./useSession";
 
-const TICK_MS = 20;
 const pct = (ms: number, of = END_MS) => `${(ms / of) * 100}%`;
 const sec = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
@@ -37,7 +36,7 @@ export function Timeline() {
 
   const jump = (dir: 1 | -1) => {
     const from = dir < 0 && playing ? t - 500 : t; // or a playing robot leaves a start faster than you can press again
-    setT(nextStart([...stepStarts(sim), end], from, dir));
+    setT(nextStart([...stepStarts(project, sim), end], from, dir));
   };
 
   const scrubTo = (e: PointerEvent) => {

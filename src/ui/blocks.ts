@@ -1,3 +1,4 @@
+import { walk } from "../model/project";
 import type { Project, Step } from "../model/types";
 import type { SimResult, Span } from "../sim/simulate";
 import { tripLabel } from "./labels";
@@ -43,8 +44,15 @@ export function timelineBlocks(p: Project, sim: SimResult, tm: Map<string, numbe
 /** When the auto's own work is over; the rest of the 30 s is parking or standing still. */
 export const endT = (sim: SimResult): number => sim.mainDoneT ?? sim.forceParkT;
 
-export const stepStarts = (sim: SimResult): number[] =>
-  [...new Set([...sim.spans.values()].filter(s => !s.disabled && s.start < endT(sim)).map(s => s.start))].sort((a, b) => a - b);
+/** When each of the auto's own steps began, once each; generated spans such as `<id>:stop` don't count. */
+export function stepStarts(p: Project, sim: SimResult): number[] {
+  const starts = new Set<number>();
+  walk(p.steps, s => {
+    const span = sim.spans.get(s.id);
+    if (span && !span.disabled && span.start < endT(sim)) starts.add(span.start);
+  });
+  return [...starts].sort((a, b) => a - b);
+}
 
 /** The nearest start strictly before or after `t`; with none left, back goes to 0 and forward stays. */
 export const nextStart = (starts: number[], t: number, dir: 1 | -1): number =>

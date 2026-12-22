@@ -3,7 +3,7 @@ import { trips } from "../src/model/trips";
 import type { Project, Step, StepKind } from "../src/model/types";
 import { simulate } from "../src/sim/simulate";
 import { tripLabel } from "../src/ui/labels";
-import { nextStart, stepStarts, timelineBlocks } from "../src/ui/timeline";
+import { nextStart, stepStarts, timelineBlocks } from "../src/ui/blocks";
 import { branchAfterTip, longWait, tipOnce } from "./fixtures/projects";
 
 const P = newProject("T");
@@ -44,12 +44,20 @@ describe("timelineBlocks", () => {
 });
 
 it("nextStart", () => {
-  const starts = stepStarts(simulate(tipOnce()));
+  const p = tipOnce(), starts = stepStarts(p, simulate(p));
   expect(starts[0]).toBe(0);
   expect(nextStart(starts, 0, 1)).toBe(starts[1]);
   expect(nextStart(starts, starts[1]!, -1)).toBe(0);
   expect(nextStart(starts, 0, -1)).toBe(0);
   expect(nextStart(starts, 29000, 1)).toBe(29000);
+});
+
+it("Previous and Next stop only where one of the auto's own steps starts", () => {
+  const d = drive(700, 3000), long = make("wait", s => { withPrev(s); s.params.ms = 5000; });
+  const p = project(d, long, make("intake", s => { withPrev(s); s.params.stopAfter = d.id; }), make("section", s => { s.after = { mode: "custom", ids: [long.id] }; s.children = [make("wait"), make("shoot")]; }));
+  const sim = simulate(p), stop = [...sim.spans.values()].find(s => s.stepId.endsWith(":stop"))!.start;
+  expect(stop).toBeLessThan(5000); // the generated end of the intake falls inside the long wait
+  expect(stepStarts(p, sim)).toEqual([0, 5000, 5500]);
 });
 
 it("tripLabel", () => {
