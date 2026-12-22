@@ -851,6 +851,31 @@ Controls:
 
 ---
 
+### Task 12b: Shots you can see, misses, and looking at the HIVE
+
+User (2026-12-21): "I want to see the robot shoot the balls actually", and "test other branches of autos (like ones that depend on if some shot misses and the hive doesnt tip then it detects and runs another branch)".
+
+**Why Look:** the export writes `PickByHiveAction` but no `CheckHiveStateAction`. `PickByHiveAction` treats an unknown HIVE as up (`actions/autoActionsPath/PickByHiveAction.java`), so without a look the Down side depends on something else having set the reading. The real autos look first: `CheckHiveStateAction.untilKnown(Cell.A, LOOK_MS).setKnownEndsOnTip(false)` with 2000 ms, then pick.
+
+**Sim** (`src/sim/world.ts`, `build.ts`, `simulate.ts`, `src/model/*`)
+1. **Balls leave one at a time.** A Shoot releases its held balls evenly over the feed window (gate end to step end), and the last lands at the step's end. `held`, `hive.count` and tips change as each ball lands. Step timing doesn't change. New `SimResult.launches: { stepId; ball: number; leaveT; landT; cell; from: Vec; result: "in" | "miss" | "wasted" }[]`. Flight time is one named constant, a display assumption, and must fit inside the window. The `shot` event stays, one per step, with its totals plus `missed`.
+2. **Misses are a test setting, never exported.** `simulate(p, { force, misses })`, where `misses: Record<stepId, number>` counts balls that miss, the last ones first. A missed ball leaves the robot and doesn't count.
+3. **Look step:** new kind `look`, params `{ cell: "A" | "B"; timeoutMs?: number }` (default 2000). In the sim it takes `robot.hiveLookMs`, then stores what the camera saw. Java: `CheckHiveStateAction v = CheckHiveStateAction.untilKnown(Cell.A, 2000).setKnownEndsOnTip(false);` plus the usual name, dependencies and add. Check the factory's return type in the robot repo (`~/Robotics/FtcRobotController`, read-only).
+4. **`pickByHive` uses the reading, as the robot does:** the latest reading, or up when there is none. `SimResult.picks: Map<id, { side; why: "reading" | "noReading" | "forced"; actual: "A" | "B" }>`. Option `blind: string[]` (branch ids where the camera saw nothing). Read `SharedData` in the robot repo to see what else sets the up Cell (it has a source and assumptions), match it where it is simple, and report the rest.
+5. Adding a HIVE branch from the menu inserts a Look before it, as one undo step, unless the step before is already a Look at that Cell. `Look at the HIVE` is also in the menu, key `L`.
+
+**Field**
+- Each launch is a yellow ball (`--ball`) flying from the turret to the Cell between leaveT and landT. It is a pure function of `t`, so scrubbing works both ways. A slight size change suggests the arc. No trails or glow.
+- In: it lands in the Cell and the count goes up. Miss: it lands just outside the Cell and fades, with a small `Miss` label. Wasted: it stops at the closed Cell and fades.
+- The Cell eases between up and down over 200 ms of sim time at a tip. No pulsing.
+- During a Look, a quiet dashed line runs from the robot to the Cell, with the result as a word when it ends.
+
+**Tests:** ball by ball counts; step timing and exported Java unchanged for existing fixtures (goldens change only if a fixture gains a Look); 4 + 4 balls tip, and one miss leaves 7 and no tip; a miss then Look picks the other branch; no Look picks up even after a tip; `blind` picks up with `why: "noReading"`; launch position is right at start, middle and end; a compiled fixture with Look (`rtk npm run compile-check`, or its recorded no-SDK result).
+
+**Commit:** `Shots ball by ball, misses, and looking at the HIVE`
+
+---
+
 ### Task 13: Inspector
 
 **Files:**
@@ -910,6 +935,24 @@ Controls:
   - `⌘Z` undoes each.
 - [ ] **Step 5: Visual check (V).** Use `?fixture=flowerTrip&select=drive1&t=4000` against the right column of `v4/system/app-light.png` and the Points section of `v4/flows/02-draw-path.png`.
 - [ ] **Step 6: Commit.** `git add -A && git commit -m "Inspector: step, robot and HIVE at t, start and project settings"`
+
+---
+
+### Task 13 addendum: Settings (overrides the brief's ▸ Robot and ▸ Field disclosures)
+
+User (2026-12-21): "be able to change the driving speed in a settings (other config stuff in settings too)".
+
+- A gear button in the top bar opens a **Settings** sheet (`src/ui/Settings.tsx`), with sections in this order:
+  1. **Driving:** top speed (mm/s, slider and number, 300 to 3000), acceleration, turning speed, lookahead.
+  2. **Shooting and intake:** gate and feed time, capacity, tip threshold, camera look time, pivot and servo time.
+  3. **Auto:** force park, start delay.
+  4. **Robot size**, 5. **Field measurements:** all remaining numbers, ⚠ on spec §16 placeholders, with "Not measured yet".
+- Every change re-runs the sim at once. The sheet leaves the field and timeline visible, so the effect shows, and says it in words: `Auto ends at 8.8 s (was 7.9 s)`.
+- Each row and each section can be reset to its default, and changed values are marked. One undo step per committed change. Labels are plain words with the unit, not field names.
+- Settings belong to the auto and are saved with it. `Use for new autos` stores them as this browser's defaults.
+- **Speed and the real robot:** the robot has one global limit, `PurePursuitConfig.PATH_MAX_VELOCITY` (2100). KAutos doesn't write it into Java, because a static set in one OpMode would carry into the next. When speed or acceleration differ from the robot's defaults, Settings and the export sheet say: `Timed at 1800 mm/s. The robot is set to 2100: change PATH_MAX_VELOCITY in PurePursuitConfig to match.`
+- The inspector's ball count is four ball icons (`--ball` when held, outline when empty) with an accessible label `3 of 4 balls`. No "Balls 0 of 4" text.
+- The inspector also needs the `look` kind: Cell and timeout.
 
 ---
 
@@ -1005,6 +1048,35 @@ Controls:
   - adding a step lands on the shown side.
 - [ ] **Step 5: Visual check (V).** Use `?fixture=branchAfterTip&select=pickByHive1` against `v4/flows/04-branch.png`.
 - [ ] **Step 6: Commit.** `git add -A && git commit -m "Branch editing: side switch, ghosts, branch inspector"`
+
+---
+
+### Task 15b: Outcomes, testing every branch
+
+User (2026-12-21): test "other branches of autos (like ones that depend on if some shot misses and the hive doesnt tip then it detects and runs another branch and this app should help visulize and test all those branches and dependencies)".
+
+**`src/sim/outcomes.ts`** (pure): `outcomes(p): Outcome[]`, one per distinct set of branch sides the auto can really take.
+- `Outcome = { key; picks: { stepId; side }[]; cause: Cause[]; opts; sim }`, where `Cause` is `{ kind: "asPlanned" } | { kind: "miss"; stepId; balls } | { kind: "blind"; stepId } | { kind: "assumed"; stepId; side }`.
+- Start with the run as planned. At each branch that ran, look for the smallest cause that reaches the other side: misses in the shots before it (fewest balls, latest shot first), then an assumption with the HIVE set to match, so the rest of the run is consistent. Recurse into the new run, since later branches differ.
+- Also add `blind` for each HIVE branch, when it leads to a side that is wrong for the real HIVE state.
+- Limit: 32 outcomes, and say so when the limit is hit. No cause may be invented: `assumed` is shown as such.
+
+**Outcomes panel** (a tab beside Steps on the left: `Steps | Outcomes 4`)
+- Each row, in plain words: `As planned`, `shoot2 misses 1 ball, Cell A stays up`, `Camera can't see the HIVE`; then the branch sides it takes, its end time, score, and problem count. The worst problem is stated.
+- Selecting one runs it everywhere: field, timeline, inspector, Play. A bar over the field says `Testing: shoot2 misses 1 ball` with `Back to the plan`. Testing never changes the auto or the exported Java.
+- Shoot inspector: `If it misses` stepper, 0 to the balls held, as a quick test. HIVE branch inspector: `Camera can't see`.
+- `Play all` runs the outcomes one after another, with the name of each.
+- Paths of the other outcomes show as faint ghosts, so all the routes are visible at once.
+
+**Dependencies**
+- With a step selected, the steps it waits for and the steps waiting on it are marked in the list and joined to it by thin lines in the timeline. The inspector lists `Waits for` and `Then starts`, each a link.
+- A step that never runs in any outcome gets a problem: `"wait3" never runs`. A HIVE branch with no Look before it in the same list or above gets `"pick1" picks without looking at the HIVE`, with `Add a look`.
+
+Problems (Task 16) are computed for every outcome, not only the shown run, and say which outcome they come from.
+
+**Tests:** 4 + 4 balls, look, branch gives as planned, one miss, and blind; the miss run doesn't tip and drives the Up side; two branches in a row; a nested branch; `pickBySide`; a branch no miss can flip is `assumed` and its HIVE state agrees; the limit; every returned `opts` reproduces its `picks` through `simulate`; the project is not mutated.
+
+**Commit:** `Outcomes: test every branch, misses and dependencies`
 
 ---
 
@@ -1119,6 +1191,53 @@ Controls:
   - switching autos flushes the pending save first: edit, switch within 500 ms, switch back, and the edit is there.
 - [ ] **Step 5: Visual check (V).** Use `?fixture=all&open=library` against `v4/flows/07-library.png`. Duplicate as Blue and per-auto duration are After M1.
 - [ ] **Step 6: Commit.** `git add -A && git commit -m "Library switcher in the title menu"`
+
+---
+
+### Task 18b: Auto files, import, and agent prompts
+
+User request (2026-12-21): "You also need a button that copies a prompt to agent for various things like importing or exporting into actual TeamCode code." Also needed for real use on Vercel: autos live in one browser, so they must travel as files.
+
+**Files**
+- Create: `src/share/autoFile.ts` (pure), `src/share/prompts.ts` (pure), `src/ui/AgentMenu.tsx`, `src/ui/ImportSheet.tsx`
+- Modify: `src/ui/TopBar.tsx`, `src/ui/Library.tsx` (Import, and Save as file per row), `src/ui/ExportSheet.tsx` (Copy agent prompt)
+- Test: `tests/autoFile.test.ts`, `tests/prompts.test.ts`
+
+**`autoFile.ts`**
+- `autoFile(p: Project): { name: string; text: string }` gives `<Name>.kautos.json`, holding `{ "app": "kautos", "version": 1, "project": … }`, indented.
+- `parseAuto(text: string, taken: string[]): { ok: true; project: Project } | { ok: false; reason: string }`.
+  - Input is untrusted: a file from a teammate, or text pasted from an agent. Accept the bare JSON or JSON inside one Markdown code fence with prose around it. Refuse text over 1 MB.
+  - `isProject` is shallow, so validate deeply: every step's kind and params, finite numbers in the ranges the inspector allows, names via the existing validators, names unique across the tree, custom dependencies and "stop when" naming siblings only, a nesting limit. Unknown keys are dropped, not kept.
+  - Missing step ids, `field`, `robot`, `poses` and other defaultable fields are filled in as `newProject` / `newStep` do, so an agent can write a short file. `after` references in a file may use step names; resolve them to ids.
+  - Always give the project a new id and a free name (`Name2`, …). Import never overwrites a stored auto.
+  - Finish with a trial `simulate`; a throw becomes a reason. Reasons say where: `Step "drive2": x must be between 0 and 3606.8`.
+
+**`prompts.ts`**: `agentPrompt(kind, p, java): string`. Each prompt stands alone, since the agent has never seen KAutos, and each says what to do, what not to touch, and how to check and report.
+1. `addToTeamCode`: "Add this auto to TeamCode". Includes the Java. Goes to `TeamCode/src/main/java/org/firstinspires/ftc/teamcode/kalipsorobotics/biobuzz/<Name>.java`. If that file exists, show the differences and ask before replacing it. Compile with Gradle, fix only this file, and report anything the robot code no longer matches. No commits, no push, no deploy to the robot.
+2. `updateTeamCode`: "Update an existing auto". Same Java, but merge into the existing class and keep the hand-written changes, listing each conflict.
+3. `importFromTeamCode`: "Turn a TeamCode auto into a KAutos file". Asks the agent to read a named auto and reply with one JSON code block in the KAutos format, then a list of anything KAutos can't represent. Never invent a value: list what is missing. Includes the format, generated from the real types and defaults, with a short valid example.
+4. `checkNumbers`: "Check KAutos' robot and field numbers". Lists the project's robot and field values and asks the agent to compare them with the constants in the robot repo, reporting mismatches with file and line. Changes nothing.
+- Java inside a prompt goes in a code fence longer than any fence it contains.
+- Frame and units are stated once in each prompt that carries poses: mm, degrees, own-alliance frame, the same numbers for Red and Blue (never mirror).
+
+**UI**
+- Top bar: an `Agent prompts` button (secondary) left of Export Java, opening a menu of the four, each with a one-line description. Choosing one copies it and shows `Copied. Paste it into your coding agent`. If the clipboard is refused, show the text selected in a sheet so it can be copied by hand.
+- 1 and 2 are disabled with a reason while there are no steps or the export fails.
+- The `importFromTeamCode` confirmation offers `Import the reply`, which opens the import sheet.
+- **Import sheet:** a paste area, `Choose file`, and dropping a file. Errors appear in place and keep the text. On success it opens the new auto and shows a toast with its name.
+- Also open Import from the library footer. `Save as file` sits in each library row's menu. The export sheet offers `Copy agent prompt` (kind 1).
+- Same styling, focus handling, Esc and `data-overlay` behaviour as the other menus and sheets.
+
+**Tests**
+- Every fixture round-trips: `parseAuto(autoFile(p).text)` simulates to the same `mainDoneT` and events, and exports the same Java apart from the name.
+- The example inside `importFromTeamCode` parses with `parseAuto` (so prompt and parser can't drift), and the format section names every step kind in the `Step` union.
+- Bad input gives a reason and never throws: not JSON, two code fences, NaN and out-of-range numbers, an unknown kind, duplicate names, a dependency on a non-sibling, deep nesting, `__proto__` keys, a non-kautos JSON file, over 1 MB.
+- A name already taken gets a free one, and the id is new.
+- Prompts 1 and 2 contain the Java exactly; the path uses the project name.
+
+**Verify in the browser:** copy each prompt; import the example by pasting and by file; a broken paste keeps the text and says why; an existing auto is untouched after importing one of the same name.
+
+**Commit:** `Agent prompts, auto files and import`
 
 ---
 
