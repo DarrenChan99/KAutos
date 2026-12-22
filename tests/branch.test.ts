@@ -1,10 +1,10 @@
 import { findStep, insertStep, moveStep, newProject, newStep, removeStep, updateStep, validateStepName } from "../src/model/project";
-import type { Project, Step, StepKind } from "../src/model/types";
+import type { Branching, Project, Step, StepKind } from "../src/model/types";
 import type { SimOptions } from "../src/sim/build";
 import { simulate } from "../src/sim/simulate";
-import { focusBranch, ghostPaths, pickReason, sideLabels, startPose, swapKind, swapProblem, visibleSel } from "../src/ui/branch";
+import { chooseSide, focusBranch, ghosted, ghostPaths, pickReason, sideLabels, startPose, swapKind, swapProblem, unrunPaths, visibleSel } from "../src/ui/branch";
 import { frameAt } from "../src/ui/fieldGeom";
-import { isBranch, type Branching } from "../src/ui/tree";
+import { isBranch } from "../src/ui/tree";
 import { branchAfterTip, nested } from "./fixtures/projects";
 
 type Side = "a" | "b" | null;
@@ -43,7 +43,7 @@ describe("ghostPaths", () => {
     [p] = add(p, "flower", s => { s.params.intakePose = { x: 1000, y: 500, deg: 90 }; }, pick, "a");
     [p] = add(p, "drive", () => {}, pick, "a");
     [p] = add(p, "flower", s => { s.params.flower = 2; }, pick, "a");
-    expect(ghostPaths(p, simulate(p), pick, "a").map(l => l.slice(1).map(xy))).toEqual([[[1000, 500]], [[463.5, 2400.3]]]);
+    expect(ghostPaths(p, simulate(p), pick, "a").map(l => xy(l[1]!))).toEqual([[1000, 500], [463.5, 2400.3]]);
   });
   it("follow the shown side of a branch inside", () => {
     let { p, pick } = tipped(), inner: string;
@@ -53,6 +53,17 @@ describe("ghostPaths", () => {
     const ends = (q: Project) => ghostPaths(q, simulate(q), pick, "a").map(l => xy(l.at(-1)!));
     expect(ends(p)).toEqual([[500, 500]]);
     expect(ends(force(p, inner, "b"))).toEqual([[600, 600]]);
+  });
+});
+
+describe("unrunPaths", () => {
+  it("are the shown side's, with their steps, only where the run never gets", () => {
+    let { p, pick } = tipped(), id: string;
+    [p, id] = add(p, "drive", to([500, 1000]), pick, "b");
+    expect(unrunPaths(p, simulate(p))).toEqual([]);
+    const late = insertStep(p, null, null, 0, { ...newStep(p, "wait"), params: { ms: 30000 } } as Step), paths = (q: Project) => unrunPaths(q, simulate(q)).map(l => [l.id, xy(l.pts.at(-1)!)]);
+    expect(paths(late)).toEqual([]); // it shows Up, which is empty
+    expect(paths(force(late, pick, "b"))).toEqual([[id, [500, 1000]]]);
   });
 });
 
@@ -68,6 +79,15 @@ describe("startPose", () => {
     const sim = simulate(p);
     expect(xy(startPose(p, sim, one))).toEqual(xy(frameAt(sim, sim.spans.get(pick)!.start)));
     expect(xy(startPose(p, sim, two))).toEqual([800, 2000]);
+  });
+  it("after a flower is where the push leaves the robot, as when the flower runs", () => {
+    for (const flower of [1, 2] as const) {
+      let { p, pick } = tipped(), id: string;
+      [p] = add(p, "flower", s => { s.params.flower = flower; }, pick, "a");
+      [p, id] = add(p, "drive", to([800, 1500]), pick, "a");
+      const ran = simulate(p, { force: { [pick]: "a" } }).driveStarts.get(id)!, planned = startPose(p, simulate(p), id);
+      expect(Math.hypot(ran.x - planned.x, ran.y - planned.y)).toBeLessThan(60); // a drive may stop 50 mm short
+    }
   });
   it("carries on from the steps before a branch the run never reaches", () => {
     let p = newProject("T"), pick: string, id: string;
@@ -105,6 +125,10 @@ describe("pickReason", () => {
     const again = insertStep(p, null, null, 1, { ...newStep(p, "look"), name: "early" });
     expect(of(again, { blind: [pick] })).toEqual({ why: "The last look saw nothing, so an earlier one decides", clash: "In this run Cell A is down by then" });
   });
+  it("with no look, a branch on Cell B goes by the assumption that A is up", () => {
+    const q = removeStep(p, p.steps.find(s => s.kind === "look")!.id);
+    expect(of(updateStep(q, pick, s => ({ ...s, params: { cell: "B" } }) as Step))).toEqual({ why: "No look saw the HIVE, so the robot assumes Cell B is down", clash: "In this run Cell B is up by then" });
+  });
   it("a side branch goes by where the robot is", () => {
     const [q, id] = add(newProject("T"), "pickBySide"), side = (r: Project) => pickReason(r, simulate(r), branch(r, id));
     expect(side(q)).toEqual({ why: `The robot is at y ${Math.round(q.start.y)} mm`, clash: null });
@@ -129,6 +153,22 @@ describe("swapping HIVE and side", () => {
     expect(swapProblem(taken, branch(taken, pick), "pickBySide")).toMatch(/already used/);
     expect(validateStepName(taken, pick, branch(taken, pick).name)).toBeNull(); // fine as it is
   });
+});
+
+it("chooseSide sets a side, and null leaves it to the sim again", () => {
+  const { p, pick } = tipped(), up = chooseSide(p, pick, "a");
+  expect(simulate(up).chosen.get(pick)).toBe("a");
+  expect(branch(chooseSide(up, pick, null), pick)).toEqual(branch(p, pick));
+});
+
+it("ghosted is the branch around the selection, or every branch on show", () => {
+  let { p, pick } = tipped(), up: string, down: string;
+  [p, up] = add(p, "pickBySide", () => {}, pick, "a");
+  [p, down] = add(p, "pickBySide", () => {}, pick, "b"); // the side the run takes
+  const at = (id?: string) => ghosted(p, simulate(p), id ? { kind: "step", id } : { kind: "none" }).map(b => b.id);
+  expect(at()).toEqual([pick, down]);
+  expect(at(branch(p, pick).branches.b[0]!.id)).toEqual([pick]);
+  expect(at(up)).toEqual([up]);
 });
 
 describe("the selection", () => {

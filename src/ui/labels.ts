@@ -1,6 +1,6 @@
 import { resolveDeps } from "../model/deps";
 import { findStep } from "../model/project";
-import type { Project, Step } from "../model/types";
+import type { Branching, Project, Step } from "../model/types";
 
 /** What a trip is for, from the steps of its group. */
 export function tripLabel(steps: Step[]): string {
@@ -42,7 +42,7 @@ export function stepSummary(s: Step, p: Project): string {
   }
 }
 
-type Branching = Extract<Step, { kind: "pickByHive" | "pickBySide" }>;
+export const otherSide = (side: "a" | "b"): "a" | "b" => side === "a" ? "b" : "a";
 
 export const sideName = (s: Branching, side: "a" | "b"): string =>
   s.kind === "pickByHive" ? (side === "a" ? "Up" : "Down") : side === "a" ? "Low y" : "High y";

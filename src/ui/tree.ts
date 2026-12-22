@@ -1,13 +1,12 @@
 import { findStep, insertStep, moveStep, newStep } from "../model/project";
 import { trips } from "../model/trips";
-import type { Project, Step } from "../model/types";
+import type { Branching, Project, Step } from "../model/types";
 import type { SimResult } from "../sim/simulate";
-import { tripLabel } from "./labels";
+import { otherSide, sideName, tripLabel } from "./labels";
 import type { Sel } from "./session";
 
 type Side = "a" | "b";
 type TripMap = Map<string, number | null>;
-export type Branching = Extract<Step, { kind: "pickByHive" | "pickBySide" }>;
 
 /** A place between two steps: before the step now at `index` of one list. */
 export interface Spot { owner: string | null; branch: Side | null; index: number }
@@ -67,7 +66,7 @@ export function buildRows(p: Project, sim: SimResult, tm: TripMap, open: Set<str
   const stepRows = (step: Step, spot: Spot, depth: number): Row[] => {
     const at = { ...spot, depth, start: startOf(sim, step.id), trip: tm.get(step.id) ?? null };
     if (isBranch(step)) {
-      const side = shownSide(step, sim), other = side === "a" ? "b" : "a";
+      const side = shownSide(step, sim), other = otherSide(side);
       return [{ type: "branch", step, side, ...at }, ...walkList(step.branches[side], step.id, side, depth + 1),
         { type: "otherSide", step, ...spot, depth, side: other, count: step.branches[other].length }];
     }
@@ -77,10 +76,16 @@ export function buildRows(p: Project, sim: SimResult, tm: TripMap, open: Set<str
   return walkList(p.steps, null, null, 0);
 }
 
-const placeOf = ({ step, list, parent }: NonNullable<ReturnType<typeof findStep>>, tm: TripMap) => {
-  const branch: Side | null = parent && isBranch(parent) ? (parent.branches.a === list ? "a" : "b") : null;
-  return { owner: parent?.id ?? null, branch, group: groups(list, tm).find(g => g.steps.includes(step))! };
-};
+type Hit = NonNullable<ReturnType<typeof findStep>>;
+const spotOf = ({ step, list, parent }: Hit): Spot =>
+  ({ owner: parent?.id ?? null, branch: parent && isBranch(parent) ? (parent.branches.a === list ? "a" : "b") : null, index: list.indexOf(step) });
+const placeOf = (hit: Hit, tm: TripMap) => ({ ...spotOf(hit), group: groups(hit.list, tm).find(g => g.steps.includes(hit.step))! });
+
+/** The side of the nearest branch around a place, such as "Up side", or null when it is in none. */
+export function sideAt(p: Project, { owner, branch }: Spot): string | null {
+  const hit = owner === null ? null : findStep(p, owner);
+  return hit && (isBranch(hit.step) ? `${sideName(hit.step, branch!)} side` : sideAt(p, spotOf(hit)));
+}
 
 /** Which step of its trip's group a step is, counting from 1. */
 export function placeInTrip(p: Project, tm: TripMap, id: string): { at: number; of: number } {
@@ -119,10 +124,10 @@ export function insertTarget(p: Project, sel: Sel, branchSide: (s: Branching) =>
   const end = (spot: Spot, list: Step[]) => ({ ...spot, index: list.length, afterName: list.at(-1)?.name ?? null });
   const hit = sel.kind === "step" || sel.kind === "waypoint" ? findStep(p, sel.id) : null;
   if (!hit) return end({ owner: null, branch: null, index: 0 }, p.steps);
-  const { step, list } = hit;
+  const { step } = hit;
   if (isBranch(step)) { const side = branchSide(step); return end({ owner: step.id, branch: side, index: 0 }, step.branches[side]); }
-  const { parent } = hit, branch = parent && isBranch(parent) ? (parent.branches.a === list ? "a" : "b") : null;
-  return { owner: parent?.id ?? null, branch, index: list.indexOf(step) + 1, afterName: step.name };
+  const at = spotOf(hit);
+  return { ...at, index: at.index + 1, afterName: step.name };
 }
 
 /** The step a new one at `spot` would follow. */

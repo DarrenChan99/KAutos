@@ -1,7 +1,7 @@
 import type { Pose, Project, Step } from "../model/types";
 import { findCycles, resolveDeps } from "../model/deps";
 import { LOOK_TIMEOUT_MS } from "../model/project";
-import { obbCorners, toDeg, type Vec } from "../field/geom";
+import { obbCorners, toDeg, toRad, type Vec } from "../field/geom";
 import { PickAction, SimAction, SimSet, WaitSim, type SimCtx } from "./scheduler";
 import { DriveFollower } from "./follower";
 import type { World } from "./world";
@@ -63,7 +63,35 @@ class Seq extends SimAction {
 
 export const DEFAULT_INTAKE_POSE: Record<1 | 2, Pose> = { 1: { x: 1200.15, y: 430, deg: 90 }, 2: { x: 463.5, y: 2400.3, deg: 0 } };
 type Wp = { x: number; y: number; deg: number };
+type Flower = Extract<Step, { kind: "flower" }>;
 type DriveOpts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; straight?: boolean };
+
+const pushTarget = ({ x, y, deg }: Pose): Pose => ({ x: x - 300 * Math.cos(toRad(deg)), y: y - 300 * Math.sin(toRad(deg)), deg });
+
+/** The real straight move stalls against the flower: moves a pose whose footprint has passed the flower's front face back to it. */
+function stallAt({ robot, field }: Project, n: 1 | 2): (at: Pose) => Vec {
+  const fp = field.flowers.find(f => f.id === n)!.p, size = field.size;
+  // Inward normal of the wall the flower sits on, and the flower's front face distance from that wall.
+  const walls = [
+    { d: fp.x, n: { x: 1, y: 0 }, off: (v: Vec) => v.x },
+    { d: size - fp.x, n: { x: -1, y: 0 }, off: (v: Vec) => size - v.x },
+    { d: fp.y, n: { x: 0, y: 1 }, off: (v: Vec) => v.y },
+    { d: size - fp.y, n: { x: 0, y: -1 }, off: (v: Vec) => size - v.y },
+  ];
+  const wall = walls.reduce((a, b) => (b.d < a.d ? b : a)), face = wall.d + field.flowerSize / 2;
+  return ({ x, y, deg }) => {
+    const gap = Math.max(0, face - Math.min(...obbCorners(x, y, deg, robot.length, robot.width).map(wall.off)));
+    return { x: x + gap * wall.n.x, y: y + gap * wall.n.y };
+  };
+}
+
+const intakePose = (s: Flower): Pose => s.params.intakePose ?? DEFAULT_INTAKE_POSE[s.params.flower];
+
+/** Where a flower takes the robot: its intake pose, then pushed back against the flower. */
+export function flowerPoses(p: Project, s: Flower): [Pose, Pose] {
+  const at = intakePose(s), to = pushTarget(at);
+  return [at, { ...to, ...stallAt(p, s.params.flower)(to) }];
+}
 
 export interface Built {
   main: SimSet;
@@ -106,28 +134,11 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
   };
   const wait = (ms: number): Phase => (ctx, t0) => ctx.t - t0 >= ms;
 
-  function flower(s: Extract<Step, { kind: "flower" }>): Phase[] {
-    const n = s.params.flower, ip = s.params.intakePose ?? DEFAULT_INTAKE_POSE[n];
-    const fp = field.flowers.find(f => f.id === n)!.p, size = field.size;
-    // Inward normal of the wall the flower sits on, and the flower's front face distance from that wall.
-    const walls = [
-      { d: fp.x, n: { x: 1, y: 0 }, off: (v: Vec) => v.x },
-      { d: size - fp.x, n: { x: -1, y: 0 }, off: (v: Vec) => size - v.x },
-      { d: fp.y, n: { x: 0, y: 1 }, off: (v: Vec) => v.y },
-      { d: size - fp.y, n: { x: 0, y: -1 }, off: (v: Vec) => size - v.y },
-    ];
-    const wall = walls.reduce((a, b) => (b.d < a.d ? b : a));
-    const face = wall.d + field.flowerSize / 2;
-    // The real straight move stalls against the flower: keep the footprint from passing its front face.
-    const stall = () => {
-      const { x, y, theta } = world.pose;
-      const gap = face - Math.min(...obbCorners(x, y, toDeg(theta), robot.length, robot.width).map(wall.off));
-      if (gap > 0) world.pose = { x: x + gap * wall.n.x, y: y + gap * wall.n.y, theta };
-    };
-    const back = () => {
-      const { x, y, theta } = world.pose;
-      return [{ x: x - 300 * Math.cos(theta), y: y - 300 * Math.sin(theta), deg: toDeg(theta) }];
-    };
+  function flower(s: Flower): Phase[] {
+    const n = s.params.flower, ip = intakePose(s), stalled = stallAt(p, n);
+    const here = (): Pose => ({ x: world.pose.x, y: world.pose.y, deg: toDeg(world.pose.theta) });
+    const stall = () => { world.pose = { ...stalled(here()), theta: world.pose.theta }; };
+    const back = () => [pushTarget(here())];
     // FullFlowerAction runs the arm DOWN → HOVER → DOWN (one servoMs each) in parallel with the push-in drive,
     // by time from push-in start; it keeps going through the dwell if the drive ends first.
     let armT0 = -1;

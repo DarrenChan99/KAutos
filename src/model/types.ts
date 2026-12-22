@@ -19,4 +19,5 @@ export type Step =
   | Base & { kind: "pickByHive"; params: { cell: "A" | "B"; force?: "a" | "b" }; branches: { a: Step[]; b: Step[] } }   // a = whenUp, b = whenDown
   | Base & { kind: "pickBySide"; params: { force?: "a" | "b" }; branches: { a: Step[]; b: Step[] } };                // a = lowY, b = highY
 export type StepKind = Step["kind"];
+export type Branching = Extract<Step, { kind: "pickByHive" | "pickBySide" }>;
 export interface Project { version: 1; id: string; name: string; alliance: "RED" | "BLUE"; start: Pose; park: Pose; forceParkMsLeft: number; startDelayMs: number; field: FieldParams; robot: RobotParams; poses: NamedPose[]; steps: Step[]; tripColors?: Record<number, string>; updatedAt: number }

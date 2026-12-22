@@ -3,7 +3,7 @@ import { trips } from "../src/model/trips";
 import type { Project, Step, StepKind } from "../src/model/types";
 import { simulate } from "../src/sim/simulate";
 import { depLabel, stepSummary } from "../src/ui/labels";
-import { buildRows, fold, insertTarget, insertTime, landingTrip, moveTo, openKeys, unfold, type Row } from "../src/ui/tree";
+import { buildRows, fold, insertTarget, insertTime, landingTrip, moveTo, openKeys, sideAt, unfold, type Row } from "../src/ui/tree";
 import { branchAfterTip, flowerTrip, nested, tipOnce } from "./fixtures/projects";
 
 const P = newProject("T");
@@ -169,4 +169,10 @@ describe("moveTo", () => {
     expect(named(q, "shoot2").after).toEqual({ mode: "none" });
     expect(() => simulate(q)).not.toThrow();
   });
+});
+
+it("sideAt names the side around a place, from inside a group too", () => {
+  const p = nested(), hive = named(p, "hive").id, group = make("section"), at = (owner: string | null, branch: "a" | "b" | null = null) => sideAt(p, { owner, branch, index: 0 });
+  expect([at(null), at(named(p, "trip").id), at(hive, "b")]).toEqual([null, null, "Down side"]);
+  expect(sideAt(insertStep(p, hive, "a", 0, group), { owner: group.id, branch: null, index: 0 })).toBe("Up side");
 });

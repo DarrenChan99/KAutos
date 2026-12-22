@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Draft } from "../model/history";
 import { findStep, insertStep, newStepsAt } from "../model/project";
-import type { Project, StepKind } from "../model/types";
+import type { Branching, Project, StepKind } from "../model/types";
 import type { SimOptions } from "../sim/build";
 import { simulate } from "../sim/simulate";
 import { debounce, KEYS, saveAuto, type Store } from "../store/library";
 import { chooseSide, visibleSel } from "./branch";
 import { freshProject, openAuto, sameAuto, THEME_KEY, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
-import { insertTarget, insertTime, shownSide, startOf, type Branching, type Spot } from "./tree";
+import { insertTarget, insertTime, shownSide, startOf, type Spot } from "./tree";
 import type { ToastMsg } from "./ui";
 
 /** Looks localStorage up on every call: with storage blocked, merely naming it throws, and library.ts handles a throwing store. */

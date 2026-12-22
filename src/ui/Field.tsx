@@ -6,9 +6,9 @@ import { trips } from "../model/trips";
 import type { Pose, Project } from "../model/types";
 import type { SimResult } from "../sim/simulate";
 import { aimCell, axisTicks, ballsAt, CELL, cellEdge, cellLift, chevrons, frameAt, launchAt, looksAt, polyD, poseAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
-import { ghosted, ghostPaths, focusBranch, otherSide } from "./branch";
+import { ghosted, ghostPaths, focusBranch, unrunPaths } from "./branch";
 import { Icon, type IconName } from "./Icon";
-import { sideName } from "./labels";
+import { otherSide, sideName } from "./labels";
 import { Robot } from "./Robot";
 import { GRID_KEY, type Tool } from "./session";
 import { shownSide } from "./tree";
@@ -94,6 +94,7 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
   const selTrip = sel.kind === "step" || sel.kind === "waypoint" ? tm.get(sel.id) : undefined; // null is a trip here: the steps after the last shot
   const f = frameAt(sim, t), at = poseAt(sim, t);
   const ghosts = useMemo(() => ghosted(project, sim, sel).flatMap(b => ghostPaths(project, sim, b.id, otherSide(shownSide(b, sim)))).map(pts => rounded(pts)), [project, sim, sel]);
+  const unrun = useMemo(() => unrunPaths(project, sim).map(({ id, pts }) => ({ id, d: rounded(pts) })), [project, sim]);
   const fork = focusBranch(project, sel), shown = fork && shownSide(fork, sim);
 
   return (
@@ -113,6 +114,7 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
             <Label x={40} y={field.size - 100 - 6 / s} s={s}>Garden</Label>
             <g style={{ color: "var(--text-3)" }}><Robot ghost {...project.start} size={project.robot} s={s} /></g>
             {ghosts.map((d, i) => <path key={i} className="ghostpath" d={d} strokeDasharray={`${4 / s} ${4 / s}`} style={{ strokeWidth: 1.25 / s }} />)}
+            {unrun.map(l => <path key={l.id} d={l.d} fill="none" strokeLinecap="round" strokeLinejoin="round" style={{ stroke: tripColor(project, tm.get(l.id) ?? null), strokeOpacity: "var(--trip-quiet)", strokeWidth: 2 / s }} />)}
             <Trips project={project} sim={sim} tm={tm} selTrip={selTrip} s={s} />
             <Park project={project} sim={sim} s={s} />
             <Looks project={project} sim={sim} t={t} s={s} />

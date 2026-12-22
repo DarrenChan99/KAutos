@@ -5,17 +5,17 @@ import { wrapDeg } from "../field/geom";
 import { addsLoop, INTAKE_MS, LOOK_TIMEOUT_MS, overBefore, posesOf, updateStep, findStep, validateProjectName, validateStepName } from "../model/project";
 import { resolveDeps } from "../model/deps";
 import { trips } from "../model/trips";
-import type { After, Pose, Project, Step, Waypoint } from "../model/types";
+import type { After, Branching, Pose, Project, Step, Waypoint } from "../model/types";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import { frameAt, poseAt, tripColor } from "./fieldGeom";
-import { plural, sideCondition } from "./labels";
+import { plural, sideCondition, sideName } from "./labels";
 import { fmtMm, fmtNum, fmtS, pathLength, type Range } from "./format";
-import { pickReason, sideLabels, startPose, swapKind, swapProblem } from "./branch";
+import { pickReason, startPose, swapKind, swapProblem } from "./branch";
 import { Icon } from "./Icon";
 import { NumField, TextField } from "./NumField";
 import type { Sel } from "./session";
-import { placeInTrip, shownSide, startOf, type Branching } from "./tree";
+import { placeInTrip, shownSide, startOf } from "./tree";
 import { Button, Disclosure, Seg } from "./ui";
 import { END_MS, useSession } from "./useSession";
 
@@ -216,7 +216,7 @@ function BranchFields({ step, project, sim, apply, showSide }: Edit & { step: Br
       <Sect title="Sides">
         <div className="sides">{card("a")}{card("b")}</div>
         {!reason && <p className="sec">The run doesn't get to this branch</p>}
-        {reason?.clash && <p className="why">Showing {sideLabels(step)[shown === "a" ? 0 : 1]}. {reason.clash}.</p>}
+        {reason?.clash && <p className="why">Showing {sideName(step, shown)}. {reason.clash}.</p>}
         {step.params.force && <Button className="wide" onClick={() => showSide(step, null)}>Follow the sim</Button>}
       </Sect>
     </>

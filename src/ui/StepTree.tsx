@@ -8,7 +8,7 @@ import { ghosted, ghostPaths, pickReason, sideLabels } from "./branch";
 import { tripColor } from "./fieldGeom";
 import { Icon, type IconName } from "./Icon";
 import { depLabel, plural, sideCondition, sideName, stepSummary } from "./labels";
-import { buildRows, fold, isBranch, landingTrip, moveTo, openKeys, sectionKey, stepBefore, stepList, type Row, type Spot, unfold } from "./tree";
+import { buildRows, fold, isBranch, landingTrip, moveTo, openKeys, sectionKey, sideAt, stepBefore, stepList, type Row, type Spot, unfold } from "./tree";
 import { Button, Key, Seg } from "./ui";
 import { useSession } from "./useSession";
 
@@ -65,7 +65,8 @@ export function StepTree() {
     if (!dir) return;
     e.preventDefault();
     const all = [...list.current!.querySelectorAll<HTMLElement>("[data-row], .gap")];
-    let i = all.indexOf(document.activeElement as HTMLElement) + dir;
+    const at = document.activeElement!;
+    let i = all.indexOf(at.closest(".fork")?.querySelector<HTMLElement>("[data-row]") ?? at as HTMLElement) + dir;
     while (all[i] && !all[i]!.dataset.row) i += dir;
     all[i]?.focus();
   };
@@ -165,7 +166,7 @@ export function StepTree() {
           <Fragment key={step.id}>
             <div className={`fork${on ? " now" : ""}${step.id === drag ? " lifted" : ""}`}>
               <Item id={step.id} className="" selected={on} title={[step.name, deps, `if ${sideCondition(step, side)}`].filter(Boolean).join(" · ")} onPress={() => pick(step, start)} onDragStart={onDragStart}>
-                <Icon name="branch" /><span className="lbl">{step.kind === "pickByHive" ? `If Cell ${step.params.cell} is` : "If robot is"}</span>
+                <Icon name="branch" /><span className="lbl"><span>{step.kind === "pickByHive" ? `If Cell ${step.params.cell} is` : "If robot is"}</span>{deps && <span className="sec">{deps}</span>}</span>
               </Item>
               <Seg label={`Side of ${step.name}`} value={side} options={[{ value: "a", label: a }, { value: "b", label: b }]} onChange={v => showSide(step, v)} />
             </div>
@@ -199,9 +200,8 @@ export function StepTree() {
 
   const { x, y, deg } = project.start;
   const last = stepBefore(project, addTarget), trip = useMemo(() => landingTrip(project, addTarget), [project, addTarget]);
-  const owner = addTarget.owner === null ? undefined : findStep(project, addTarget.owner)?.step;
-  const side = owner && isBranch(owner) ? `${sideName(owner, addTarget.branch!)} side` : null;
-  const hint = side && owner!.id === selId ? `Adds to the end of the ${side}`
+  const side = sideAt(project, addTarget);
+  const hint = side && addTarget.owner === selId ? `Adds to the end of the ${side}`
     : last ? `Adds after "${last.name}"${side ? `, ${side}` : trip ? ` in trip ${trip}` : ""}` : "Adds the first step";
 
   return (

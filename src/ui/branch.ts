@@ -1,39 +1,51 @@
 import { findStep, updateStep, validateStepName } from "../model/project";
-import type { Pose, Project, Step } from "../model/types";
-import { DEFAULT_INTAKE_POSE } from "../sim/build";
+import type { Branching, Pose, Project, Step } from "../model/types";
+import { flowerPoses } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import { frameAt, poseAt } from "./fieldGeom";
 import { sideName } from "./labels";
 import { validSel, type Sel } from "./session";
-import { isBranch, shownSide, startOf, type Branching } from "./tree";
+import { isBranch, shownSide, startOf } from "./tree";
 
 type Side = "a" | "b";
 
-export const otherSide = (side: Side): Side => side === "a" ? "b" : "a";
 export const sideLabels = (s: Branching): [string, string] => [sideName(s, "a"), sideName(s, "b")];
 
 // ---- paths the run may never drive
 
+interface Planned { id: string; pts: Pose[] }
+
 /** The planned path of each drive and flower in a list, each from where the one before it ends.
  *  ponytail: list order, not dependencies; follow resolveDeps if drives ever run out of order. */
-const chain = (p: Project, sim: SimResult, list: Step[], from: Pose): Pose[][] => list.reduce<Pose[][]>((out, s) => {
-  const at = out.at(-1)?.at(-1) ?? from;
+const chain = (p: Project, sim: SimResult, list: Step[], from: Pose): Planned[] => list.reduce<Planned[]>((out, s) => {
+  const at = endOf(out) ?? from;
   if (s.kind === "section") return [...out, ...chain(p, sim, s.children, at)];
   if (isBranch(s)) return [...out, ...chain(p, sim, s.branches[shownSide(s, sim)], at)];
-  const to = s.kind === "drive" ? s.params.waypoints : s.kind === "flower" ? [s.params.intakePose ?? DEFAULT_INTAKE_POSE[s.params.flower]] : [];
-  return to.length ? [...out, [at, ...to]] : out;
+  const to = s.kind === "drive" ? s.params.waypoints : s.kind === "flower" ? flowerPoses(p, s) : [];
+  return to.length ? [...out, { id: s.id, pts: [at, ...to] }] : out;
 }, []);
+const endOf = (paths: Planned[]) => paths.at(-1)?.pts.at(-1);
 
 /** Where the robot is when a step starts: as it ran, or else where the paths before it end. */
 export function startPose(p: Project, sim: SimResult, id: string): Pose {
   const t = startOf(sim, id);
   if (t !== null) return sim.driveStarts.get(id) ?? poseAt(sim, t);
   const { step, list, parent } = findStep(p, id)!, from = parent ? startPose(p, sim, parent.id) : p.start;
-  return chain(p, sim, list.slice(0, list.indexOf(step)), from).at(-1)?.at(-1) ?? from;
+  return endOf(chain(p, sim, list.slice(0, list.indexOf(step)), from)) ?? from;
 }
 
+const sidePaths = (p: Project, sim: SimResult, b: Branching, side: Side) => chain(p, sim, b.branches[side], startPose(p, sim, b.id));
+
 export const ghostPaths = (p: Project, sim: SimResult, branchId: string, side: Side): Pose[][] =>
-  chain(p, sim, (findStep(p, branchId)!.step as Branching).branches[side], startPose(p, sim, branchId));
+  sidePaths(p, sim, findStep(p, branchId)!.step as Branching, side).map(l => l.pts);
+
+/** The shown sides of the branches the run never reaches, which have no trails to show. */
+export function unrunPaths(p: Project, sim: SimResult): Planned[] {
+  const visit = (list: Step[]): Planned[] => list.flatMap(s =>
+    s.kind === "section" ? visit(s.children) : !isBranch(s) ? []
+    : sim.chosen.has(s.id) ? visit(s.branches[shownSide(s, sim)]) : sidePaths(p, sim, s, shownSide(s, sim)));
+  return visit(p.steps);
+}
 
 // ---- which side, and why
 
