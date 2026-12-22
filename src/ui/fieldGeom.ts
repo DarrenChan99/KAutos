@@ -74,11 +74,23 @@ export const robotState = (f: Frame): RobotState => ({
   arm: f.arm.toLowerCase() as RobotState["arm"],
 });
 
-/** Angle to the auto-resolved Cell, relative to the heading. */
-export function turretDeg(f: Frame, field: FieldParams): number {
-  const c = f.y > field.size / 2 ? field.cellA : field.cellB;
-  return wrapDeg(toDeg(Math.atan2(c.y - f.y, c.x - f.x)) - f.deg);
+/** The Cell the turret tracks: a running shoot step's own Cell, else the one for the robot's half, as World.resolveTarget("auto"). */
+export function aimCell(p: Project, sim: SimResult, f: Frame): "A" | "B" {
+  const auto = (y: number) => (y > p.field.size / 2 ? "A" : "B");
+  let cell: "A" | "B" = auto(f.y);
+  walk(p.steps, s => {
+    const span = s.kind === "shoot" ? sim.spans.get(s.id) : undefined;
+    if (s.kind !== "shoot" || !span || span.disabled || f.t < span.start) return;
+    if (span.end !== null && (f.t > span.end || (span.cut && f.t === span.end))) return;
+    // The sim resolves "auto" once, when the step starts. A step cut before its shot has no event to read that from.
+    const shot = sim.events.find(e => e.type === "shot" && e.stepId === s.id);
+    cell = shot?.cell ?? (s.params.target === "auto" ? auto(frameAt(sim, span.start).y) : s.params.target);
+  });
+  return cell;
 }
+
+/** Angle from the robot to `at`, relative to the heading. */
+export const turretDeg = (f: Frame, at: Vec): number => wrapDeg(toDeg(Math.atan2(at.y - f.y, at.x - f.x)) - f.deg);
 
 /** The driven trail of every drive and flower step that ran, in step order. */
 export function tripPaths(p: Project, sim: SimResult, tm: TripMap): { stepId: string; trip: number | null; pts: Vec[] }[] {

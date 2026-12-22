@@ -1,9 +1,9 @@
 import { DEFAULT_FIELD } from "../src/field/field";
-import { newProject } from "../src/model/project";
+import { newProject, updateStep } from "../src/model/project";
 import { trips } from "../src/model/trips";
 import { simulate, type Frame } from "../src/sim/simulate";
-import { axisTicks, ballsAt, chevrons, frameAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "../src/ui/fieldGeom";
-import { flowerTrip, tipOnce } from "./fixtures/projects";
+import { aimCell, axisTicks, ballsAt, chevrons, frameAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "../src/ui/fieldGeom";
+import { flowerTrip, shootOnly, tipOnce } from "./fixtures/projects";
 
 const v = (x: number, y: number) => ({ x, y });
 const frame = (f: Partial<Frame>): Frame => ({
@@ -54,13 +54,26 @@ describe("robot at a frame", () => {
   it("robotState maps the mechanisms", () => {
     expect(robotState(frame({ back: { down: true, running: true }, arm: "HOVER" }))).toEqual({ front: "up", back: "down", arm: "hover" });
   });
-  it("turretDeg aims at the auto Cell, relative to the heading", () => {
-    expect(turretDeg(frame({ x: 500, y: 2114.93, deg: 90 }), DEFAULT_FIELD)).toBeCloseTo(-90);
-    expect(turretDeg(frame({ x: 1456.92, y: 300 }), DEFAULT_FIELD)).toBeCloseTo(90); // far half: Cell B, straight down
+  it("turretDeg is relative to the heading", () => {
+    expect(turretDeg(frame({ x: 500, y: 2114.93, deg: 90 }), DEFAULT_FIELD.cellA)).toBeCloseTo(-90);
   });
 });
 
 describe("from the sim", () => {
+  it("aimCell follows a forced target while that shoot step runs, else the half the robot is on", () => {
+    const base = shootOnly(), id = base.steps[0]!.id;
+    const p = updateStep(base, id, s => ({ ...s, params: { target: "B" } }) as typeof s); // auto is A at the start pose
+    const sim = simulate(p), { start, end } = sim.spans.get(id)!;
+    const at = (t: number) => aimCell(p, sim, frameAt(sim, t));
+    expect([at(start), at((start + end!) / 2), at(end!), at(end! + 20)]).toEqual(["B", "B", "B", "A"]);
+    expect(sim.events.find(e => e.type === "shot")).toMatchObject({ t: end, cell: "B" });
+  });
+  it("aimCell keeps the auto Cell a shoot step started with, as the sim does", () => {
+    const base = shootOnly(), auto = updateStep(base, base.steps[0]!.id, s => ({ ...s, params: { target: "auto" } }) as typeof s);
+    const sim = simulate(auto), crossed = { ...frameAt(sim, 500), y: 300 }; // now on Cell B's half
+    expect(aimCell(auto, sim, crossed)).toBe("A");
+    expect(aimCell(auto, sim, { ...crossed, t: 20000 })).toBe("B");
+  });
   it("frameAt floors to a tick and clamps", () => {
     const sim = simulate(tipOnce());
     expect(frameAt(sim, 1234).t).toBe(1220);

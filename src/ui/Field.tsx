@@ -1,11 +1,11 @@
-import { memo, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import type { FieldParams } from "../field/field";
 import type { Rect, Vec } from "../field/geom";
 import { walk } from "../model/project";
 import { trips } from "../model/trips";
 import type { Project } from "../model/types";
 import type { SimResult } from "../sim/simulate";
-import { axisTicks, ballsAt, chevrons, frameAt, polyD, robotState, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
+import { aimCell, axisTicks, ballsAt, chevrons, frameAt, polyD, robotState, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
 import { Icon, type IconName } from "./Icon";
 import { Robot } from "./Robot";
 import { GRID_KEY, type Tool } from "./session";
@@ -26,7 +26,16 @@ const TOOLS: { tool: Tool; label: string; icon: IconName }[] = [
 ];
 const ZOOM_STEP = 1.25;
 
-/** The field in mm. `children` are extra SVG layers, above the paths and below the robot. */
+/** For `children` of Field: px per mm, and client coordinates to field mm. Changes only with the view or the pane's size. */
+interface FieldSpace { s: number; toField: (client: Vec) => Vec }
+const Space = createContext<FieldSpace | null>(null);
+export function useFieldSpace(): FieldSpace {
+  const space = useContext(Space);
+  if (!space) throw new Error("useFieldSpace outside Field");
+  return space;
+}
+
+/** The field in mm. `children` are extra SVG layers, above the paths and below the robot; they read `useFieldSpace`. */
 export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) {
   const { project, sim, sel, t, setTool } = useSession();
   const { field } = project;
@@ -50,6 +59,7 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const r = svg.current!.getBoundingClientRect(), at = { x: e.clientX, y: e.clientY };
+      if (r.width === 0 || r.height === 0) return; // no scale: the maths would give NaN
       const lines = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
       const factor = Math.exp(-e.deltaY * lines * (e.ctrlKey ? 0.01 : 0.002)); // a pinch arrives as ctrl + small deltas
       setView(v => zoomAt(v, clientToField(v, r, at), factor, fit));
@@ -59,6 +69,7 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
   }, [fit]);
 
   const s = box ? pxPerMm(view, box) : 0;
+  const space = useMemo<FieldSpace>(() => ({ s, toField: c => clientToField(view, svg.current!.getBoundingClientRect(), c) }), [s, view]);
   const zoomBy = (factor: number) => setView(v => zoomAt(v, { x: v.x + v.w / 2, y: v.y + v.h / 2 }, factor, fit));
   const toggleGrid = () => { setGrid(!grid); remember(GRID_KEY, grid ? "off" : "on"); };
 
@@ -68,11 +79,12 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
     drag.current = { x: e.clientX, y: e.clientY };
   };
   const onMove = (e: PointerEvent) => {
+    if (s === 0) return;
     const at = { x: e.clientX, y: e.clientY }, from = drag.current;
     if (from) {
       drag.current = at;
       setView(v => panBy(v, (from.x - at.x) / s, (from.y - at.y) / s));
-    } else setCursor(readout(clientToField(view, svg.current!.getBoundingClientRect(), at), field.size));
+    } else setCursor(readout(space.toField(at), field.size));
   };
 
   const tm = useMemo(() => trips(project), [project]);
@@ -87,16 +99,16 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
         <svg ref={svg} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} role="group" aria-label="Field">
           {s > 0 && <>
             <Mat field={field} s={s} grid={grid} />
-            <Cell at={field.cellA} name="A" up={f.up === "A"} n={f.count} s={s} />
-            <Cell at={field.cellB} name="B" up={f.up === "B"} n={f.count} s={s} />
+            <Cell at={field.cellA} name="A" up={f.up === "A"} n={f.count} of={project.robot.tipThreshold} s={s} />
+            <Cell at={field.cellB} name="B" up={f.up === "B"} n={f.count} of={project.robot.tipThreshold} s={s} />
             <Flowers project={project} tm={tm} selTrip={selTrip} s={s} />
             {ballsAt(sim, t, field).map(b => <circle key={b.x} cx={b.x} cy={b.y} r={field.ballDiameter / 2} style={{ fill: "var(--mark-fill)", stroke: "var(--text-3)", strokeWidth: 1 / s }} />)}
             <Label x={40} y={field.size - 100 - 6 / s} s={s}>Garden</Label>
             <g style={{ color: "var(--text-3)" }}><Robot ghost {...project.start} s={s} /></g>
             <Trips project={project} sim={sim} tm={tm} selTrip={selTrip} s={s} />
-            {children}
+            <Space value={space}>{children}</Space>
             <Park project={project} sim={sim} s={s} />
-            <Robot x={f.x} y={f.y} deg={f.deg} state={robotState(f)} turret={turretDeg(f, field)} s={s} />
+            <Robot x={f.x} y={f.y} deg={f.deg} state={robotState(f)} turret={turretDeg(f, aimCell(project, sim, f) === "A" ? field.cellA : field.cellB)} s={s} />
           </>}
         </svg>
       </div>
@@ -188,13 +200,13 @@ function CellShape({ at, color, fill }: { at: Vec; color: string; fill: string }
 }
 
 /** Up: full colour and a count. Down: faded and marked Down. A small Cell keeps only what fits. */
-function Cell({ at, name, up, n, s }: { at: Vec; name: "A" | "B"; up: boolean; n: number; s: number }) {
+function Cell({ at, name, up, n, of, s }: { at: Vec; name: "A" | "B"; up: boolean; n: number; of: number; s: number }) {
   const small = CELL.w * s < 64;
   return (
     <g textAnchor="middle" fontSize={13 / s}>
       <CellShape at={at} color={up ? OWN : `color-mix(in srgb, ${OWN} 35%, var(--cell-down))`} fill={up ? "var(--cell-up)" : "var(--cell-down)"} />
       <text x={at.x} y={at.y - CELL.h * 0.17 + 4.5 / s} fontWeight={500} style={{ fill: up ? "var(--text)" : "var(--text-2)" }}>
-        {up ? <>{!small && "Up "}<tspan style={{ fontFamily: "var(--mono)" }}>{n}/8</tspan></> : "Down"}
+        {up ? <>{!small && "Up "}<tspan style={{ fontFamily: "var(--mono)" }}>{n}/{of}</tspan></> : "Down"}
       </text>
       <text x={at.x} y={at.y + CELL.h * 0.31 + 4.5 / s} style={{ fill: "var(--text-2)" }}>{small ? name : `Cell ${name}`}</text>
     </g>
@@ -204,6 +216,7 @@ function Cell({ at, name, up, n, s }: { at: Vec; name: "A" | "B"; up: boolean; n
 /** Wall-mounted, facing in. A flower the selected trip visits takes the trip's colour. */
 function Flowers({ project, tm, selTrip, s }: Omit<Layer, "sim">) {
   const { flowers, flowerSize: w, size } = project.field;
+  const clear = project.robot.width / 2; // labels sit beside the robot that takes the flower, not under it
   const visited = new Set<number>();
   walk(project.steps, st => { if (st.kind === "flower" && tm.get(st.id) === selTrip) visited.add(st.params.flower); });
   return flowers.map(({ id, p }) => {
@@ -215,7 +228,7 @@ function Flowers({ project, tm, selTrip, s }: Omit<Layer, "sim">) {
             style={{ fill: "var(--flower-fill)", stroke: color, strokeWidth: (on ? 2 : 1.25) / s }} />
           <circle cy={w / 2} r={w * 0.22} style={{ fill: "var(--flower-core)" }} />
         </g>
-        {id <= 2 && <Label x={m.deg === 0 ? m.x + w / 2 + 8 / s : 8 / s} y={m.deg === 0 ? 18 / s : m.y + w / 2 + 18 / s} s={s} color={on ? color : undefined} strong={on}>Flower {id}</Label>}
+        {id <= 2 && <Label x={m.deg === 0 ? m.x + clear + 8 / s : 8 / s} y={m.deg === 0 ? 18 / s : m.y - clear - 8 / s} s={s} color={on ? color : undefined} strong={on}>Flower {id}</Label>}
       </g>
     );
   });
