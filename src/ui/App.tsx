@@ -4,6 +4,7 @@ import type { Project } from "../model/types";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
 import { Field } from "./Field";
 import { keyAction, openAuto, type KeyCmd } from "./session";
+import { Timeline } from "./Timeline.tsx"; // the extension tells it from timeline.ts on a case-insensitive disk
 import { TopBar } from "./TopBar";
 import { Toast } from "./ui";
 import { recall, remember, SessionProvider, store, useSession, type Boot } from "./useSession";
@@ -44,7 +45,7 @@ export function App() {
 }
 
 function Shell() {
-  const { sel, tool, setTool, t, setT, playing, setPlaying, undo, redo, toast, showToast } = useSession();
+  const { sel, tool, setTool, t, setT, togglePlay, undo, redo, toast, showToast } = useSession();
 
   // Space presses a button reached with Tab, but plays after a click on one. Read at focus time:
   // Chrome turns :focus-visible on for a clicked button as soon as any key goes down.
@@ -59,7 +60,7 @@ function Shell() {
 
   useEffect(() => {
     const run: Partial<Record<KeyCmd, () => void>> = {
-      play: () => setPlaying(!playing),
+      play: togglePlay,
       back100: () => setT(t - 100),
       fwd100: () => setT(t + 100),
       undo, redo,
@@ -89,7 +90,7 @@ function Shell() {
       <aside className="left" />
       <main>
         <div className="canvas"><Field tool={tool} /></div>
-        <div className="timeline" />
+        <Timeline />
       </main>
       <aside className="right" />
       <Toast msg={toast} onClose={() => showToast(null)} />

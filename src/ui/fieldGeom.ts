@@ -1,7 +1,7 @@
 import type { FieldParams } from "../field/field";
 import { toDeg, wrapDeg, type Vec } from "../field/geom";
 import { walk } from "../model/project";
-import type { Project } from "../model/types";
+import type { Pose, Project } from "../model/types";
 import type { Frame, SimResult } from "../sim/simulate";
 
 type TripMap = Map<string, number | null>;
@@ -60,6 +60,12 @@ export const axisTicks = (size: number): { at: number; label: string }[] =>
 
 export const frameAt = (sim: SimResult, t: number): Frame => sim.frames[Math.min(sim.frames.length - 1, Math.max(0, Math.floor(t / 20)))]!;
 
+/** The robot between two ticks, so it glides at any display rate. */
+export function poseAt(sim: SimResult, t: number): Pose {
+  const a = frameAt(sim, t), b = frameAt(sim, t + 20), k = Math.min(1, (t - a.t) / 20);
+  return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, deg: wrapDeg(a.deg + wrapDeg(b.deg - a.deg) * k) };
+}
+
 /** Garden balls not yet collected by `t`. */
 export function ballsAt(sim: SimResult, t: number, field: FieldParams): Vec[] {
   const gone = new Set(sim.events.filter(e => e.type === "collect" && e.t <= t).map(e => e.ballId));
@@ -90,7 +96,7 @@ export function aimCell(p: Project, sim: SimResult, f: Frame): "A" | "B" {
 }
 
 /** Angle from the robot to `at`, relative to the heading. */
-export const turretDeg = (f: Frame, at: Vec): number => wrapDeg(toDeg(Math.atan2(at.y - f.y, at.x - f.x)) - f.deg);
+export const turretDeg = (f: Pose, at: Vec): number => wrapDeg(toDeg(Math.atan2(at.y - f.y, at.x - f.x)) - f.deg);
 
 /** The driven trail of every drive and flower step that ran, in step order. */
 export function tripPaths(p: Project, sim: SimResult, tm: TripMap): { stepId: string; trip: number | null; pts: Vec[] }[] {

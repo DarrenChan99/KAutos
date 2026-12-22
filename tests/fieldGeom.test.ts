@@ -2,7 +2,7 @@ import { DEFAULT_FIELD } from "../src/field/field";
 import { newProject, updateStep } from "../src/model/project";
 import { trips } from "../src/model/trips";
 import { simulate, type Frame } from "../src/sim/simulate";
-import { aimCell, axisTicks, ballsAt, chevrons, frameAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "../src/ui/fieldGeom";
+import { aimCell, axisTicks, ballsAt, chevrons, frameAt, poseAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "../src/ui/fieldGeom";
 import { flowerTrip, shootOnly, tipOnce } from "./fixtures/projects";
 
 const v = (x: number, y: number) => ({ x, y });
@@ -96,4 +96,12 @@ describe("from the sim", () => {
     expect(marks.map(m => [m.trip, m.cell])).toEqual([[1, "A"], [2, "A"]]);
     expect(marks[0]!.at).toEqual({ x: p.start.x, y: p.start.y });
   });
+});
+
+it("poseAt moves between ticks and turns the short way", () => {
+  const frame = (t: number, x: number, deg: number) => ({ t, x, y: 0, deg });
+  const sim = { frames: [frame(0, 0, 170), frame(20, 10, -170)] } as unknown as ReturnType<typeof simulate>;
+  expect(poseAt(sim, 5)).toEqual({ x: 2.5, y: 0, deg: 175 });
+  expect(poseAt(sim, 15)).toEqual({ x: 7.5, y: 0, deg: -175 });
+  expect(poseAt(sim, 99)).toEqual({ x: 10, y: 0, deg: -170 });
 });

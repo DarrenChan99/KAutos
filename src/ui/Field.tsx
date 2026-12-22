@@ -5,7 +5,7 @@ import { walk } from "../model/project";
 import { trips } from "../model/trips";
 import type { Project } from "../model/types";
 import type { SimResult } from "../sim/simulate";
-import { aimCell, axisTicks, ballsAt, chevrons, frameAt, polyD, robotState, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
+import { aimCell, axisTicks, ballsAt, chevrons, frameAt, polyD, poseAt, robotState, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
 import { Icon, type IconName } from "./Icon";
 import { Robot } from "./Robot";
 import { GRID_KEY, type Tool } from "./session";
@@ -89,7 +89,7 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
 
   const tm = useMemo(() => trips(project), [project]);
   const selTrip = sel.kind === "step" || sel.kind === "waypoint" ? tm.get(sel.id) : undefined; // null is a trip here: the steps after the last shot
-  const f = frameAt(sim, t);
+  const f = frameAt(sim, t), at = poseAt(sim, t);
 
   return (
     <>
@@ -108,7 +108,7 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
             <Trips project={project} sim={sim} tm={tm} selTrip={selTrip} s={s} />
             <Space value={space}>{children}</Space>
             <Park project={project} sim={sim} s={s} />
-            <Robot x={f.x} y={f.y} deg={f.deg} state={robotState(f)} turret={turretDeg(f, aimCell(project, sim, f) === "A" ? field.cellA : field.cellB)} s={s} />
+            <Robot {...at} state={robotState(f)} turret={turretDeg(at, aimCell(project, sim, f) === "A" ? field.cellA : field.cellB)} s={s} />
           </>}
         </svg>
       </div>

@@ -4,6 +4,7 @@ import type { Project } from "../model/types";
 import { simulate } from "../sim/simulate";
 import { debounce, KEYS, saveAuto, type Store } from "../store/library";
 import { freshProject, openAuto, THEME_KEY, validSel, type Sel, type ThemePref, type Tool } from "./session";
+import { endT } from "./timeline";
 import type { ToastMsg } from "./ui";
 
 /** Looks localStorage up on every call: with storage blocked, merely naming it throws, and library.ts handles a throwing store. */
@@ -22,7 +23,7 @@ const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "
 /** What the app opens with. The optional parts come from dev fixture URLs. */
 export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; theme?: ThemePref }
 
-const END_MS = 30000;
+export const END_MS = 30000;
 
 function useSessionState(boot: Boot) {
   const [hist, setHist] = useState(() => new History(boot.project));
@@ -89,6 +90,13 @@ function useSessionState(boot: Boot) {
   const simmed = useDeferredValue(project);
   const sim = useMemo(() => simulate(simmed), [simmed]);
 
+  /** Playing again from the end starts over. An empty auto has nothing to play. */
+  const togglePlay = () => {
+    const end = endT(sim);
+    if (!playing && t >= end) setTime(0);
+    setPlaying(!playing && end > 0);
+  };
+
   // ---- theme
   const [theme, setPref] = useState<ThemePref>(() => boot.theme ?? readTheme());
   useLayoutEffect(() => {
@@ -105,7 +113,7 @@ function useSessionState(boot: Boot) {
     project, sim, apply, undo: () => step("undo"), redo: () => step("redo"),
     canUndo: hist.canUndo || dragging, canRedo: hist.canRedo && !dragging,
     sel: validSel(project, rawSel), select,
-    t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, setPlaying,
+    t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, setPlaying, togglePlay,
     save, openId, newAuto, libraryVersion,
     startConfirmed, confirmStart: () => setStartConfirmed(true),
     theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },
