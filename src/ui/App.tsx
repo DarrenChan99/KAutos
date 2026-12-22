@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { findStep, removeStep, setPoints, walk } from "../model/project";
 import type { Project } from "../model/types";
-import type { Cause } from "../sim/outcomes";
+import { optsOf, type Cause } from "../sim/outcomes";
+import { simulate } from "../sim/simulate";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
 import { Field } from "./Field";
 import { Inspector } from "./Inspector";
@@ -52,8 +53,10 @@ async function bootFixture(name: string): Promise<Boot> {
   walk(boot.project.steps, s => {
     if (s.name === params.get("select")) boot.sel = params.has("point") ? { kind: "waypoint", id: s.id, index: Number(params.get("point")) - 1 } : { kind: "step", id: s.id };
     if (s.name === missName && Number(misses) > 0) cause.push({ kind: "miss", stepId: s.id, balls: Number(misses) });
-    if (s.name === params.get("blind")) cause.push({ kind: "blind", stepId: s.id });
   });
+  const sim = simulate(boot.project, optsOf(cause));
+  for (const c of cause) if (c.kind === "miss") c.balls = Math.min(c.balls, sim.launches.filter(l => l.stepId === c.stepId).length); // more than it has: all of them
+  walk(boot.project.steps, s => { const look = s.name === params.get("blind") && sim.picks.get(s.id)?.look; if (look) cause.push({ kind: "blind", stepId: s.id, look }); });
   if (cause.length) boot.test = cause;
   return boot;
 }

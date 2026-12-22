@@ -20,8 +20,8 @@ export class World {
   balls: Ball[];
   flowerBalls: Record<1 | 2 | 3 | 4, number> = { 1: 4, 2: 4, 3: 4, 4: 4 };
   hive: { up: "A" | "B"; count: number; tips: number } = { up: "A", count: 0, tips: 0 };
-  /** The robot's own answer for the up Cell. The exported OpMode starts by assuming A; only a look changes it here. */
-  known: { up: "A" | "B"; why: "reading" | "oldReading" | "noReading" } = { up: "A", why: "noReading" };
+  /** The robot's own answer for the up Cell. The exported OpMode starts by assuming A; only a look changes it here. `look`: the one that did. */
+  known: { up: "A" | "B"; why: "reading" | "oldReading" | "noReading"; look?: string } = { up: "A", why: "noReading" };
   events: SimEvent[] = [];
   launches: Launch[] = [];
   private flying: Launch[] = [];
@@ -102,7 +102,7 @@ export class World {
     const { cellA, cellB } = this.p.field, to = cell === "A" ? cellA : cellB;
     const far = Math.hypot(to.x - this.pose.x, to.y - this.pose.y) > this.p.robot.hiveLookMaxMm, misread = o.misread && far && this.hive.up === cell;
     const up = misread ? other(cell) : this.hive.up;
-    if (o.sees) this.known = { up, why: "reading" };
+    if (o.sees) this.known = { up, why: "reading", look: stepId };
     else if (this.known.why === "reading") this.known.why = "oldReading";
     this.events.push({ t, stepId, type: "look", cell, ...(o.sees && { up, ...(far && { far }), ...(misread && { misread }) }) });
   }

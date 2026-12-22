@@ -10,13 +10,13 @@ import { other, type World } from "./world";
 export interface SimOptions {
   force?: Record<string, "a" | "b">; // branch id → side
   misses?: Record<string, number>;   // shoot id → how many of its balls miss, the last ones first
-  blind?: string[];                  // HIVE branch ids where the camera saw nothing
+  blind?: string[];                  // look ids where the camera sees nothing
   misread?: string[];                // look ids that read a Cell that is up as down, where they are too far away to tell
-  assume?: Record<string, "a" | "b">; // branch id → side it is made to take: a HIVE branch by turning the HIVE before its look
+  assume?: Record<string, { side: "a" | "b"; look?: string }>; // branch id → side it is made to take: a HIVE branch by turning the HIVE before this look
 }
 
-/** `actual` is the Cell really up when the branch chose. "oldReading": the last look saw nothing, so an earlier one decided. */
-export interface HivePick { side: "a" | "b"; why: "reading" | "oldReading" | "noReading" | "forced"; actual: "A" | "B" }
+/** `actual` is the Cell really up when the branch chose; `look` is what the robot's answer came from. "oldReading": the last look saw nothing, so an earlier one decided. */
+export interface HivePick { side: "a" | "b"; why: "reading" | "oldReading" | "noReading" | "forced"; actual: "A" | "B"; look?: string }
 
 /** How long a ball is in the air. A display assumption, not measured; a short feed shortens it. */
 const SHOT_FLIGHT_MS = 500;
@@ -110,9 +110,9 @@ export interface Built {
 export function build(p: Project, world: World, { force = {}, misses = {}, blind = [], misread = [], assume = {} }: SimOptions = {}): Built {
   const { robot, field } = p;
   const actions: SimAction[] = [], picks: PickAction[] = [];
-  const hivePicks = new Map<string, HivePick>(), looks = looksBefore(p.steps), unseen = new Set(blind.flatMap(id => looks.get(id) ?? []));
+  const hivePicks = new Map<string, HivePick>();
   const turned = new Map<string, "A" | "B">(); // look id → the Cell an assumption puts up before it
-  walk(p.steps, s => { const side = assume[s.id]; if (side && s.kind === "pickByHive") looks.get(s.id)!.forEach(id => turned.set(id, side === "a" ? s.params.cell : other(s.params.cell))); });
+  walk(p.steps, s => { const to = assume[s.id]; if (to?.look && s.kind === "pickByHive") turned.set(to.look, to.side === "a" ? s.params.cell : other(s.params.cell)); });
   const driveStarts = new Map<string, Pose>(), trails = new Map<string, Vec[]>(), timedOut = new Set<string>();
   let intakeId = "";
   const reg = <T extends SimAction>(a: T): T => { actions.push(a); return a; };
@@ -226,7 +226,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
       case "flower": return reg(new Seq(s.id, flower(s)));
       case "wait": return reg(new WaitSim(s.id, s.params.ms));
       case "look": {
-        const { cell, timeoutMs = LOOK_TIMEOUT_MS } = s.params, sees = !unseen.has(s.id) && robot.hiveLookMs <= timeoutMs;
+        const { cell, timeoutMs = LOOK_TIMEOUT_MS } = s.params, sees = !blind.includes(s.id) && robot.hiveLookMs <= timeoutMs;
         return reg(new Seq(s.id, [
           wait(sees ? robot.hiveLookMs : timeoutMs),
           ctx => {
@@ -260,9 +260,9 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
       case "pickBySide": {
         const pick = reg(new PickAction(s.id, () => {
           const forced = force[s.id] ?? s.params.force;
-          if (s.kind === "pickBySide") return forced ?? assume[s.id] ?? (world.pose.y < field.size / 2 ? "a" : "b");
-          const { up, why } = world.known, side = forced ?? (up === s.params.cell ? "a" : "b");
-          hivePicks.set(s.id, { side, why: forced ? "forced" : why === "reading" && blind.includes(s.id) ? "oldReading" : why, actual: world.hive.up });
+          if (s.kind === "pickBySide") return forced ?? assume[s.id]?.side ?? (world.pose.y < field.size / 2 ? "a" : "b");
+          const { up, why, look } = world.known, side = forced ?? (up === s.params.cell ? "a" : "b");
+          hivePicks.set(s.id, { side, why: forced ? "forced" : why, actual: world.hive.up, ...(look && { look }) });
           return side;
         },
           new SimSet(`${s.id}:a`, buildList(s.branches.a, null)), new SimSet(`${s.id}:b`, buildList(s.branches.b, null))));

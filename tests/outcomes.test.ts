@@ -2,7 +2,9 @@ import { findStep, insertStep, newProject, newStep, removeStep, updateStep, walk
 import type { Branching, Project, Step, StepKind } from "../src/model/types";
 import { holds, LIMIT, neverRuns, optsOf, outcomes, picksWithoutLook, withMiss, type Cause, type Outcome } from "../src/sim/outcomes";
 import { simulate } from "../src/sim/simulate";
+import { against } from "../src/ui/branch";
 import { causeText, outcomeTitle } from "../src/ui/labels";
+import { randomAuto, reachable, seeded, way } from "./fixtures/brute";
 import { branchAfterTip, nested, shootOnly } from "./fixtures/projects";
 
 type Side = "a" | "b" | null;
@@ -19,18 +21,23 @@ const robot = (p: Project, v: Partial<Project["robot"]>): Project => ({ ...p, ro
 const clear = (p: Project) => robot(p, { hiveLookMaxMm: 5000 });
 
 const say = (p: Project, cause: Cause[]) => cause.map(c => c.kind === "asPlanned" ? "plan" : `${c.kind} ${findStep(p, c.stepId)!.step.name}${c.kind === "miss" ? ` ${c.balls}` : c.kind === "assumed" ? ` ${c.side}` : ""}`).join(" + ");
-const sides = (o: Outcome) => o.picks.map(k => k.side).join("");
+/** The sides taken, with a "!" where the robot is wrong about the HIVE. */
+const sides = (p: Project, o: Outcome) => o.picks.map(k => k.side + (against(p, o.sim, findStep(p, k.stepId)!.step as Branching) && o.sim.picks.has(k.stepId) ? "!" : "")).join("");
 /** What gives each row: the sides it takes, its cause, and any others. */
-const table = (p: Project) => Object.fromEntries(outcomes(p).map(o => [sides(o), [o.cause, ...o.also].map(c => say(p, c))]));
+const table = (p: Project) => Object.fromEntries(outcomes(p).map(o => [sides(p, o), [o.cause, ...o.also].map(c => say(p, c))]));
 
 /** 4 + 4 balls, a look, a branch: twice over. */
 const twice = () => { let p = branchAfterTip(), pick: string; [p] = add(p, "look"); [p, pick] = add(p, "pickByHive"); [p] = add(p, "wait", undefined, pick, "a"); return p; };
 /** A look and a branch before anything is shot. */
 const early = () => { let p = newProject("Early"); [p] = add(p, "look"); [p] = add(p, "pickByHive"); return p; };
 
+/** Steps in a row, with every shot at Cell A. */
+const line = (...kinds: StepKind[]) => kinds.reduce((p, kind) => add(p, kind, s => { if (kind === "shoot") s.params.target = "A"; })[0], newProject("Line"));
+const SEEDS = [78, 295, 808, 1847, 253, 318, 602, 1263];
+
 describe("outcomes", () => {
   it("4 + 4 balls, a look and a branch: as planned, or one miss, or a camera that sees nothing", () => {
-    expect(table(clear(branchAfterTip()))).toEqual({ b: ["plan"], a: ["miss shoot2 1", "miss shoot1 1", "blind pickByHive1"] });
+    expect(table(clear(branchAfterTip()))).toEqual({ b: ["plan"], a: ["miss shoot2 1", "miss shoot1 1"], "a!": ["blind pickByHive1"] });
   });
   it("the miss leaves the HIVE as it was and runs the Up side", () => {
     const p = branchAfterTip(), miss = outcomes(p)[1]!;
@@ -38,24 +45,25 @@ describe("outcomes", () => {
     expect([miss.sim.spans.has(id(p, "upWait")), miss.sim.spans.has(id(p, "downWait"))]).toEqual([true, false]);
   });
   it("a look from too far away can hide the miss", () => {
-    const p = branchAfterTip(), [plan, miss] = outcomes(p);
-    expect(plan!.also.map(c => say(p, c))).toEqual(["miss shoot2 1 + misread look1"]);
-    expect(miss!.also).toHaveLength(2);
-    expect(table(robot(early(), { hiveLookMaxMm: 200 }))).toEqual({ a: ["plan"], b: ["misread look1"] });
+    expect(table(branchAfterTip())).toEqual({ b: ["plan"], a: ["miss shoot2 1", "miss shoot1 1"], "a!": ["blind pickByHive1"], "b!": ["miss shoot2 1 + misread look1"] });
+    expect(table(robot(early(), { hiveLookMaxMm: 200 }))).toEqual({ a: ["plan"], "b!": ["misread look1"], b: ["assumed pickByHive1 b"] });
   });
   it("two branches in a row, each with its look", () => {
-    expect(table(clear(twice()))).toEqual({ bb: ["plan"], aa: ["miss shoot2 1", "miss shoot1 1", "blind pickByHive1 + blind pickByHive2"], ab: ["blind pickByHive1"], ba: ["assumed pickByHive2 a"] });
+    expect(table(clear(twice()))).toEqual({
+      bb: ["plan"], aa: ["miss shoot2 1", "miss shoot1 1"], "a!b": ["blind pickByHive1"], "a!a!": ["blind pickByHive1 + blind pickByHive2"],
+      ba: ["assumed pickByHive2 a"], ab: ["miss shoot2 1 + assumed pickByHive2 b"], "a!a": ["blind pickByHive1 + assumed pickByHive2 a"],
+    });
   });
   it("branches that share a look can't disagree", () => {
     let p = clear(branchAfterTip());
     [p] = add(p, "pickByHive");
-    expect(Object.keys(table(p))).toEqual(["bb", "aa"]);
+    expect(Object.keys(table(p))).toEqual(["bb", "aa", "a!a!"]);
   });
   it("a nested branch counts only where the run gets to it", () => {
     let p = clear(branchAfterTip());
     [p] = add(p, "pickBySide", undefined, id(p, "pickByHive1"), "a");
     const got = table(p);
-    expect(Object.keys(got).sort()).toEqual(["aa", "ab", "b"]);
+    expect(Object.keys(got).sort()).toEqual(["a!a", "a!b", "aa", "ab", "b"]);
     expect(got.aa).toEqual(["miss shoot2 1 + assumed pickBySide1 a"]); // the robot is at high y
   });
   it("needs misses in several shots when one shot's aren't enough, from the last one back", () => {
@@ -69,16 +77,65 @@ describe("outcomes", () => {
 
     const p = clear(early()), pick = id(p, "pickByHive1"), [, down] = outcomes(p);
     expect(table(p)).toEqual({ a: ["plan"], b: ["assumed pickByHive1 b"] });
-    expect(down!.sim.picks.get(pick)).toEqual({ side: "b", why: "reading", actual: "B" });
+    expect(down!.sim.picks.get(pick)).toEqual({ side: "b", why: "reading", actual: "B", look: id(p, "look1") });
     expect(down!.sim.frames.at(-1)!.up).toBe("B");
   });
-  it("never assumes what the robot can't see: with no look it only ever takes one side", () => {
+  it("never assumes what the robot can't see: with no look it only ever takes one side, right or wrong", () => {
     const p = branchAfterTip();
-    expect(table(removeStep(p, id(p, "look1")))).toEqual({ a: ["plan"] });
+    expect(table(removeStep(p, id(p, "look1")))).toEqual({ "a!": ["plan"], a: ["miss shoot2 1", "miss shoot1 1"] });
   });
   it("a side chosen for viewing changes nothing", () => {
     const p = branchAfterTip(), forced = params(p, "pickByHive1", { force: "a" });
     expect(table(forced)).toEqual(table(p));
+  });
+  it("a look read wrong is a real cause even when the HIVE turns after it and the robot ends up right", () => {
+    expect(table(robot(line("look", "shoot", "flower", "pickByHive", "look"), { tipThreshold: 2, hiveLookMaxMm: 200 })).b).toEqual(["misread look1"]);
+  });
+  it("lists no misses that do nothing: a shot after the look can't change what it saw", () => {
+    const p = robot(clear(line("shoot", "flower", "shoot", "look", "flower", "shoot", "pickByHive")), { tipThreshold: 2 });
+    expect(table(p).a).toEqual(["miss shoot2 4 + miss shoot1 3"]);
+  });
+  it("or a shot before it that was wasted anyway", () => {
+    let p = robot(clear(line("shoot", "flower", "shoot", "flower", "shoot", "look", "pickByHive")), { tipThreshold: 3, capacity: 3 });
+    p = params(p, "shoot3", { target: "B" }); // one ball: flower1 has run out
+    expect(table(p).a).toEqual(["miss shoot2 3 + miss shoot1 1"]);
+  });
+  it("shows the cause with the fewest parts, whichever was found first", () => {
+    let p = robot(clear(line("shoot", "flower", "shoot", "look", "flower", "shoot", "pickByHive")), { tipThreshold: 4 });
+    p = params(p, "flower2", { flower: 2 }); // a flower with balls left
+    expect(table(p)["a!"]).toEqual(["blind pickByHive1", "miss shoot2 4 + miss shoot1 1"]); // shoot3 tips it after the look
+    // What follows from the longer one still counts: a blind look can't also be misread.
+    expect(table(p).a).toEqual(["miss shoot2 4 + miss shoot1 1 + miss shoot3 4"]);
+    expect(table(robot(p, { hiveLookMaxMm: 200 }))["b!"]).toEqual(["miss shoot2 4 + miss shoot1 1 + miss shoot3 4 + misread look1"]);
+  });
+  it("assumes no more than it has to: a row first found by two assumptions takes a cause with one", () => {
+    const p = randomAuto(seeded(210)), causes = outcomes(p).map(o => say(p, o.cause)); // look1, 4 + 4 balls, pickBySide1 { | look2, 4 balls, pickByHive1 }, tips at 8
+    expect(causes).toContain("assumed pickBySide1 b + miss shoot2 1 + miss shoot3 4");
+  });
+  it("what goes wrong at one branch leaves the look before an earlier one alone", () => {
+    let p = clear(line("look", "pickByHive"));
+    const pick = id(p, "pickByHive1");
+    let side: string, inner: string;
+    [p, side] = add(p, "pickBySide", undefined, pick, "a");
+    [p] = add(p, "look", undefined, side, "b");
+    [p, inner] = add(p, "pickByHive", undefined, pick, "a");
+    [p] = add(p, "wait", undefined, inner, "b");
+    expect(table(p)).toEqual({ aba: ["plan"], abb: ["assumed pickByHive2 b"], aaa: ["assumed pickBySide1 a"], b: ["assumed pickByHive1 b"] });
+    expect(neverRuns(p, outcomes(p))).toEqual([]);
+  });
+  it("finds every way that misses and up to two bad looks can lead, each by the fewest of them", () => {
+    let ways = 0;
+    for (const seed of SEEDS) {
+      const p = randomAuto(seeded(seed)), rows = new Map(outcomes(p).map(o => [way(o.sim), o.cause]));
+      for (const [key, least] of reachable(p)) {
+        const cause = rows.get(key);
+        expect(cause, `seed ${seed}: no row for ${key}`).toBeDefined();
+        expect(say(p, cause!), `seed ${seed}`).not.toContain("assumed");
+        expect(cause!.filter(c => c.kind !== "asPlanned").length, `seed ${seed}: ${say(p, cause!)}`).toBeLessThanOrEqual(least);
+        ways++;
+      }
+    }
+    expect(ways).toBeGreaterThan(30);
   });
   it("stops at the limit", () => {
     let p = newProject("Many");
@@ -91,7 +148,7 @@ describe("outcomes", () => {
     const p = make(), before = structuredClone(p), list = outcomes(p);
     for (const o of list) for (const cause of [o.cause, ...o.also]) {
       const sim = simulate(p, optsOf(cause));
-      expect(Object.fromEntries(sim.chosen)).toEqual(Object.fromEntries(o.picks.map(k => [k.stepId, k.side])));
+      expect(way(sim)).toBe(way(o.sim));
       expect(holds(p, sim, cause)).toBe(true);
     }
     for (const o of list) expect(o.opts).toEqual(optsOf(o.cause));
@@ -115,12 +172,12 @@ describe("a cause being tested", () => {
     expect(still(removeStep(p, id(p, "intake1")), miss(1))).toBe(false); // nothing left to shoot
   });
   it("a blind camera needs a look, and a misread one that is too far from a Cell that is up", () => {
-    const blind: Cause[] = [{ kind: "blind", stepId: id(p, "pickByHive1") }], look = id(p, "look1"), far: Cause[] = [...miss(1), { kind: "misread", stepId: look }];
+    const blind: Cause[] = [{ kind: "blind", stepId: id(p, "pickByHive1"), look: id(p, "look1") }], look = id(p, "look1"), far: Cause[] = [...miss(1), { kind: "misread", stepId: look }];
     expect([still(p, blind), still(removeStep(p, look), blind)]).toEqual([true, false]);
     expect([still(p, far), still(clear(p), far), still(p, far.slice(1))]).toEqual([true, false, false]);
   });
   it("an assumption needs its branch to go that way", () => {
-    const q = clear(early()), pick = id(q, "pickByHive1"), down: Cause[] = [{ kind: "assumed", stepId: pick, side: "b" }];
+    const q = clear(early()), pick = id(q, "pickByHive1"), down: Cause[] = [{ kind: "assumed", stepId: pick, side: "b", look: id(q, "look1") }];
     expect([still(q, down), still(removeStep(q, id(q, "look1")), down)]).toEqual([true, false]);
   });
 });
@@ -149,7 +206,11 @@ it("the words for each cause", () => {
   const p = twice(), at = (name: string) => id(p, name), miss: Cause = { kind: "miss", stepId: at("shoot2"), balls: 1 };
   expect(outcomes(p).slice(0, 2).map(o => outcomeTitle(p, o))).toEqual(["As planned", "shoot2 misses 1 ball, Cell A stays up"]);
   expect(causeText(p, [miss, { kind: "misread", stepId: at("look1") }])).toBe("shoot2 misses 1 ball, and look1 is too far away and reads Cell A as down");
-  expect(causeText(branchAfterTip(), [{ kind: "blind", stepId: "x" }])).toBe("Camera can't see the HIVE");
-  expect(causeText(p, [miss, { kind: "blind", stepId: at("pickByHive2") }])).toBe("shoot2 misses 1 ball, and the camera can't see the HIVE before pickByHive2");
+  expect(causeText(branchAfterTip(), [{ kind: "blind", stepId: "x", look: "y" }])).toBe("Camera can't see the HIVE");
+  expect(causeText(p, [miss, { kind: "blind", stepId: at("pickByHive2"), look: at("look2") }])).toBe("shoot2 misses 1 ball, and the camera can't see the HIVE before pickByHive2");
+  expect(causeText(p, [miss, { kind: "misread", stepId: at("look1") }, { kind: "blind", stepId: at("pickByHive2"), look: at("look2") }]))
+    .toBe("shoot2 misses 1 ball, look1 is too far away and reads Cell A as down, and the camera can't see the HIVE before pickByHive2");
+  const unseen = (look: string): Cause => ({ kind: "blind", stepId: at("pickByHive2"), look });
+  expect(causeText(p, [unseen(at("look2")), unseen(at("look1"))])).toBe("Camera can't see the HIVE before pickByHive2");
   expect(causeText(p, [{ kind: "assumed", stepId: at("pickByHive1"), side: "b" }])).toBe("Assuming Cell A is down at pickByHive1");
 });

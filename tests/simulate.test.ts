@@ -216,7 +216,7 @@ describe("shots, ball by ball", () => {
   it.each([0, 20])("a look right after a %i ms feed sees the tip", ms => {
     const p = branchAfterTip(), q = updateStep(p, idOf(p, "shoot2"), s => ({ ...s, params: { target: "A", shootTimeMs: ms } }) as typeof s);
     const r = simulate({ ...q, robot: { ...q.robot, hiveLookMs: 0 } });
-    expect(r.picks.get(idOf(p, "pickByHive1"))).toEqual({ side: "b", why: "reading", actual: "B" });
+    expect(r.picks.get(idOf(p, "pickByHive1"))).toMatchObject({ side: "b", why: "reading", actual: "B" });
   });
 
   it("a cut shot that fired gets its totals once, when its last ball is down", () => {
@@ -252,11 +252,11 @@ describe("looking at the HIVE", () => {
     const p = branchAfterTip(), r = simulate(p), span = r.spans.get(idOf(p, "look1"))!;
     expect(span.end! - span.start).toBe(p.robot.hiveLookMs);
     expect(r.events.find(e => e.type === "look")).toMatchObject({ t: span.end, cell: "A", up: "B" });
-    expect(r.picks.get(pickOf(p))).toEqual({ side: "b", why: "reading", actual: "B" });
+    expect(r.picks.get(pickOf(p))).toMatchObject({ side: "b", why: "reading", actual: "B" });
   });
   it("a miss, then a look, picks the other branch", () => {
     const p = branchAfterTip(), r = simulate(p, { misses: { [idOf(p, "shoot2")]: 1 } });
-    expect(r.picks.get(pickOf(p))).toEqual({ side: "a", why: "reading", actual: "A" });
+    expect(r.picks.get(pickOf(p))).toMatchObject({ side: "a", why: "reading", actual: "A" });
     expect(r.spans.has(idOf(p, "upWait"))).toBe(true);
   });
   it("without a look the branch picks up, even after a tip", () => {
@@ -268,18 +268,18 @@ describe("looking at the HIVE", () => {
     expect(simulate(q).picks.get(pickOf(p))).toMatchObject({ side: "b", why: "noReading" });
   });
   it("blind: the look runs out its timeout and the branch picks up", () => {
-    const p = branchAfterTip(), r = simulate(p, { blind: [pickOf(p)] }), span = r.spans.get(idOf(p, "look1"))!;
+    const p = branchAfterTip(), r = simulate(p, { blind: [idOf(p, "look1")] }), span = r.spans.get(idOf(p, "look1"))!;
     expect(span.end! - span.start).toBe(2000);
     expect(r.events.find(e => e.type === "look")!.up).toBeUndefined();
     expect(r.picks.get(pickOf(p))).toEqual({ side: "a", why: "noReading", actual: "B" });
   });
-  it("blind takes away only the look before that branch", () => {
+  it("blind takes away only that look", () => {
     let p = branchAfterTip();
     const pick = { ...newStep(p, "pickByHive") }, look = newStep(p, "look");
     p = insertStep(insertStep(p, null, null, 99, look), null, null, 99, pick);
-    const r = simulate(p, { blind: [pick.id] });
+    const r = simulate(p, { blind: [look.id] });
     expect(r.picks.get(pickOf(p))!.why).toBe("reading");
-    expect(r.picks.get(pick.id)).toMatchObject({ side: "b", why: "oldReading" }); // the robot keeps its earlier answer
+    expect(r.picks.get(pick.id)).toEqual({ side: "b", why: "oldReading", actual: "B", look: idOf(p, "look1") }); // the robot keeps its earlier answer
   });
   it("a look that times out leaves an older reading, and says so", () => {
     let p = branchAfterTip();
@@ -291,12 +291,12 @@ describe("looking at the HIVE", () => {
     const p = branchAfterTip(), look = idOf(p, "look1"), miss = { misses: { [idOf(p, "shoot2")]: 1 } }, near = { ...p, robot: { ...p.robot, hiveLookMaxMm: 5000 } };
     const r = simulate(p, { ...miss, misread: [look] });
     expect(r.events.find(e => e.type === "look")).toMatchObject({ cell: "A", up: "B", far: true, misread: true });
-    expect(r.picks.get(pickOf(p))).toEqual({ side: "b", why: "reading", actual: "A" });
+    expect(r.picks.get(pickOf(p))).toEqual({ side: "b", why: "reading", actual: "A", look });
     expect(simulate(p, { misread: [look] }).events).toEqual(simulate(p).events); // A is down, and reads as down
     expect(simulate(near, { ...miss, misread: [look] }).picks.get(pickOf(p))!.side).toBe("a");
   });
   it("forced sides say so", () => {
     const p = branchAfterTip();
-    expect(simulate(p, { force: { [pickOf(p)]: "a" } }).picks.get(pickOf(p))).toEqual({ side: "a", why: "forced", actual: "B" });
+    expect(simulate(p, { force: { [pickOf(p)]: "a" } }).picks.get(pickOf(p))).toMatchObject({ side: "a", why: "forced", actual: "B" });
   });
 });

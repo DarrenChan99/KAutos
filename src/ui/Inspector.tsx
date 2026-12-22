@@ -7,7 +7,7 @@ import { neighbours, resolveDeps } from "../model/deps";
 import { withCause, withMiss, without, PLAN, type Cause } from "../sim/outcomes";
 import { trips } from "../model/trips";
 import type { After, Branching, Pose, Project, Step, Waypoint } from "../model/types";
-import { DEFAULT_INTAKE_POSE, looksBefore } from "../sim/build";
+import { DEFAULT_INTAKE_POSE } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import { frameAt, poseAt, tripColor } from "./fieldGeom";
 import { plural, sideCondition, sideName } from "./labels";
@@ -211,7 +211,7 @@ function KindFields({ step, ...edit }: Edit & { step: Step }) {
 function BranchFields({ step, project, sim, apply, showSide, test, startTest }: Edit & { step: Branching }) {
   const { kind } = step, shown = shownSide(step, sim), reason = pickReason(project, sim, step), span = sim.spans.get(step.id);
   const off = swapProblem(project, step, kind === "pickByHive" ? "pickBySide" : "pickByHive");
-  const blind = !!test?.some(c => c.kind === "blind" && c.stepId === step.id), looks = looksBefore(project.steps).get(step.id) ?? [];
+  const blind = !!test?.some(c => c.kind === "blind" && c.stepId === step.id), look = sim.picks.get(step.id)?.look;
   const card = (side: "a" | "b") => {
     const on = side === shown, ran = reason && side === sim.chosen.get(step.id), is = sideCondition(step, side);
     return (
@@ -238,9 +238,9 @@ function BranchFields({ step, project, sim, apply, showSide, test, startTest }: 
         {reason?.clash && <p className="why">Showing {sideName(step, shown)}. {reason.clash}.</p>}
         {step.params.force && <Button className="wide" onClick={() => showSide(step, null)}>Follow the sim</Button>}
       </Sect>
-      {looks.length > 0 && reason && (
+      {(blind || look) && reason && (
         <Sect title="Test">
-          <label className="check"><input type="checkbox" checked={blind} onChange={() => startTest(blind ? without(test!, "blind", step.id) : withCause(test ?? PLAN, { kind: "blind", stepId: step.id }))} /><span className="lbl">Camera can't see</span></label>
+          <label className="check"><input type="checkbox" checked={blind} onChange={() => startTest(blind ? without(test!, "blind", step.id) : withCause(test ?? PLAN, { kind: "blind", stepId: step.id, look: look! }))} /><span className="lbl">Camera can't see</span></label>
         </Sect>
       )}
     </>

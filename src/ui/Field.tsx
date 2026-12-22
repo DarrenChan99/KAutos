@@ -1,14 +1,14 @@
 import { createContext, Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import type { FieldParams } from "../field/field";
 import type { Rect, Vec } from "../field/geom";
-import { walk } from "../model/project";
+import { otherSide, walk } from "../model/project";
 import { trips } from "../model/trips";
 import type { Pose, Project } from "../model/types";
 import type { SimResult } from "../sim/simulate";
 import { aimCell, axisTicks, ballsAt, CELL, cellEdge, cellLift, chevrons, frameAt, launchAt, looksAt, otherRoutes, polyD, poseAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
 import { ghosted, ghostPaths, focusBranch, unrunPaths } from "./branch";
 import { Icon, type IconName } from "./Icon";
-import { otherSide, sideName } from "./labels";
+import { sideName } from "./labels";
 import { Robot } from "./Robot";
 import { GRID_KEY, type Tool } from "./session";
 import { shownSide } from "./tree";

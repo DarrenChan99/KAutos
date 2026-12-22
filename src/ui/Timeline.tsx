@@ -137,7 +137,7 @@ function Joins({ project, sim, id }: { project: Project; sim: SimResult; id: str
     return (
       <g key={i}>
         <line x1={x(Math.min(a, at))} x2={x(Math.max(b, at))} y1={y} y2={y} />
-        {[a, b].map(t => <line key={t} x1={x(t)} x2={x(t)} y1={y - 2} y2={y + 2} />)}
+        {[a, b].map((t, end) => <line key={end} x1={x(t)} x2={x(t)} y1={y - 2} y2={y + 2} />)}
         {y !== base && <line x1={x(at)} x2={x(at)} y1={y} y2={base} />}
       </g>
     );

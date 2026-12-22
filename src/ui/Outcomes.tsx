@@ -3,6 +3,7 @@ import { isBranch, walk } from "../model/project";
 import type { Branching, Project } from "../model/types";
 import { LIMIT, sameCause, type Cause, type Outcome } from "../sim/outcomes";
 import { endT } from "./blocks";
+import { against } from "./branch";
 import { fmtS } from "./format";
 import { Icon } from "./Icon";
 import { causeText, outcomeTitle, plural, sideName } from "./labels";
@@ -11,20 +12,21 @@ import { useSession } from "./useSession";
 
 /** Every way the auto can go. Pressing one runs it everywhere. */
 export function Outcomes() {
-  const { outcomes, fresh, shown, startTest, playAll } = useSession();
+  const { outcomes, fresh, failed, retry, shown, startTest, playAll } = useSession();
   const list = outcomes?.list ?? [], alone = list.length === 1 && list[0]!.picks.length === 0;
   // Kept as one element, so playing doesn't redraw it. The names are from the auto these were worked out for.
   const rows = useMemo(() => outcomes?.list.map(o => <Row key={o.key} project={outcomes.auto} o={o} shown={shown} onShow={startTest} />), [outcomes, shown]);
   return (
     <>
-      <div className={fresh ? "outcomes" : "outcomes stale"} role="group" aria-label="Outcomes" aria-busy={!fresh}>
+      <div className={fresh ? "outcomes" : "outcomes stale"} role="group" aria-label="Outcomes" aria-busy={!fresh && !failed}>
         {rows}
         {alone && <p className="empty-note">This auto has no branches, so there is only one way it can go. Add a branch on the HIVE to see what a missed shot changes.</p>}
         {list.length >= LIMIT && <p className="empty-note">Showing the first {LIMIT}. There may be more.</p>}
       </div>
       <div className="addbar">
-        <Button className="lg" disabled={!fresh || list.length < 2} onClick={playAll}><Icon name="play" />Play all</Button>
-        <div className="hint" role="status">{!fresh ? "Updating…" : list.length < 2 ? "Nothing else to play" : `Plays all ${list.length}, one after another`}</div>
+        {failed ? <Button className="lg" onClick={retry}>Try again</Button>
+          : <Button className="lg" disabled={!fresh || list.length < 2} onClick={playAll}><Icon name="play" />Play all</Button>}
+        <div className="hint" role="status">{failed ? "Couldn't work out the outcomes" : !fresh ? "Updating…" : list.length < 2 ? "Nothing else to play" : `Plays all ${list.length}, one after another`}</div>
       </div>
     </>
   );
@@ -40,8 +42,8 @@ function Row({ project, o, shown, onShow }: { project: Project; o: Outcome; show
       <button type="button" className="main" aria-pressed={main} onClick={() => onShow(o.cause)}>
         <span className="what">{outcomeTitle(project, o)}</span>
         {o.picks.map(({ stepId, side }) => {
-          const s = steps.get(stepId)!, pick = o.sim.picks.get(stepId), wrong = pick && s.kind === "pickByHive" && (pick.actual === s.params.cell) !== (side === "a");
-          return <span key={stepId} className="took"><span className="name">{s.name}</span><span>{sideName(s, side)}</span>{wrong && s.kind === "pickByHive" && <span className="bad-ink">but Cell {s.params.cell} is {side === "a" ? "down" : "up"}</span>}</span>;
+          const s = steps.get(stepId)!, really = against(project, o.sim, s);
+          return <span key={stepId} className="took"><span className="name">{s.name}</span><span>{sideName(s, side)}</span>{really && <span className="bad-ink">but {really}</span>}</span>;
         })}
         <span className="sum">{cut ? "Cut off" : "Ends"} at {fmtS(endT(o.sim))} · {plural(o.sim.score.total, "point")}</span>
       </button>

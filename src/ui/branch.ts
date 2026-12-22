@@ -4,7 +4,7 @@ import { flowerPoses } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import type { SimEvent } from "../sim/world";
 import { frameAt, poseAt } from "./fieldGeom";
-import { sideName } from "./labels";
+import { sideCondition, sideName } from "./labels";
 import { validSel, type Sel } from "./session";
 import { shownSide, startOf } from "./tree";
 
@@ -49,6 +49,14 @@ export function unrunPaths(p: Project, sim: SimResult): Planned[] {
 }
 
 // ---- which side, and why
+
+/** What was really so where a branch took its side, in words. Null where that agrees with the side. */
+export function against(p: Project, sim: SimResult, s: Branching): string | null {
+  const side = sim.chosen.get(s.id), t = startOf(sim, s.id), pick = sim.picks.get(s.id);
+  if (!side || t === null || (s.kind === "pickByHive" && !pick)) return null;
+  const really = (s.kind === "pickByHive" ? pick!.actual === s.params.cell : poseAt(sim, t).y < p.field.size / 2) ? "a" : "b";
+  return really === side ? null : sideCondition(s, really).replace(/^robot/, "the robot");
+}
 
 /** Why the run took its side of a branch, and what is really so when that is the other way. Null if it never got there. */
 export function pickReason(p: Project, sim: SimResult, s: Branching): { why: string; clash: string | null } | null {

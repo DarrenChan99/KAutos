@@ -2,7 +2,7 @@ import { findStep, insertStep, isBranch, moveStep, newProject, newStep, removeSt
 import type { Branching, Project, Step, StepKind } from "../src/model/types";
 import type { SimOptions } from "../src/sim/build";
 import { simulate } from "../src/sim/simulate";
-import { chooseSide, focusBranch, ghosted, ghostPaths, pickReason, sideLabels, startPose, swapKind, swapProblem, unrunPaths, visibleSel } from "../src/ui/branch";
+import { against, chooseSide, focusBranch, ghosted, ghostPaths, pickReason, sideLabels, startPose, swapKind, swapProblem, unrunPaths, visibleSel } from "../src/ui/branch";
 import { frameAt } from "../src/ui/fieldGeom";
 import { branchAfterTip, nested } from "./fixtures/projects";
 
@@ -120,9 +120,10 @@ describe("pickReason", () => {
     expect(untipped(force(p, pick, "b"))).toEqual({ why: "Chosen by you", clash: "In this run Cell A is still up" });
   });
   it("a camera that saw nothing leaves the robot with what it assumed, or an older look", () => {
-    expect(of(p, { blind: [pick] })).toEqual({ why: "No look saw the HIVE, so the robot assumes Cell A is up", clash: "In this run Cell A is down by then" });
+    const look1 = p.steps.find(s => s.kind === "look")!.id;
+    expect(of(p, { blind: [look1] })).toEqual({ why: "No look saw the HIVE, so the robot assumes Cell A is up", clash: "In this run Cell A is down by then" });
     const again = insertStep(p, null, null, 1, { ...newStep(p, "look"), name: "early" });
-    expect(of(again, { blind: [pick] })).toEqual({ why: "The last look saw nothing, so an earlier one decides", clash: "In this run Cell A is down by then" });
+    expect(of(again, { blind: [look1] })).toEqual({ why: "The last look saw nothing, so an earlier one decides", clash: "In this run Cell A is down by then" });
   });
   it("with no look, a branch on Cell B goes by the assumption that A is up", () => {
     const q = removeStep(p, p.steps.find(s => s.kind === "look")!.id);
@@ -132,10 +133,17 @@ describe("pickReason", () => {
     const look1 = p.steps.find(s => s.kind === "look")!.id;
     expect(untipped(p, { misread: [look1] })).toEqual({ why: "look1 is too far away and reads Cell A as down", clash: "In this run Cell A is still up" });
   });
+  it("against says what was really so where the run went the other way", () => {
+    const look1 = p.steps.find(s => s.kind === "look")!.id, [q, id] = add(newProject("T"), "pickBySide");
+    expect(against(p, simulate(p), branch(p, pick))).toBeNull();
+    expect(against(p, simulate(p, { blind: [look1] }), branch(p, pick))).toBe("Cell A is down");
+    expect(against(q, simulate(q), branch(q, id))).toBeNull();
+    expect(against(q, simulate(q, { assume: { [id]: { side: "a" } } }), branch(q, id))).toBe("the robot is at high y");
+  });
   it("a side branch goes by where the robot is", () => {
     const [q, id] = add(newProject("T"), "pickBySide"), side = (r: Project) => pickReason(r, simulate(r), branch(r, id));
     expect(side(q)).toEqual({ why: `The robot is at y ${Math.round(q.start.y)} mm`, clash: null });
-    expect(pickReason(q, simulate(q, { assume: { [id]: "a" } }), branch(q, id))).toEqual({ why: "Assumed for this test", clash: "In this run the robot is at high y" });
+    expect(pickReason(q, simulate(q, { assume: { [id]: { side: "a" } } }), branch(q, id))).toEqual({ why: "Assumed for this test", clash: "In this run the robot is at high y" });
     expect(side(force(q, id, "a"))).toEqual({ why: "Chosen by you", clash: "In this run the robot is at high y" });
   });
   it("has nothing to say about a branch the run never reaches", () => {

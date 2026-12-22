@@ -33,6 +33,8 @@ export function newProject(name = "NewAuto"): Project {
 
 export const isBranch = (s: Step): s is Branching => s.kind === "pickByHive" || s.kind === "pickBySide";
 
+export const otherSide = (side: "a" | "b"): "a" | "b" => side === "a" ? "b" : "a";
+
 /** A stored auto made fit for this version, with any default pose that is newer than it. */
 export function repair(p: Project): Project {
   const q = { ...clone(p), ...settingsFrom(p) };

@@ -1,8 +1,8 @@
-import { findStep, insertStep, isBranch, moveStep, newStep } from "../model/project";
+import { findStep, insertStep, isBranch, moveStep, newStep, otherSide } from "../model/project";
 import { trips } from "../model/trips";
 import type { Branching, Project, Step } from "../model/types";
 import type { SimResult } from "../sim/simulate";
-import { otherSide, sideName, tripLabel } from "./labels";
+import { sideName, tripLabel } from "./labels";
 import type { Sel } from "./session";
 
 type Side = "a" | "b";

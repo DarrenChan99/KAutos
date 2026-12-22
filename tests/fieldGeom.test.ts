@@ -141,7 +141,7 @@ it("looksAt has a line while the camera looks and the answer when it ends", () =
   const p = branchAfterTip(), sim = simulate(p), id = p.steps[4]!.id, { start, end } = sim.spans.get(id)!;
   const at = (t: number) => looksAt(p, sim, t).map(l => [l.cell, l.word]);
   expect([start - 20, start, end!, end! + SETTLE_MS].map(at)).toEqual([[], [["A", null]], [["A", "Down"]], []]);
-  expect(looksAt(p, simulate(p, { blind: [p.steps[5]!.id] }), start + 2000)[0]!.word).toBe("Not seen");
+  expect(looksAt(p, simulate(p, { blind: [id] }), start + 2000)[0]!.word).toBe("Not seen");
 });
 
 it("poseAt moves between ticks and turns the short way", () => {
