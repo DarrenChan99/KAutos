@@ -3,7 +3,7 @@ import { newProject, validateProjectName } from "../model/project";
 import { settingsFrom, type Settings } from "../model/settings";
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-export const KEYS = { autos: "kautos.v1.autos", poses: "kautos.v1.poses", defaults: "kautos.v1.defaults", open: "kautos.v1.open" };
+export const KEYS = { autos: "kautos.v1.autos", poses: "kautos.v1.poses", defaults: "kautos.v1.defaults", open: "kautos.v1.open", corrupt: "kautos.v1.corrupt", dismissed: "kautos.v1.dismissed" }; // corrupt: the keys of backups to tell about; dismissed: the ids of unreadable autos not to
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isPose = (v: unknown) => isObj(v) && ["x", "y", "deg"].every(k => Number.isFinite(v[k]));
@@ -43,28 +43,68 @@ export function loadAuto(st: Store, id: string): Project | null {
   return isProject(p) ? p : null;
 }
 
-/** What is stored for an auto, as text. When nothing stored can be read, all of it, with no name. Null when there is nothing. */
-export function storedText(st: Store, id: string | null): { name: string | null; text: string } | null {
+/** Stored text that isn't an auto: one entry's, or with no name everything that was stored. */
+export interface Unreadable { name: string | null; text: string; id?: string }
+
+/** What is stored for an auto, as text. When nothing stored can be read, all of it. Null when there is nothing. */
+export function storedText(st: Store, id: string | null): Unreadable | null {
   const { map, bad } = read(st), v = id === null ? undefined : map[id];
   if (bad !== null) return { name: null, text: bad };
-  return v === undefined ? null : { name: isObj(v) && typeof v.name === "string" ? v.name : "Untitled", text: JSON.stringify(v) };
+  return v === undefined ? null : { id: id!, name: isObj(v) && typeof v.name === "string" ? v.name : "Untitled", text: JSON.stringify(v) };
 }
 
-export function saveAuto(st: Store, p: Project): { ok: true } | { ok: false; reason: string } {
+function strings(st: Store, key: string): string[] {
+  try { const v: unknown = JSON.parse(st.getItem(key) ?? "[]"); return Array.isArray(v) ? v.filter(x => typeof x === "string") : []; } catch { return []; }
+}
+
+/** The first thing stored that can't be read and wasn't dismissed. */
+export function unreadable(st: Store): Unreadable | null {
+  const { map, bad, failed } = read(st);
+  if (failed) return null;
+  if (bad !== null) return { name: null, text: bad };
+  for (const key of strings(st, KEYS.corrupt)) { const text = st.getItem(key); if (text !== null) return { name: null, text }; }
+  const dismissed = strings(st, KEYS.dismissed), id = Object.keys(map).find(k => !isProject(map[k]) && !dismissed.includes(k));
+  return id === undefined ? null : storedText(st, id);
+}
+
+/** Stops telling about it. The data itself stays. */
+export function dismiss(st: Store, { id, text }: Pick<Unreadable, "id" | "text">): void {
+  try {
+    if (id !== undefined) st.setItem(KEYS.dismissed, JSON.stringify([...new Set([...strings(st, KEYS.dismissed), id])]));
+    else st.setItem(KEYS.corrupt, JSON.stringify(strings(st, KEYS.corrupt).filter(key => st.getItem(key) !== text)));
+  } catch { /* it is told again next time */ }
+}
+
+/** Copies text that a save is about to replace to a key of its own, and lists that key. Returns what undoes both; throws with nothing changed. */
+function backUp(st: Store, text: string): () => void {
+  const listed = st.getItem(KEYS.corrupt);
+  let n = Date.now();
+  while (st.getItem(`${KEYS.autos}.corrupt.${n}`) !== null) n++;
+  const key = `${KEYS.autos}.corrupt.${n}`;
+  const undo = () => { if (listed === null) st.removeItem(KEYS.corrupt); else st.setItem(KEYS.corrupt, listed); st.removeItem(key); };
+  st.setItem(key, text);
+  try { st.setItem(KEYS.corrupt, JSON.stringify([...strings(st, KEYS.corrupt), key])); } catch (e) { undo(); throw e; }
+  return undo;
+}
+
+/** `rename`: another name is what it takes. */
+export function saveAuto(st: Store, p: Project): { ok: true } | { ok: false; reason: string; rename?: true } {
   const badName = validateProjectName(p.name);
-  if (badName) return { ok: false, reason: badName };
+  if (badName) return { ok: false, reason: badName, rename: true };
   const { map, bad, failed } = read(st);
   if (failed) return { ok: false, reason: UNREADABLE };
-  if (projects(map).some(q => q.name === p.name && q.id !== p.id)) return { ok: false, reason: `"${p.name}" is already used` };
-  if (bad !== null) {
-    // keep the unreadable text recoverable before this save replaces it
-    try { st.setItem(`${KEYS.autos}.corrupt.${Date.now()}`, bad); }
-    catch (e) { return { ok: false, reason: `Saved autos are unreadable and could not be backed up (${why(e)}); nothing was written` }; }
+  if (projects(map).some(q => q.name === p.name && q.id !== p.id)) return { ok: false, reason: `"${p.name}" is already used`, rename: true };
+  const old = map[p.id], lost = bad ?? (old === undefined || isProject(old) ? null : JSON.stringify(old)), was = st.getItem(KEYS.autos);
+  let undo = () => {};
+  if (lost !== null) {
+    try { undo = backUp(st, lost); }
+    catch (e) { return { ok: false, reason: `Couldn't back up the unreadable autos (${why(e).replace(/\.$/, "")})` }; }
   }
   try {
     st.setItem(KEYS.autos, JSON.stringify({ ...map, [p.id]: { ...p, updatedAt: Date.now() } }));
     return { ok: true };
   } catch (e) {
+    try { if (st.getItem(KEYS.autos) === was) undo(); } catch { /* one backup too many */ } // each try would leave another
     return { ok: false, reason: `Could not save: ${why(e)}` };
   }
 }

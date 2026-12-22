@@ -1,5 +1,5 @@
 import { freshProject, keyAction, openAuto, sameAuto, validSel, type Sel } from "../src/ui/session";
-import { KEYS, saveAuto, type Store } from "../src/store/library";
+import { dismiss, KEYS, listAutos, saveAuto, type Store } from "../src/store/library";
 import { INTAKE_MS, newProject, updateStep } from "../src/model/project";
 import { tipOnce } from "./fixtures/projects";
 
@@ -99,6 +99,85 @@ describe("openAuto", () => {
     saveAuto(st, p);
     expect(openAuto(st, p.id)).toMatchObject({ project: { id: p.id }, error: null });
     expect(openAuto(st, "gone")).toMatchObject({ project: { name: "NewAuto", steps: [] }, error: null });
+  });
+});
+
+describe("what can't be read stays stored and in reach", () => {
+  const half = { name: "Half", steps: [] }, HALF = JSON.stringify(half);
+  /** `full`: which writes the browser refuses. */
+  const make = (autos: string) => {
+    const m = new Map([[KEYS.autos, autos]]), box = { full: (_: string) => false };
+    const st: Store = { getItem: k => m.get(k) ?? null, setItem: (k, v) => { if (box.full(k)) throw new Error("quota"); m.set(k, v); }, removeItem: k => { m.delete(k); } };
+    const kept = (text: string) => [...m.values()].some(v => v.includes(text));
+    return { m, st, box, kept, backups: () => [...m.keys()].filter(k => k.includes(".corrupt.")) };
+  };
+  const p = newProject("Good"), other = newProject("Other");
+
+  it("the whole store: after a save, a reload and opening another auto, until it is dismissed", () => {
+    const { st, kept, backups } = make("{oops");
+    expect(saveAuto(st, p).ok && saveAuto(st, other).ok).toBe(true);
+    expect(backups()).toHaveLength(1);
+    for (const id of [p.id, other.id, null]) expect(openAuto(st, id).error).toMatchObject({ title: "Couldn't read the saved autos", text: "{oops" });
+    expect(openAuto(st, p.id)).toMatchObject({ opened: true, project: { id: p.id } });
+    dismiss(st, openAuto(st, p.id).error!);
+    expect(openAuto(st, p.id).error).toBeNull();
+    expect(kept("{oops")).toBe(true);
+  });
+  it("two corruptions, even at the same moment, are both kept and shown one after the other", () => {
+    vi.useFakeTimers();
+    const { m, st, kept, backups } = make("{first");
+    saveAuto(st, p); m.set(KEYS.autos, "{second"); saveAuto(st, p);
+    vi.useRealTimers();
+    expect(backups()).toHaveLength(2);
+    const seen = [1, 2].map(() => { const e = openAuto(st, p.id).error!; dismiss(st, e); return e.text; });
+    expect(seen.sort()).toEqual(["{first", "{second"]);
+    expect(openAuto(st, p.id).error).toBeNull();
+    expect(kept("{first") && kept("{second")).toBe(true);
+  });
+  it("one auto among good ones: while they open and save, until it is dismissed", () => {
+    const { st, kept } = make(JSON.stringify({ x: half, [p.id]: p }));
+    const r = openAuto(st, p.id);
+    expect(r).toMatchObject({ opened: true, project: { id: p.id }, error: { title: "Couldn't open \"Half\"", text: HALF } });
+    saveAuto(st, r.project);
+    expect(openAuto(st, p.id).error!.text).toBe(HALF);
+    dismiss(st, r.error!);
+    expect(openAuto(st, p.id).error).toBeNull();
+    expect(openAuto(st, "x")).toMatchObject({ opened: false, error: { text: HALF } }); // asked for
+    saveAuto(st, other);
+    expect(kept(HALF)).toBe(true);
+  });
+  it("an entry that is saved over is backed up first", () => {
+    const { st, kept } = make(JSON.stringify({ [p.id]: half }));
+    expect(saveAuto(st, p).ok).toBe(true);
+    expect(kept(HALF)).toBe(true);
+    expect(openAuto(st, p.id)).toMatchObject({ opened: true, error: { text: HALF } });
+  });
+  it.each([["the backup", ".corrupt."], ["the pointer to it", KEYS.corrupt], ["the main write", KEYS.autos]])("no room for %s: nothing changes however often it tries", (_, at) => {
+    const { m, st, box, kept, backups } = make("{oops"), before = [...m];
+    box.full = k => at.startsWith(".") ? k.includes(at) : k === at;
+    for (let i = 0; i < 3; i++) expect(saveAuto(st, p).ok).toBe(false);
+    expect([...m]).toEqual(before);
+    expect(openAuto(st, null).error!.text).toBe("{oops");
+    box.full = () => false;
+    expect(saveAuto(st, p).ok).toBe(true);
+    expect(backups()).toHaveLength(1);
+    expect(openAuto(st, p.id).error!.text).toBe("{oops");
+    expect(kept("{oops")).toBe(true);
+  });
+  it("a failed main write leaves an earlier backup and the way to it alone", () => {
+    const { m, st, box } = make("{first");
+    saveAuto(st, p); m.set(KEYS.autos, "{second");
+    const before = [...m];
+    box.full = k => k === KEYS.autos;
+    saveAuto(st, p);
+    expect([...m]).toEqual(before);
+  });
+  it("dismissed before the first save, it is still backed up", () => {
+    const { st, kept } = make("{oops");
+    dismiss(st, openAuto(st, null).error!);
+    saveAuto(st, p);
+    expect(kept("{oops")).toBe(true);
+    expect(listAutos(st)).toHaveLength(1);
   });
 });
 

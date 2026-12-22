@@ -4,10 +4,10 @@ import { addLook, findStep, insertStep, newStepsAt } from "../model/project";
 import type { Branching, Project, StepKind } from "../model/types";
 import { holds, optsOf, PLAN, unforced, type Cause } from "../sim/outcomes";
 import { simulate } from "../sim/simulate";
-import { debounce, KEYS, saveAuto, type Store } from "../store/library";
+import { debounce, dismiss, KEYS, saveAuto, type Store } from "../store/library";
 import { chooseSide, visibleSel } from "./branch";
 import { causeText } from "./labels";
-import { problems as allProblems, runProblems, safeExport, stillShown, survey, type Problem } from "./problems";
+import { othersNow, problems as allProblems, runProblems, safeExport, survey, type Problem } from "./problems";
 import { freshProject, openAuto, sameAuto, THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
 import { testing, type Found, type TestAction, type Testing } from "./testing";
@@ -97,9 +97,9 @@ function useSessionState(boot: Boot) {
   const plan = useMemo(() => planned ? sim : simulate(real), [planned, planned ? sim : null, real]);
   const exp = useMemo(() => safeExport(run.auto, plan), [run.auto, plan]);
   const problems = useMemo(() => {
-    const others = !outcomes ? [] : outcomes.auto === run.auto ? outcomes.problems : stillShown(outcomes.problems, real, [PLAN, ...(run.test ? [run.test] : [])]);
+    const others = othersNow(outcomes, run.auto, failedOn === run.auto, real, [PLAN, ...(run.test ? [run.test] : [])]);
     return allProblems(real, plan, exp, run.test ? [...others, ...runProblems(run.project, sim, run.test)] : others);
-  }, [outcomes, run, real, plan, exp, sim]);
+  }, [outcomes, failedOn, run, real, plan, exp, sim]);
 
   const sel = useMemo(() => visibleSel(project, sim, rawSel), [project, sim, rawSel]);
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
@@ -107,14 +107,14 @@ function useSessionState(boot: Boot) {
   if (tool === "draw" && !onDrive) setToolOnly("select"); // drawing belongs to the selected drive
 
   // ---- storage
-  const [save, setSave] = useState<"saved" | "saving" | { error: string }>("saved");
+  const [save, setSave] = useState<"saved" | "saving" | { error: string; rename?: true }>("saved");
   const [libraryVersion, setLibraryVersion] = useState(0);
   const failed = useRef(false);
   const [autosave] = useState(() => debounce((p: Project) => {
     const r = saveAuto(store, p);
     failed.current = !r.ok;
     if (r.ok) remember(KEYS.open, p.id);
-    setSave(r.ok ? "saved" : { error: r.reason });
+    setSave(r.ok ? "saved" : { error: r.reason, rename: r.rename });
     setLibraryVersion(v => v + 1);
   }, 500));
   useEffect(() => {
@@ -172,9 +172,9 @@ function useSessionState(boot: Boot) {
   };
   const openId = (id: string) => {
     if (!settled()) return;
-    const { project: next, error } = openAuto(store, id);
-    if (error === null) replace(next);
-    setOpenError(error);
+    const { project: next, opened, error } = openAuto(store, id);
+    if (opened) replace(next);
+    setOpenError(was => error ?? was);
   };
   const newAuto = () => { if (settled()) replace(freshProject(store)); };
 
@@ -262,7 +262,7 @@ function useSessionState(boot: Boot) {
     sel, select, adding, setAdding, addTarget, addAt, ghostAt, addStep, showSide,
     t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, togglePlay, played,
     tab, setTab, test, shown: test ?? (isForced ? null : PLAN), startTest, tour, playAll, outcomes, fresh, failed: failedOn === auto, retry: () => setFailedOn(null),
-    exp, problems, showProblem, lookBefore, openError, dismissOpenError: () => setOpenError(null),
+    exp, problems, showProblem, lookBefore, openError, dismissOpenError: () => { dismiss(store, openError!); setOpenError(null); },
     auto, save, openId, newAuto, libraryVersion,
     startConfirmed, confirmStart: () => setStartConfirmed(true),
     theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },

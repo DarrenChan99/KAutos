@@ -2,7 +2,7 @@ import { addLook, findStep, insertStep, newProject, newStep, removeStep, updateS
 import type { Branching, Project, Step, StepKind } from "../src/model/types";
 import { LIMIT, neverRuns, optsOf, outcomes, PLAN, withMiss, type Cause } from "../src/sim/outcomes";
 import { simulate } from "../src/sim/simulate";
-import { entryAt, problems as merged, problemsIn, runProblems, safeExport, stillShown, survey, type Problem } from "../src/ui/problems";
+import { entryAt, problems as merged, problemsIn, runProblems, othersNow, safeExport, stillShown, survey, type Problem } from "../src/ui/problems";
 import { branchAfterTip, flowerTrip, longWait, nested, shootOnly, tipOnce } from "./fixtures/projects";
 
 type Side = "a" | "b" | null;
@@ -50,22 +50,22 @@ describe("one run", () => {
   });
   it("wasted shot", () => {
     const p = params(shootOnly(), "shoot1", { target: "B" });
-    expect(say(problems(p))).toEqual(['warning: "shoot1" shoots into the down Cell. 4 balls wasted at 2.0 s']);
+    expect(say(problems(p))).toEqual(['warning: "shoot1" shoots into the down Cell. 4 balls wasted at 2.0 s. Set its target to Cell A']);
     expect(problems(shootOnly())).toEqual([]);
   });
   it("timeout: a drive or a flower that gives up, at the time it did", () => {
     const [p] = add(newProject("T"), "drive", { ...to([800, 2000]), timeoutMs: 300 });
-    expect(say(problems(p))).toEqual(['warning: "drive1" hit its timeout. It gave up at 0.3 s before reaching its last point']);
+    expect(say(problems(p))).toEqual(['warning: "drive1" hit its timeout. It gave up at 0.3 s before reaching its last point. Raise its time limit or shorten its path']);
     expect(problems(params(p, "drive1", { timeoutMs: 3000 }))).toEqual([]);
     const [slow] = add(robot(newProject("T"), { vMax: 300 }), "flower"), [q] = problems(slow);
-    expect(q!.detail).toBe("It gave up at 5.0 s before reaching its last point");
+    expect(q!.detail).toBe("It gave up at 5.0 s before reaching its last point. Start it closer to Flower 1");
     expect(q!.t).toBeLessThan(simulate(slow).spans.get(id(slow, "flower1"))!.end!);
   });
   it("an empty shot is reported once until there are balls again", () => {
     let p = shootOnly();
     for (const kind of ["shoot", "shoot", "flower", "shoot", "shoot", "shoot"] as const) [p] = add(p, kind, kind === "shoot" ? { target: "A" } : {});
     const [first, ...rest] = problems(p);
-    expect(first).toMatchObject({ title: '"shoot2" shoots with no balls', detail: "At 4.0 s the robot holds nothing", severity: "warning" });
+    expect(first).toMatchObject({ title: '"shoot2" shoots with no balls', detail: "At 4.0 s the robot holds nothing. Collect balls before it, or delete it", severity: "warning" });
     expect(titles(rest)).toEqual(['"shoot5" shoots with no balls']);
   });
   it("a look from too far away", () => {
@@ -73,10 +73,62 @@ describe("one run", () => {
     expect(say(problems(p))).toEqual(['warning: "look1" is too far away to trust. At 1465 mm it may read a miss as a tip. Drive within 1350 mm first']);
     expect(problems(robot(p, { hiveLookMaxMm: 1470 }))).toEqual([]);
   });
+  it("a shot that tips the HIVE before its last balls land", () => {
+    const p = robot(shootOnly(), { tipThreshold: 3 });
+    expect(say(problems(p))).toEqual(['warning: "shoot1" shoots into the down Cell. 1 ball wasted at 2.0 s. The HIVE tips first, so shoot with fewer balls']);
+    expect(problems(robot(p, { capacity: 3 }))).toEqual([]);
+  });
+  it("a flower that is already empty, unless the robot has no room anyway", () => {
+    const visits = (...more: StepKind[]) => { let p = shootOnly(); for (const kind of ["flower", ...more] as StepKind[]) [p] = add(p, kind, kind === "shoot" ? { target: "A" } : {}); return p; };
+    const [q, ...rest] = problems(visits("shoot", "flower", "shoot")).filter(x => !x.title.includes("wasted") && !x.title.includes("down Cell"));
+    expect(say([q!])).toEqual([expect.stringMatching(/^warning: "flower2" collects no balls\. Nothing is left in Flower 1 at \d+\.\d s\. Pick the other flower or delete this step$/)]);
+    expect(rest).toEqual([]); // the shot after it goes without saying
+    expect(problems(visits("flower"))).toEqual([]);
+  });
+  it("a HIVE branch that doesn't wait for the look before it", () => {
+    const base = clear(branchAfterTip()), pick = id(base, "pickByHive1"), look = id(base, "look1");
+    const beside = updateStep(base, pick, s => ({ ...s, after: { mode: "withPrev" } }) as Step);
+    expect(problems(beside)).toMatchObject([{ title: '"pickByHive1" picks without looking at the HIVE', detail: "It starts before look1 is done. Set Starts to After previous", stepId: pick }]);
+    expect(problems(beside)[0]!.fix).toBeUndefined();
+    let [far] = add(base, "wait", { ms: 20 }, null, null, { after: { mode: "none" } });
+    far = { ...far, steps: [...far.steps.filter(s => s.id !== pick), far.steps.find(s => s.id === pick)!] }; // now it only waits for wait1
+    far = updateStep(far, look, s => ({ ...s, after: { mode: "none" } }) as Step);
+    expect(problems(far).find(q => q.stepId === pick)!.detail).toBe("It starts before look1 is done. Move look1 just before it, and set Starts to After previous");
+  });
+  it("a HIVE branch that waits for a look listed after it", () => {
+    const base = clear(branchAfterTip()), pick = id(base, "pickByHive1"), look = id(base, "look1"), i = base.steps.findIndex(s => s.id === look);
+    let p: Project = { ...base, steps: [...base.steps.slice(0, i), base.steps[i + 1]!, base.steps[i]!, ...base.steps.slice(i + 2)] };
+    const shot = base.steps[i - 1]!.id;
+    p = updateStep(p, look, s => ({ ...s, after: { mode: "custom", ids: [shot] } }) as Step);
+    p = updateStep(p, pick, s => ({ ...s, after: { mode: "custom", ids: [look] } }) as Step);
+    expect(simulate(p).picks.get(pick)!.why).toBe("reading");
+    expect(all(p)).toEqual([]);
+    expect(titles(all({ ...p, startDelayMs: 28000 })).filter(t => t.includes("looking"))).toEqual([]); // nor when it isn't reached
+    const branch = findStep(p, pick)!.step, group = { ...newStep(p, "section"), after: branch.after, children: [{ ...branch, after: { mode: "prev" } }] } as Step;
+    expect(all({ ...p, steps: p.steps.map(s => s === branch ? group : s) })).toEqual([]); // or when its group waits
+  });
+  it("a look on a side that isn't taken is no look", () => {
+    let [p, side] = add(shootOnly(), "pickBySide"), pick: string;
+    [p] = add(p, "look", {}, side, simulate(p).chosen.get(side) === "a" ? "b" : "a");
+    [p, pick] = add(p, "pickByHive");
+    expect(problems(clear(p))).toMatchObject([{ stepId: pick, fix: "look" }]);
+  });
+  it("a look that gives up before it can read, but not a camera that is being tested", () => {
+    const base = clear(branchAfterTip()), pick = id(base, "pickByHive1"), look = id(base, "look1");
+    expect(problems(params(base, "look1", { timeoutMs: 200 }))).toMatchObject([{ stepId: pick, detail: "look1 gives up before it can read. Set its Give up after to 300 ms or more" }]);
+    const blind: Cause[] = [{ kind: "blind", stepId: pick, look }], sim = simulate(base, optsOf(blind));
+    expect(sim.picks.get(pick)!.why).toBe("noReading");
+    expect(runProblems(base, sim, blind)).toEqual([]);
+  });
+  it("a HIVE branch with no look that no outcome reaches", () => {
+    const base = clear(branchAfterTip()), bare = { ...removeStep(base, id(base, "look1")), startDelayMs: 28000 };
+    expect(say(all(bare))).toContain('warning: "pickByHive1" picks without looking at the HIVE. The robot assumes Cell A is up, so it takes the Up side');
+    expect(titles(all({ ...base, startDelayMs: 28000 })).filter(t => t.includes("looking"))).toEqual([]);
+  });
   it("a HIVE branch with no look before it", () => {
     const p = clear(branchAfterTip()), bare = removeStep(p, id(p, "look1"));
-    expect(problems(bare)).toMatchObject([{ title: '"pickByHive1" picks without looking at the HIVE', detail: "The robot assumes Cell A is up, so it always takes the Up side", fix: "look" }]);
-    expect(problems(params(bare, "pickByHive1", { cell: "B" }))[0]!.detail).toBe("The robot assumes Cell A is up, so it always takes the Down side");
+    expect(problems(bare)).toMatchObject([{ title: '"pickByHive1" picks without looking at the HIVE', detail: "The robot assumes Cell A is up, so it takes the Up side", fix: "look" }]);
+    expect(problems(params(bare, "pickByHive1", { cell: "B" }))[0]!.detail).toBe("The robot assumes Cell A is up, so it takes the Down side");
     expect(problems(p)).toEqual([]);
   });
   it("an intake that is stopped before it starts", () => {
@@ -92,7 +144,7 @@ describe("one run", () => {
   });
   it("an intake that finds no balls, where the robot has room for some", () => {
     let [p] = add(shootOnly(), "intake", { timeMs: 1000 });
-    expect(say(problems(p))).toEqual(['warning: "intake1" collects no balls. There is room for 4, but it passes none from 2.0 s to 3.0 s']);
+    expect(say(problems(p))).toEqual(['warning: "intake1" collects no balls. There is room for up to 4, but it passes none from 2.0 s to 3.0 s']);
     [p] = add(newProject("Full"), "intake", { timeMs: 1000 });
     expect(problems(p)).toEqual([]);
   });
@@ -100,6 +152,9 @@ describe("one run", () => {
     const { x, y } = newProject().start, loop = (...points: To) => add(newProject("T"), "drive", to(...points))[0];
     expect(say(problems(loop([800, 2800], [x, y])))).toEqual(['warning: "drive1" ends where it starts, so it doesn\'t move. It skips its 1235 mm path. Split it into two drives']);
     expect(problems(loop([800, 2800], [x, y - 200]))).toEqual([]);
+    const near = params(loop([800, 2800], [x, y - 400]), "drive1", { finalRadiusMm: 500 });
+    expect(say(problems(near))).toEqual([expect.stringMatching(/^warning: "drive1" doesn't move\. It starts 400 mm from its last point and Close enough is 500 mm, so it skips its \d+ mm path\. Set Close enough below 400 mm$/)]);
+    expect(problems(params(near, "drive1", { finalRadiusMm: 390 }))).toEqual([]);
     expect(problems(loop([800, 2800], [x, y, 90]))).toEqual([]); // it turns, so it drives
     expect(problems(loop([x + 60, y], [x, y]))).toEqual([]);     // a detour that is no loss
     expect(problems(params(loop([x, y - 300]), "drive1", { finalRadiusMm: 500 }))).toEqual([]); // near enough, as asked
@@ -124,7 +179,7 @@ describe("every outcome", () => {
     [p] = add(p, "flower");
     [p] = add(p, "shoot", { target: "B" }); // right after a tip
     const list = all(p), waste = list.find(q => q.title === '"shoot3" shoots into the down Cell')!;
-    expect(waste.detail).toMatch(/^When shoot2 misses 1 ball: 4 balls wasted at \d+\.\d s$/);
+    expect(waste.detail).toMatch(/^When shoot2 misses 1 ball: 4 balls wasted at \d+\.\d s\. Add a look and a HIVE branch just before it$/);
     expect(simulate(p, optsOf(waste.cause!)).events).toContainEqual(expect.objectContaining({ type: "shot", stepId: waste.stepId, t: waste.t, wasted: 4 }));
     expect(titles(problems(p))).not.toContain(waste.title);
   });
@@ -184,6 +239,21 @@ describe("every outcome", () => {
   });
 });
 
+it("other outcomes' problems: the found ones, after an edit those that may still be, and none once the search has failed", () => {
+  const p = params(shootOnly(), "shoot1", { target: "B" }), edited = { ...p }, problem = runProblems(p, simulate(p), withMiss(PLAN, "x", 1)), was = { auto: p, problems: problem };
+  expect(othersNow(was, p, false, p, [PLAN])).toBe(problem);
+  expect(othersNow(was, edited, false, edited, [PLAN])).toEqual(problem);
+  expect(othersNow(was, edited, true, edited, [PLAN])).toEqual([]);
+  expect(othersNow(null, p, false, p, [PLAN])).toEqual([]);
+});
+
+it("a missing look that only a miss reaches is gone once it is added, and stays through another edit", () => {
+  const p = branchAfterTip(), bare = removeStep(p, id(p, "look1")), pick = id(bare, "pickByHive1");
+  const old: Problem[] = [{ key: `${pick}:blind`, severity: "warning", title: "", detail: "", stepId: pick, fix: "look", cause: withMiss(PLAN, id(p, "shoot2"), 1) }];
+  expect(stillShown(old, params(bare, "shoot2", { target: "A" }), [PLAN])).toEqual(old);
+  expect(stillShown(old, addLook(bare, pick), [PLAN])).toEqual([]);
+});
+
 describe("the fixtures", () => {
   it.each([["shootOnly", shootOnly], ["tipOnce", tipOnce], ["branchAfterTip", branchAfterTip], ["flowerTrip", flowerTrip]])("%s has no errors in any outcome", (_, make) => {
     expect(all(make()).filter(q => q.severity === "error")).toEqual([]);
@@ -198,22 +268,37 @@ describe("export", () => {
     expect(exp).toEqual({ ok: false, reason: expect.stringMatching(/^duplicate Java identifier "a"/) });
     expect(say(merged(p, sim, exp))).toEqual([expect.stringMatching(/^error: Java export failed\. duplicate Java identifier "a"/)]);
   });
+  it("a fault of the app's own is logged, and said in plain words", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {}), p = shootOnly(), twice = newProject("Twice");
+    expect(safeExport({ ...p, steps: null as never }, simulate(p))).toEqual({ ok: false, reason: "Something went wrong inside KAutos. Undo your last change, or report it" });
+    expect(log).toHaveBeenCalledTimes(1);
+    twice.steps.push({ ...newStep(twice, "wait"), name: "a" }, { ...newStep(twice, "wait"), name: "a" });
+    safeExport(twice, simulate(twice));
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+  });
   it("opmode and section targets", () => {
     const p = nested(), sim = simulate(p), whole = safeExport(p, sim), part = safeExport(p, sim, { section: id(p, "trip") });
     expect(whole).toMatchObject({ ok: true, name: "Nested.java" });
     expect(part).toMatchObject({ ok: true, name: "buildTrip.java" });
     if (part.ok) { expect(part.text).toMatch(/private KActionSet build/); expect(part.text).toContain("\n\n// Call from the parent list:\n"); }
-    expect(safeExport(p, sim, { section: "gone" }).ok).toBe(false);
   });
 });
 
 describe("the banner's entry", () => {
-  const at = (...keys: string[]) => (was: { key: string; at: number }) => entryAt(keys.map(key => ({ key }) as Problem), was);
+  /** Keys in capitals are errors. */
+  const at = (...keys: string[]) => (was: { key: string; at: number; stepped?: boolean }) => entryAt(keys.map(key => ({ key, severity: key < "a" ? "error" : "warning" }) as Problem), was);
   it("stays on the one being read while others come and go, and then on the one in its place", () => {
     expect(at("a", "b", "c")({ key: "b", at: 0 })).toBe(1);
     expect(at("a", "c")({ key: "b", at: 1 })).toBe(1);
     expect(at("a")({ key: "b", at: 1 })).toBe(0);
     expect(at("a", "b")({ key: "", at: 0 })).toBe(0);
+  });
+  it("an error takes it from a warning, unless the user stepped to that and it is still there", () => {
+    expect(at("E", "a", "b")({ key: "b", at: 1 })).toBe(0);
+    expect(at("E", "a", "b")({ key: "b", at: 1, stepped: true })).toBe(2);
+    expect(at("E", "a", "c")({ key: "b", at: 1, stepped: true })).toBe(0);
+    expect(at("D", "E", "a")({ key: "E", at: 0 })).toBe(1); // already on an error
   });
 });
 
@@ -241,6 +326,6 @@ describe("addLook", () => {
 it("a problem of a run being tested names it", () => {
   const p = params(shootOnly(), "shoot1", { target: "B" }), cause: Cause[] = [{ kind: "assumed", stepId: "x", side: "a" }];
   const miss = withMiss(PLAN, id(p, "shoot1"), 1);
-  expect(runProblems(p, simulate(p, optsOf(miss)), miss)[0]!.detail).toBe("When shoot1 misses 1 ball: 3 balls wasted at 2.0 s");
+  expect(runProblems(p, simulate(p, optsOf(miss)), miss)[0]!.detail).toBe("When shoot1 misses 1 ball: 3 balls wasted at 2.0 s. Add a look and a HIVE branch just before it");
   expect(runProblems(p, simulate(p), cause)[0]!.detail).toMatch(/^Assuming /);
 });

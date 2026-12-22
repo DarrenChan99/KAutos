@@ -1,7 +1,7 @@
 import { findStep, newProject, repair } from "../model/project";
 import type { Project } from "../model/types";
 import { simulate } from "../sim/simulate";
-import { listAutos, loadAuto, loadDefaults, storedText, type Store } from "../store/library";
+import { listAutos, loadAuto, loadDefaults, storedText, unreadable, type Store, type Unreadable } from "../store/library";
 
 export type Sel = { kind: "none" } | { kind: "start" } | { kind: "step"; id: string } | { kind: "waypoint"; id: string; index: number };
 export type Tool = "select" | "draw" | "pan";
@@ -17,24 +17,24 @@ export function freshProject(st: Store, alliance: "RED" | "BLUE" = "RED"): Proje
   return { ...newProject(name), ...loadDefaults(st), alliance };
 }
 
-/** What couldn't be opened, and a copy of it: a file's name and its text. */
-export interface OpenError { title: string; detail: string; file: string; text: string }
+/** What couldn't be opened, and a copy of it: a file's name and its text. `id`: the stored auto, when it is only that one. */
+export interface OpenError { title: string; detail: string; file: string; text: string; id?: string }
 
-/** Never writes, though an old auto may come back repaired. A stored auto that can't be read or simulated stays stored, and comes back as a fresh project plus the error. */
-export function openAuto(st: Store, id: string | null): { project: Project; error: OpenError | null } {
+const openError = (was: Unreadable | null): OpenError | null => was && {
+  title: was.name === null ? "Couldn't read the saved autos" : `Couldn't open "${was.name}"`,
+  detail: "Nothing was deleted. Download a copy to have it repaired", file: `${was.name ?? "saved-autos"}.json`, text: was.text, ...(was.id !== undefined && { id: was.id }),
+};
+
+/** Never writes, though an old auto may come back repaired. A stored auto that can't be read or simulated stays stored, and a fresh project comes back in its place (`opened` is false).
+ *  `error` is about that auto, or else about anything stored that can't be read. */
+export function openAuto(st: Store, id: string | null): { project: Project; opened: boolean; error: OpenError | null } {
   const stored = id === null ? null : loadAuto(st, id);
-  const failed = (): { project: Project; error: OpenError | null } => {
-    const was = storedText(st, id);
-    return { project: freshProject(st), error: was && {
-      title: was.name === null ? "Couldn't read the saved autos" : `Couldn't open "${was.name}"`,
-      detail: "Nothing was deleted. Download a copy to have it repaired", file: `${was.name ?? "saved-autos"}.json`, text: was.text,
-    } };
-  };
+  const failed = () => ({ project: freshProject(st), opened: false, error: openError(storedText(st, id) ?? unreadable(st)) });
   if (!stored) return failed();
   try {
     const project = repair(stored);
     simulate(project);
-    return { project, error: null };
+    return { project, opened: true, error: openError(unreadable(st)) };
   } catch { return failed(); }
 }
 

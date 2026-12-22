@@ -4,12 +4,12 @@ import { Button } from "./ui";
 interface Props {
   severity: "error" | "warning"; title: string; detail: string;
   index: number; count: number; onPrev: () => void; onNext: () => void;
-  action?: { label: string; onClick(): void };
+  actions: { label: string; onClick(): void }[];
   onClose?: () => void;
 }
 
 /** One line over the field, or two where it is narrow. `index` counts from 0. */
-export function Banner({ severity, title, detail, index, count, onPrev, onNext, action, onClose }: Props) {
+export function Banner({ severity, title, detail, index, count, onPrev, onNext, actions, onClose }: Props) {
   const [, name, rest] = /^("[^"]*")(.*)$/.exec(title) ?? [null, "", title]; // a long step name must not push out what is wrong with it
   return (
     <div className={severity === "error" ? "banner error" : "banner"}>
@@ -22,7 +22,7 @@ export function Banner({ severity, title, detail, index, count, onPrev, onNext, 
           <Button className="ghost icon" aria-label="Next problem" title="Next problem" onClick={onNext}><Icon name="right" /></Button>
         </div>
       )}
-      {action && <Button onClick={action.onClick}>{action.label}</Button>}
+      {actions.map(a => <Button key={a.label} onClick={a.onClick}>{a.label}</Button>)}
       {onClose && <Button className="ghost icon" aria-label="Dismiss" title="Dismiss" onClick={onClose}><Icon name="x" /></Button>}
     </div>
   );

@@ -102,7 +102,7 @@ describe("corrupt storage", () => {
     const st = { ...base, setItem: () => { throw new Error("quota"); } };
     const r = saveAuto(st, tipOnce());
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.reason).toMatch(/backed up/);
+    expect(!r.ok && r.reason).toBe("Couldn't back up the unreadable autos (quota)");
     expect(base.m[KEYS.autos]).toBe("{not json");
   });
   it("deleteAuto on a corrupt key refuses and leaves it untouched", () => {
@@ -135,6 +135,13 @@ describe("corrupt storage", () => {
     expect(renameAuto(st, p.id, "Fresh")).toEqual(expect.any(String));
     expect(set).not.toHaveBeenCalled();
     expect(Object.keys(base.m)).toEqual([KEYS.autos]);
+  });
+  it("only a refused name asks for a new one", () => {
+    const st = mem(), p = newProject("Same");
+    saveAuto(st, p);
+    expect(saveAuto(st, newProject("Same"))).toMatchObject({ ok: false, rename: true });
+    expect(saveAuto(st, newProject("not a name"))).toMatchObject({ ok: false, rename: true });
+    expect(saveAuto({ ...st, setItem: () => { throw new Error("quota"); } }, p)).not.toHaveProperty("rename");
   });
   it("saveAuto reports quota errors instead of throwing", () => {
     const st = { ...mem(), setItem: () => { throw new Error("quota"); } };

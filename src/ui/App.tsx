@@ -79,18 +79,23 @@ function download(name: string, text: string): void {
 
 /** The one thing to say over the field: that work isn't being saved, or that an auto couldn't be opened, or else the problems. */
 function Notice() {
-  const { auto, save, openError, dismissOpenError, problems, showProblem, lookBefore } = useSession();
-  const [was, setWas] = useState({ key: "", at: 0 }), at = entryAt(problems, was), q = problems[at];
-  if (q && (q.key !== was.key || at !== was.at)) setWas({ key: q.key, at }); // what is being read, for when the list changes
-  const go = (by: number) => { const to = (at + by + problems.length) % problems.length; setWas({ key: problems[to]!.key, at: to }); };
+  const { auto, save, openError, dismissOpenError, problems, showProblem, lookBefore, select } = useSession();
+  const [was, setWas] = useState({ key: "", at: 0, stepped: false }), at = entryAt(problems, was), q = problems[at];
+  if (q && (q.key !== was.key || at !== was.at)) setWas({ key: q.key, at, stepped: was.stepped && q.key === was.key }); // what is being read, for when the list changes
+  const go = (by: number) => { const to = (at + by + problems.length) % problems.length; setWas({ key: problems[to]!.key, at: to, stepped: true }); };
   const alone = { index: 0, count: 1, onPrev: () => {}, onNext: () => {} };
 
-  if (typeof save === "object") return <Banner severity="error" title="Not saved" detail={`${save.error.replace(/^Could not save: |\.$/g, "")}. Download a copy to keep your work`} {...alone} action={{ label: "Download JSON", onClick: () => download(`${auto.name}.json`, JSON.stringify(auto, null, 2)) }} />;
-  if (openError) return <Banner severity="error" title={openError.title} detail={openError.detail} {...alone} action={{ label: "Download copy", onClick: () => download(openError.file, openError.text) }} onClose={dismissOpenError} />;
+  const copy = openError && { label: "Download copy", onClick: () => download(openError.file, openError.text) };
+  if (typeof save === "object") {
+    const rename = () => { select({ kind: "none" }); setTimeout(() => document.querySelector<HTMLInputElement>('[aria-label="Inspector"] input')?.focus()); };
+    return <Banner severity="error" title="Not saved" detail={`${save.error.replace(/^Could not save: |\.$/g, "")}. ${save.rename ? "Rename this auto to save it" : copy ? "Download both to keep them" : "Download a copy to keep your work"}`} {...alone}
+      actions={[save.rename ? { label: "Rename", onClick: rename } : { label: "Download JSON", onClick: () => download(`${auto.name}.json`, JSON.stringify(auto, null, 2)) }, ...(copy ? [{ ...copy, label: "Unreadable copy" }] : [])]} />;
+  }
+  if (openError) return <Banner severity="error" title={openError.title} detail={openError.detail} {...alone} actions={[copy!]} onClose={dismissOpenError} />;
   if (!q) return null;
   const { stepId } = q;
   return <Banner severity={q.severity} title={q.title} detail={q.detail} index={at} count={problems.length} onPrev={() => go(-1)} onNext={() => go(1)}
-    action={!stepId ? undefined : q.fix === "look" ? { label: "Add a look", onClick: () => lookBefore(stepId) } : { label: "Show", onClick: () => showProblem(q) }} />;
+    actions={!stepId ? [] : [q.fix === "look" ? { label: "Add a look", onClick: () => lookBefore(stepId) } : { label: "Show", onClick: () => showProblem(q) }]} />;
 }
 
 function Shell() {
