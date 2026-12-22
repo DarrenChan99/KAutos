@@ -33,10 +33,10 @@ export function startPresets(field: FieldParams, robot: RobotParams, deg: number
   return [{ label: "Audience wall", pose: at(field.size - fromWall) }, { label: "Far wall", pose: at(fromWall) }];
 }
 
-/** Which of `CHECKLIST` are done. */
-export function checklist(p: Project, s: { placed: boolean; played: boolean; exported: boolean }, problemCount: number): [boolean, boolean, boolean, boolean, boolean] {
+/** Which of `CHECKLIST` are done. `checked`: every way the auto can go is worked out, so `problemCount` has them all. */
+export function checklist(p: Project, s: { placed: boolean; played: boolean; checked: boolean; exported: boolean }, problemCount: number): [boolean, boolean, boolean, boolean, boolean] {
   let drawn = false;
   walk(p.steps, q => { drawn ||= q.kind === "drive" && q.params.waypoints.length > 0; });
-  return [s.placed, p.steps.length > 0, drawn, s.played && problemCount === 0, s.exported];
+  return [s.placed, p.steps.length > 0, drawn, s.played && s.checked && problemCount === 0, s.exported];
 }
 export const CHECKLIST = ["Place the robot", "Add a step", "Draw its path", "Play and fix problems", "Export Java"];

@@ -75,8 +75,8 @@ export function Timeline() {
         <div className="clock"><span className="big">{sec(ended ? end : t)}</span><span className="num muted">of {sec(end)}</span></div>
         <span className="spacer" />
         <span className="keys">
-          {tool === "draw" ? <>Click <span className="sec">add point</span><Key>Shift</Key>no snap <Key>⌫</Key>undo point <Key>↵</Key>finish <Key>esc</Key>cancel</>
-            : <><Key>Space</Key>play <Key>←</Key><Key>→</Key>step</>}
+          {tool === "draw" ? <><span>Click <span className="sec">add point</span></span><span><Key>Shift</Key>no snap</span><span><Key>⌫</Key>undo point</span><span><Key>↵</Key>finish</span><span><Key>esc</Key>cancel</span></>
+            : <><span><Key>Space</Key>play</span><span><Key>←</Key><Key>→</Key>step</span></>}
         </span>
       </div>
       <div className={empty ? "track empty" : "track"} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={e => { if (!e.currentTarget.hasPointerCapture(e.pointerId)) onUp(); }} onPointerCancel={onUp}>

@@ -11,7 +11,7 @@ import { agentPrompt, type PromptKind } from "../share/prompts";
 import { causeText } from "../sim/words";
 import { exportNow, othersNow, problems as allProblems, runProblems, survey, worthSaying, type Problem } from "./problems";
 import { Desk, type Gone, type Saved } from "./desk";
-import { isUnplaced, putDown, THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
+import { putDown, THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
 import { checklist } from "./start";
 import { testing, type Found, type TestAction, type Testing } from "./testing";
@@ -44,8 +44,8 @@ export const TICK_MS = 20;
 /** Outcomes are worked out once edits have stopped for this long, in slices short enough to fit between frames. */
 const SETTLED_MS = 250, SLICE_MS = 5;
 
-/** The checklist of an auto made just now, for as long as it is open. */
-const guideFor = (p: Project) => ({ on: isUnplaced(p), played: false, exported: false });
+/** The checklist of an auto that opens without its robot placed, for as long as it is open. */
+const guideFor = (p: Project) => ({ on: !!p.unplaced, played: false, exported: false });
 
 function useSessionState(boot: Boot) {
   const told = useRef<(r: Saved) => void>(() => {});
@@ -60,7 +60,7 @@ function useSessionState(boot: Boot) {
   const [exporting, setExportingOnly] = useState(!!boot.exporting && boot.project.steps.length > 0);
   const [importing, setImportingOnly] = useState(false);
   const [uncopied, setUncopied] = useState<string | null>(null); // a prompt the browser didn't let through, to copy by hand
-  const placing = isUnplaced(auto), [turn, setTurn] = useState(0); // a new auto first asks where the robot starts, and which way it faces
+  const placing = !!auto.unplaced, [turn, setTurn] = useState(0); // a new auto first asks where the robot starts, and which way it faces
   const [guided, setGuided] = useState(() => guideFor(boot.project));
   const [toast, showToast] = useState<ToastMsg | null>(boot.note ? { text: boot.note } : null);
   const [owed, setOwed] = useState<ToastMsg[]>([]); // stay until they are dismissed: other toasts only cover them
@@ -117,7 +117,7 @@ function useSessionState(boot: Boot) {
     return allProblems(real, plan, exp, run.test ? [...others, ...worthSaying(runProblems(run.project, sim, run.test), run.test, outcomes?.list ?? [])] : others);
   }, [outcomes, failedOn, run, real, plan, exp, sim]);
 
-  const guide = guided.on ? checklist(auto, { ...guided, placed: !placing }, problems.length) : null;
+  const guide = guided.on ? checklist(auto, { ...guided, placed: !placing, checked: fresh }, problems.length) : null;
   if (guide?.every(Boolean)) setGuided(was => ({ ...was, on: false })); // done for good, whatever is edited next
 
   const sel = useMemo(() => visibleSel(project, sim, rawSel), [project, sim, rawSel]);

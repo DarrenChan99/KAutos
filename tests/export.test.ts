@@ -189,6 +189,11 @@ describe("exportOpMode: fix round 1", () => {
     for (const n of declared) expect(TEMPLATE_IDENTIFIERS).toContain(n);
   });
 
+  it("refuses an auto whose robot isn't placed yet", () => {
+    const p: Project = { ...nested(), unplaced: true }, reason = "KAutos export: The robot isn't on the field yet. Choose where it starts first";
+    expect(() => exportOpMode(p)).toThrow(reason);
+    expect(() => exportSection(p, p.steps.find(s => s.kind === "section")!.id)).toThrow(reason);
+  });
   it("throws on duplicate Java identifiers", () => {
     let p = tipOnce();
     const intake = p.steps[2]!;

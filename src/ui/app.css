@@ -106,7 +106,7 @@
   .transport .clock .big { font: 500 16px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
   .transport .clock .big { min-width: 6ch; }
   .transport .spacer { flex: 1; }
-  .transport .keys { min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--t-sm); white-space: nowrap; }
+  .transport .keys { min-width: 0; height: 24px; overflow: hidden; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; color: var(--text-3); font-size: var(--t-sm); white-space: nowrap; }
   .transport > :not(.keys) { flex-shrink: 0; }
   .transport .play { min-width: 98px; justify-content: center; }
   .transport .btn.icon { width: var(--ctl-lg); }
@@ -354,7 +354,9 @@ aside.right .scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width:
 .balls > span { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--text-3); }
 .balls > .on { background: var(--ball); border-color: var(--ball-edge); }
 .sect .disc > summary { margin-left: -4px; }
-.transport .keys > * { flex-shrink: 0; }
+/* A hint that doesn't fit wraps out of sight, even the first: ::before holds the line. */
+.transport .keys::before { content: ""; height: 24px; }
+.transport .keys > span { height: 24px; display: flex; align-items: center; gap: 8px; }
 
 /* Settings: in the inspector's place, a little wider */
 body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }

@@ -286,6 +286,11 @@ describe("export", () => {
     expect(exp).toEqual({ state: "failed", reason: expect.stringMatching(/^duplicate Java identifier "a"/) });
     expect(say(merged(p, sim, exp))).toEqual([expect.stringMatching(/^error: Java export failed\. duplicate Java identifier "a"/)]);
   });
+  it("isn't a problem of a new auto, which first asks where the robot starts", () => {
+    const p: Project = { ...newProject("New"), unplaced: true }, exp = safeExport(p, outcomes(p));
+    expect(exp).toMatchObject({ state: "failed" });
+    expect(merged(p, simulate(p), exp)).toEqual([]);
+  });
   it("a fault of the app's own is logged, and said in plain words", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {}), p = shootOnly(), twice = newProject("Twice");
     expect(safeExport({ ...p, steps: null as never }, outcomes(p))).toEqual({ state: "failed", reason: "Something went wrong inside KAutos. Undo your last change, or report it" });

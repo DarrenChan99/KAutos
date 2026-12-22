@@ -9,19 +9,12 @@ export type ThemePref = "system" | "light" | "dark";
 export const THEME_KEY = "kautos.v1.theme";
 export const GRID_KEY = "kautos.v1.grid";
 
-/** On a new auto, until its robot is put on the field. A symbol goes along with edits and undo but is never stored, so an auto from anywhere else has its start. */
-const UNPLACED = Symbol("unplaced");
-type New = Project & { [UNPLACED]?: true };
-export const isUnplaced = (p: Project): boolean => !!(p as New)[UNPLACED];
-export function putDown(p: Project, start: Pose): Project {
-  const { [UNPLACED]: _, ...placed } = p as New;
-  return { ...placed, start };
-}
+/** Chooses where the robot starts. */
+export function putDown({ unplaced: _, ...p }: Project, start: Pose): Project { return { ...p, start }; }
 
 /** A new auto under the first free name of NewAuto, NewAuto2, …, with this browser's default settings. */
 export function freshProject(st: Store, alliance: "RED" | "BLUE" = "RED"): Project {
-  const p: New = { [UNPLACED]: true, ...newProject(freeName(new Set(listAutos(st).map(a => a.name)), "NewAuto")), ...loadDefaults(st), alliance };
-  return p;
+  return { ...newProject(freeName(new Set(listAutos(st).map(a => a.name)), "NewAuto")), ...loadDefaults(st), alliance, unplaced: true };
 }
 
 /** What couldn't be opened, and a copy of it: a file's name and its text. `id`: the stored auto, when it is only that one. */
@@ -53,7 +46,7 @@ export function openAuto(st: Store, id: string | null): { project: Project; base
 }
 
 /** Nothing to undo between these two. */
-export const sameAuto = (a: Project, b: Project): boolean => a === b || isUnplaced(a) === isUnplaced(b) && JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
+export const sameAuto = (a: Project, b: Project): boolean => a === b || JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
 
 /** Undo and delete can remove what was selected. */
 export function validSel(p: Project, sel: Sel): Sel {

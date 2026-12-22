@@ -211,3 +211,13 @@ it("takes the largest auto it allows without a long wait", () => {
   expect(n).toBe(300);
   expect(performance.now() - from).toBeLessThan(3000);
 });
+
+describe("an auto whose robot isn't placed yet", () => {
+  it("comes back so, and says it in one way only", () => {
+    expect(good(autoFile({ ...newProject(), unplaced: true }).text).unplaced).toBe(true);
+    for (const v of [false, null, 1, "true"]) expect(why(file({ unplaced: v }))).toBe("unplaced must be true");
+  });
+  it("can't have steps: they would start from a place nobody chose", () => {
+    expect(why(file({ unplaced: true, steps: [REST] }))).toBe("This auto has steps, but its robot isn't placed yet. Leave out \"unplaced\" if start is right");
+  });
+});

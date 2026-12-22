@@ -2,7 +2,7 @@ import { newProject } from "../src/model/project";
 import type { Project } from "../src/model/types";
 import { deleteAuto, duplicateAuto, KEYS, listAutos, loadAuto, renameAuto, restoreAuto, saveAuto, type Store } from "../src/store/library";
 import { Desk, type Saved } from "../src/ui/desk";
-import { isUnplaced, openAuto, putDown } from "../src/ui/session";
+import { openAuto, putDown } from "../src/ui/session";
 import { autoFile } from "../src/share/autoFile";
 
 /** A browser's storage. `before` runs ahead of each call, as another tab might, and can refuse it by throwing. */
@@ -389,25 +389,40 @@ describe("importing an auto", () => {
 describe("putting the robot of a new auto on the field", () => {
   it("is one entry to undo, even where the start already was, and undo asks again", () => {
     const { st } = setup(), a = tab(st, null), { start } = a.auto;
-    expect(isUnplaced(a.auto)).toBe(true);
-    a.draft.push(p => ({ ...p, alliance: "BLUE" }));
-    expect(isUnplaced(a.auto)).toBe(true);
+    const asks = () => { a.dirty = true; a.save(); return [a.auto.unplaced, tab(st, a.auto.id).auto.unplaced]; }; // here, and after a reload
+    edit(a, 11);
+    expect(asks()).toEqual([true, true]);
     a.draft.push(p => putDown(p, start));
-    expect(isUnplaced(a.auto)).toBe(false);
+    expect(asks()).toEqual([undefined, undefined]);
     a.draft.undo();
-    expect([isUnplaced(a.auto), a.auto.alliance]).toEqual([true, "BLUE"]);
+    expect(asks()).toEqual([true, true]);
+    expect(a.auto.startDelayMs).toBe(11);
     a.draft.redo();
-    expect(isUnplaced(a.auto)).toBe(false);
+    expect(asks()).toEqual([undefined, undefined]);
   });
-  it("is asked only of an auto that is new here", () => {
+  it("is still asked wherever the auto goes, and never of one that was placed", () => {
     const { st, x } = setup(), a = tab(st, null);
     a.fresh();
-    expect(isUnplaced(a.auto)).toBe(true);
     edit(a, 11); a.save();
-    const { id } = a.auto; // stored without a step, and without its robot placed
-    for (const get of [() => a.open(x.id), () => a.open(id), () => a.duplicate(id), () => a.import(autoFile(auto("Zulu")).text), () => a.restore(a.remove(id)!.gone!)]) {
+    const { id } = a.auto, { text } = autoFile(a.auto);
+    a.open(x.id);
+    expect(a.auto.unplaced).toBeUndefined();
+    for (const get of [() => a.open(id), () => a.duplicate(id), () => a.import(text), () => a.restore(a.remove(a.auto.id)!.gone!)]) {
       get();
-      expect(isUnplaced(a.auto), a.auto.name).toBe(false);
+      expect(a.auto).toMatchObject({ unplaced: true, startDelayMs: 11 });
     }
+  });
+  it("goes with an auto that two tabs have open", () => {
+    const { st } = setup(), a = tab(st, null);
+    edit(a, 11); a.save();
+    const b = tab(st, a.auto.id), c = tab(st, a.auto.id);
+    a.draft.push(p => putDown(p, p.start)); a.dirty = true; a.save();
+    edit(b, 22); b.save(); // beside the placed one
+    expect(b.auto.id).not.toBe(a.auto.id);
+    expect(tab(st, b.auto.id).auto).toMatchObject({ unplaced: true, startDelayMs: 22 });
+    c.catchUp();
+    expect(c.auto.unplaced).toBeUndefined();
+    c.draft.undo();
+    expect(c.auto.unplaced).toBe(true);
   });
 });

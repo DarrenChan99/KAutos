@@ -15,6 +15,7 @@ import { sideName } from "./labels";
 import { fmtMm, fmtNum, fmtS, pathLength, type Range } from "./format";
 import { pickReason, startPose, swapKind, swapProblem } from "./branch";
 import { Checklist } from "./FirstRun";
+import { putDown } from "./session";
 import { Icon } from "./Icon";
 import { NumField, TextField } from "./NumField";
 import { problemsIn, type Problem } from "./problems";
@@ -402,7 +403,7 @@ function StartPanel({ project, apply }: Edit) {
     <>
       <Head title="Start" color={alliance === "RED" ? "var(--tape-red)" : "var(--tape-blue)"}>{alliance === "RED" ? "Red alliance" : "Blue alliance"}</Head>
       <Sect><Fld label="Alliance"><Seg label="Alliance" value={alliance} options={[{ value: "RED", label: "Red" }, { value: "BLUE", label: "Blue" }]} onChange={v => set({ alliance: v })} /></Fld></Sect>
-      <Sect title="Start pose"><PoseFields name="Start" value={start} size={field.size} onChange={v => set({ start: v })} /></Sect>
+      <Sect title="Start pose"><PoseFields name="Start" value={start} size={field.size} onChange={v => apply(p => putDown(p, v))} /></Sect>
       <Sect title="Park pose"><PoseFields name="Park" value={park} size={field.size} onChange={v => set({ park: v })} /></Sect>
       <Sect title="Timing">
         <Kv label="Start delay"><NumField label="Start delay" value={startDelayMs} unit="ms" range={MS} onCommit={n => set({ startDelayMs: n })} /></Kv>

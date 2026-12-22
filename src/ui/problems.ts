@@ -263,7 +263,8 @@ export function* survey(p: Project): Generator<void, { list: Outcome[]; problems
 
 /** What to show: `sim` is the plan, `others` what is known of other runs. One entry per step and rule, from the plan if it happens there. Errors come first, then what the plan does, then by time. */
 export function problems(p: Project, sim: SimResult, exp: Exported, others: Problem[] = []): Problem[] {
-  const failed: Problem[] = exp.state !== "failed" ? [] : [{ key: "export", severity: "error", title: "Java export failed", detail: exp.reason }];
+  // Of an unplaced auto the field already asks where it starts.
+  const failed: Problem[] = exp.state !== "failed" || p.unplaced ? [] : [{ key: "export", severity: "error", title: "Java export failed", detail: exp.reason }];
   const rank = (q: Problem) => (q.severity === "error" ? 0 : 2) + (!q.cause || sameCause(q.cause, PLAN) ? 0 : 1);
   return once([...setupProblems(p), ...runProblems(p, sim), ...failed, ...others]).sort((a, b) => rank(a) - rank(b) || (a.t ?? Infinity) - (b.t ?? Infinity) || 0); // Infinity − Infinity is NaN
 }

@@ -56,9 +56,9 @@ describe("startPresets", () => {
 });
 
 describe("checklist", () => {
-  const all = { placed: true, played: true, exported: true };
+  const all = { placed: true, played: true, checked: true, exported: true };
   it("starts with only the robot placed", () => {
-    expect(checklist(newProject(), { placed: true, played: false, exported: false }, 0)).toEqual([true, false, false, false, false]);
+    expect(checklist(newProject(), { placed: true, played: false, checked: true, exported: false }, 0)).toEqual([true, false, false, false, false]);
   });
   it("wants a path that was drawn, also inside a group, and a play without problems", () => {
     const p = newProject(), group = newStep(p, "section"), drive = newStep(p, "drive");
@@ -66,6 +66,7 @@ describe("checklist", () => {
     expect(checklist(q, all, 0)).toEqual([true, true, false, true, true]);
     const drawn = setPoints(q, drive.id, () => [{ x: 1, y: 1, deg: 0 }]);
     expect(checklist(drawn, all, 1)).toEqual([true, true, true, false, true]);
+    expect(checklist(drawn, { ...all, checked: false }, 0)).toEqual([true, true, true, false, true]); // other outcomes may still have some
     expect(checklist(drawn, all, 0)).toEqual([true, true, true, true, true]);
   });
 });

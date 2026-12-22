@@ -132,7 +132,7 @@ export const RULES: { [K in StepKind]: { [P in keyof Params<K>]-?: Rule<NonNulla
 export const REQUIRED: Partial<Record<StepKind, string>> = { drive: "waypoints", wait: "ms" };
 const KINDS = anyOf(Object.keys(RULES));
 // Records, so that a key added to the type can't be forgotten here.
-const PROJECT_KEYS = Object.keys({ version: 1, id: 1, name: 1, alliance: 1, start: 1, park: 1, forceParkMsLeft: 1, startDelayMs: 1, field: 1, robot: 1, poses: 1, steps: 1, tripColors: 1, updatedAt: 1 } satisfies Record<keyof Project, 1>);
+const PROJECT_KEYS = Object.keys({ version: 1, id: 1, name: 1, alliance: 1, start: 1, unplaced: 1, park: 1, forceParkMsLeft: 1, startDelayMs: 1, field: 1, robot: 1, poses: 1, steps: 1, tripColors: 1, updatedAt: 1 } satisfies Record<keyof Project, 1>);
 const STEP_KEYS = Object.keys({ id: 1, name: 1, kind: 1, after: 1, params: 1, color: 1, note: 1, collapsed: 1 } satisfies Record<keyof Step, 1>);
 const OTHER_KIND: [string[], string] = [[...Object.values(RULES).flatMap(r => Object.keys(r)), "children", "branches"], "isn't a setting of this kind of step"];
 
@@ -326,10 +326,12 @@ function readAuto(input: string, taken: string[]): { project: Project; note?: st
     ...fresh, ...settings, name: freeName(new Set(taken), name), poses,
     ...(o.alliance !== undefined && { alliance: oneOf("RED", "BLUE").read(o.alliance, "alliance", at) }),
     start: pose.read(required(o, "start"), "start", at),
+    ...(o.unplaced !== undefined && { unplaced: oneOf<true>(true).read(o.unplaced, "unplaced", at) }),
     ...(o.park !== undefined && { park: pose.read(o.park, "park", at) }),
     steps: readSteps(required(o, "steps"), at),
     ...(o.tripColors !== undefined && { tripColors: readColors(o.tripColors) }),
   };
+  if (p.unplaced && p.steps.length) refuse('This auto has steps, but its robot isn\'t placed yet. Leave out "unplaced" if start is right');
   walk(p.steps, s => { s.name ||= newStep(p, s.kind).name; });
   walk(p.steps, s => { const why = validateStepName(p, s.id, s.name); if (why) refuse(`Step ${quoted(s.name)}: ${why}`); });
 

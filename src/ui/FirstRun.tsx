@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { flushSync } from "react-dom";
 import type { Vec } from "../field/geom";
 import type { Pose } from "../model/types";
 import { listAutos } from "../store/library";
@@ -119,8 +120,9 @@ export function PlaceStart() {
       <rect className="veil" x={field.midlineX} width={field.size - field.midlineX} height={field.size} />
       {presets.map(({ label, pose: p }, i) => (
         <g key={label} role="button" tabIndex={0} aria-label={`Start spot: ${label}`} className="spot"
-          onPointerEnter={() => { if (!drag.current) setAt(i); }} onClick={() => place(p)}
-          onFocus={() => { setAt(i); setNear(true); }} onBlur={() => setNear(false)}
+          // Hover and Tab bring the robot here, at once. During a press it would come between the press and its click.
+          onPointerEnter={e => { if (!drag.current && e.pointerType !== "touch") flushSync(() => setAt(i)); }} onClick={() => place(p)}
+          onFocus={e => { if (e.currentTarget.matches(":focus-visible")) { setAt(i); setNear(true); } }} onBlur={() => setNear(false)}
           onKeyDown={e => {
             if ((e.key !== "Enter" && e.key !== " ") || e.repeat) return;
             e.preventDefault();

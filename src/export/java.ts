@@ -28,6 +28,7 @@ export function errorHeader(n: number): string {
 
 /** `poses`: the ones the text can name. */
 function context(p: Project, list: Outcome[], poses: NamedPose[]): Ctx {
+  if (p.unplaced) throw new Error("KAutos export: The robot isn't on the field yet. Choose where it starts first");
   return { p, list, poses, builders: [], pickBySide: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
 }
 
