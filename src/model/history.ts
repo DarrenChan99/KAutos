@@ -12,3 +12,36 @@ export class History<T> {
   get canUndo(): boolean { return this.i > 0; }
   get canRedo(): boolean { return this.i < this.states.length - 1; }
 }
+
+/** What is on screen: the last entry in the history, or a live change to it (a drag, a path being drawn) that is not an entry yet. */
+export class Draft<T> {
+  private hist: History<T>;
+  shown: T;
+  constructor(initial: T, private same: (a: T, b: T) => boolean) { this.hist = new History(initial); this.shown = initial; }
+
+  live(fn: (was: T) => T): void { this.shown = fn(this.shown); }
+  /** Commits a live change as one entry, or drops it when it changed nothing. */
+  commit(): void {
+    if (this.isLive && !this.same(this.shown, this.hist.current)) this.hist.push(this.shown);
+    this.shown = this.hist.current;
+  }
+  /** A live change becomes an entry of its own first. */
+  push(fn: (was: T) => T): void {
+    this.commit();
+    this.live(fn);
+    this.commit();
+  }
+  /** Drops the live change and returns it, or null when there was none. */
+  discard(): T | null {
+    const lost = this.shown;
+    this.shown = this.hist.current;
+    return this.same(lost, this.shown) ? null : lost;
+  }
+  /** Both commit a live change first, so undo takes back all of it and redo can bring it back. */
+  undo(): void { this.commit(); this.shown = this.hist.undo(); }
+  redo(): void { this.commit(); this.shown = this.hist.redo(); }
+
+  get isLive(): boolean { return this.shown !== this.hist.current; }
+  get canUndo(): boolean { return this.hist.canUndo || this.isLive; }
+  get canRedo(): boolean { return this.hist.canRedo && !this.isLive; }
+}

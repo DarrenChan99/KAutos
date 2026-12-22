@@ -1,6 +1,6 @@
 import { simulate } from "../src/sim/simulate";
 import { World } from "../src/sim/world";
-import { insertStep, newProject, newStep, removeStep, updateStep, walk } from "../src/model/project";
+import { insertStep, newProject, newStep, newStepAt, removeStep, updateStep, walk } from "../src/model/project";
 import type { Project, Step } from "../src/model/types";
 import { DEFAULT_POSES, flowerRect } from "../src/field/field";
 import { obbCorners, obbOverlapsRect } from "../src/field/geom";
@@ -19,6 +19,17 @@ describe("simulate", () => {
     expect([last.up, last.count]).toEqual(["A", 4]);
     // forcePark always runs at 27300, so the robot ends parked (the brief's PARK 0 assumed it never moves).
     expect(r.score).toEqual({ tips: 0, leave: 3, park: 5, total: 8 });
+  });
+
+  it("the approach pose then the garden sweeps up all four balls with the intake Add step gives", () => {
+    let p: Project = { ...newProject(), start: pose("B_SHOOT_POS") };
+    const add = (s: Step) => { p = insertStep(p, null, null, p.steps.length, s); };
+    add(newStep(p, "shoot"));
+    const drive = newStep(p, "drive") as Extract<Step, { kind: "drive" }>;
+    drive.params.waypoints = ["GARDEN_APPROACH_POS", "GARDEN_POS"].map(n => { const { name, ...at } = pose(n); return { ...at, pose: name }; });
+    add(drive);
+    add(newStepAt(p, null, null, 2, "intake"));
+    expect(simulate(p).events.filter(e => e.type === "collect")).toHaveLength(4);
   });
 
   it("tipOnce: second shot tips the HIVE", () => {

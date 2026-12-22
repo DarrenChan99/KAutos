@@ -72,6 +72,13 @@ describe("openAuto", () => {
     expect(openAuto(st, p.id).project.steps.find(s => s.kind === "intake")!.params).toEqual({ side: "back", timeMs: INTAKE_MS });
     expect(st.getItem(KEYS.autos)).toBe(before);
   });
+  it("gives an older auto the default poses it lacks and keeps its own", () => {
+    const st = mem(), p = newProject("Old"), mine = { name: "GARDEN_POS", x: 300, y: 3400, deg: 10 };
+    saveAuto(st, { ...p, poses: [mine] });
+    const { poses } = openAuto(st, p.id).project;
+    expect(poses[0]).toEqual(mine);
+    expect(poses.map(q => q.name).sort()).toEqual(p.poses.map(q => q.name).sort());
+  });
   it("opens a stored auto, and a fresh one when the id is missing", () => {
     const st = mem(), p = tipOnce();
     saveAuto(st, p);

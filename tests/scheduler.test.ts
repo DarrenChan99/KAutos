@@ -1,4 +1,4 @@
-import { DisableAction, PickAction, SimSet, WaitSim } from "../src/sim/scheduler";
+import { DisableAction, PickAction, SimSet, spreadDisabled, WaitSim } from "../src/sim/scheduler";
 
 function run(set: SimSet, until = 400) {
   let t = 0;
@@ -43,6 +43,17 @@ describe("scheduler", () => {
     c.deps = [outside];
     run(new SimSet("s", [c]));
     expect(c.disabled).toBe(true);
+  });
+
+  it("spread reaches through a loop, and stops at what waits for nothing disabled", () => {
+    const [a, b, after, free, off] = ["a", "b", "after", "free", "off"].map(n => new WaitSim(n, 0)) as [WaitSim, WaitSim, WaitSim, WaitSim, WaitSim];
+    a.deps = [b]; b.deps = [a, off]; after.deps = [b];
+    const set = [free, a, after, b]; // `off` is outside it
+    spreadDisabled(set);
+    expect(set.map(x => x.disabled)).toEqual([false, false, false, false]);
+    off.disabled = true;
+    spreadDisabled(set);
+    expect(set.map(x => x.disabled)).toEqual([false, true, true, true]);
   });
 
   it("PickAction runs only the chosen set", () => {

@@ -31,9 +31,10 @@ export function newProject(name = "NewAuto"): Project {
   };
 }
 
-/** A stored auto made fit for this version. */
+/** A stored auto made fit for this version, with any default pose that is newer than it. */
 export function repair(p: Project): Project {
   const q = { ...clone(p), ...settingsFrom(p) };
+  q.poses.push(...clone(DEFAULT_POSES).filter(d => !q.poses.some(o => o.name === d.name)));
   endIntakes(q);
   return q;
 }

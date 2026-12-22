@@ -1,6 +1,6 @@
 import { addsLoop, INTAKE_MS, repair, newProject, newStep, newStepAt, newStepsAt, updateStep, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
 import { resolveDeps, findCycles } from "../src/model/deps";
-import { History } from "../src/model/history";
+import { Draft, History } from "../src/model/history";
 import type { Project, Step, StepKind } from "../src/model/types";
 import { simulate } from "../src/sim/simulate";
 
@@ -92,6 +92,54 @@ test("History", () => {
   let n = 0; while (c.canUndo) { c.undo(); n++; }
   expect(n).toBe(99); // 100 states kept
   expect(c.current).toBe(51);
+});
+
+describe("Draft", () => {
+  type Auto = { points: number[]; savedAt?: number };
+  const add = (n: number) => (p: Auto): Auto => ({ points: [...p.points, n] });
+  const make = () => new Draft<Auto>({ points: [] }, (a, b) => String(a.points) === String(b.points));
+  /** Every state undo passes through, latest first. */
+  const past = (d: Draft<Auto>) => { const out = [d.shown.points]; while (d.canUndo) { d.undo(); out.push(d.shown.points); } return out; };
+
+  it("live changes then a commit are one entry", () => {
+    const d = make();
+    d.live(add(1)); d.live(add(2));
+    expect([d.shown.points, d.isLive]).toEqual([[1, 2], true]);
+    d.commit(); d.commit();
+    expect(d.isLive).toBe(false);
+    expect(past(d)).toEqual([[1, 2], []]);
+  });
+  it("a push commits a pending live change as its own entry", () => {
+    const d = make();
+    d.live(add(1)); d.push(add(2));
+    expect(past(d)).toEqual([[1, 2], [1], []]);
+  });
+  it("what changes nothing adds no entry", () => {
+    const d = make(), first = d.shown;
+    d.live(p => ({ ...p, savedAt: 1 })); d.commit(); d.push(p => ({ ...p, savedAt: 2 }));
+    expect(d.shown).toBe(first);
+    expect(d.canUndo).toBe(false);
+  });
+  it("discard drops only the live change and returns it", () => {
+    const d = make();
+    d.push(add(1)); d.live(add(2));
+    expect(d.discard()?.points).toEqual([1, 2]);
+    expect([d.shown.points, d.discard()]).toEqual([[1], null]);
+    expect(past(d)).toEqual([[1], []]);
+  });
+  it("undo in a draw session takes the whole session, and redo brings it back", () => {
+    const d = make();
+    d.push(add(1)); d.live(add(2)); d.live(add(3));
+    d.undo();
+    expect([d.shown.points, d.isLive]).toEqual([[1], false]);
+    d.redo();
+    expect(d.shown.points).toEqual([1, 2, 3]);
+  });
+  it("redo in a draw session keeps the session: what was undone before it is gone", () => {
+    const d = make();
+    d.push(add(1)); d.undo(); d.live(add(2)); d.redo();
+    expect([d.shown.points, d.canRedo]).toEqual([[2], false]);
+  });
 });
 
 test("validateStepName is project-wide unique", () => {

@@ -45,6 +45,7 @@ export const DEFAULT_FIELD: FieldParams = {
 
 export const DEFAULT_POSES: NamedPose[] = [
   { name: "ROBOT_START_POS", x: 787, y: 3417.5, deg: 0 },
+  { name: "GARDEN_APPROACH_POS", x: 600, y: 3401.89, deg: 0 }, // on to GARDEN_POS, the back intake sweeps along the balls
   { name: "GARDEN_POS", x: 259.12, y: 3401.89, deg: 0 },
   { name: "B_SHOOT_POS", x: 722.72, y: 321.89, deg: 90 },
   { name: "PARK_POSITION", x: 309.12, y: 1271.89, deg: 180 },

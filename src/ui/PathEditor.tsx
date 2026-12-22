@@ -17,16 +17,17 @@ type Drive = Extract<Step, { kind: "drive" }>;
 const NODE = 7, KNOB = 5, STICK = 60;
 const HIT = 24;        // across a node or the heading knob, and a path's width
 const SLOP = 3;        // a press that moves less is a click
-const DRAW_SLOP = 12;  // looser while drawing: a quick click often ends on the move, and nothing there can be dragged
-const CHIP_ROOM = { x: 300, y: 64 };
+const LOOSE_SLOP = 12; // the same on a path and while drawing: a quick click often ends on the move, and nothing there can be dragged
+const CHIP = { width: 400, room: { x: 420, y: 64 } }; // wide enough for the longest pose name
 
+const client = (e: PointerEvent | MouseEvent): Vec => ({ x: e.clientX, y: e.clientY });
 const dist = (a: Vec, b: Vec) => Math.hypot(b.x - a.x, b.y - a.y);
 
 /** The pointer in client px. `free`: Shift is held, so nothing snaps. `left`, `below`: which side of it a chip fits on. */
 interface At extends Vec { free: boolean; left: boolean; below: boolean }
 const at = (e: PointerEvent | MouseEvent): At => {
   const r = e.currentTarget.closest(".field")!.getBoundingClientRect();
-  return { x: e.clientX, y: e.clientY, free: e.shiftKey, left: e.clientX > r.right - CHIP_ROOM.x, below: e.clientY < r.top + CHIP_ROOM.y };
+  return { ...client(e), free: e.shiftKey, left: e.clientX > r.right - CHIP.room.x, below: e.clientY < r.top + CHIP.room.y };
 };
 
 /** Picks steps by their path, and draws and edits the selected drive. A child of `Field`. */
@@ -35,16 +36,24 @@ export function PathEditor() {
   const { s, toField } = useFieldSpace();
   const tm = useMemo(() => trips(project), [project]);
   const lines = useMemo(() => [...sim.trails].filter(([id]) => id !== "forcePark").map(([id, pts]) => ({ id, d: polyD(pts) })), [sim]);
-  const armed = useRef<string | null>(null); // the path that was selected before the first click of a double-click
+  const pressed = useRef<Vec | null>(null), armed = useRef<string | null>(null); // armed: the path that was selected before the first click of a double-click
 
   const id = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
   const step = id === null ? undefined : findStep(project, id)?.step, drive = step?.kind === "drive" ? step : null;
   const start = (id !== null && sim.driveStarts.get(id)) || project.start;
   const plan = drive && rounded([start, ...drive.params.waypoints]);
 
+  // The selected drive can be edited even if the run never got to it, so it may have no trail.
+  const own = [lines.find(l => l.id === id)?.d, plan].filter(Boolean).join(" ");
+  const hits = [...lines.filter(l => l.id !== id), ...(id !== null && own ? [{ id, d: own }] : [])];
+  const onClick = (e: MouseEvent, on: string) => {
+    const still = pressed.current !== null && dist(pressed.current, client(e)) <= LOOSE_SLOP;
+    if (e.detail === 1) armed.current = still && on === id ? id : null;
+    if (still) select({ kind: "step", id: on });
+  };
   const insert = (e: MouseEvent) => {
     if (!drive || armed.current !== drive.id) return;
-    const { waypoints } = drive.params, p = toField({ x: e.clientX, y: e.clientY }), index = insertIndex(start, waypoints, p);
+    const { waypoints } = drive.params, p = toField(client(e)), index = insertIndex(start, waypoints, p);
     const { size } = project.field, to = waypoints[index];
     if (!to) return;
     const { w } = placeAt(p, { poses: [], prev: null, seam: size, size }, false, to.deg); // turns as it did before
@@ -54,19 +63,21 @@ export function PathEditor() {
 
   return (
     <>
-      {tool === "select" && [...lines.filter(l => l.id !== id), ...lines.filter(l => l.id === id)].map(l => (
-        <path key={l.id} className="pathhit" d={l.id === id && plan ? `${l.d} ${plan}` : l.d} style={{ strokeWidth: HIT / s }}
-          onClick={e => { if (e.detail === 1) armed.current = l.id === id ? id : null; select({ kind: "step", id: l.id }); }} onDoubleClick={insert} />
+      {tool === "select" && hits.map(l => (
+        <path key={l.id} className="pathhit" d={l.d} style={{ strokeWidth: HIT / s }}
+          onPointerDown={e => { pressed.current = client(e); }} onClick={e => onClick(e, l.id)} onDoubleClick={insert} />
       ))}
       {drive && <DriveEditor key={drive.id} step={drive} start={start} plan={plan!} color={tripColor(project, tm.get(drive.id) ?? null)} />}
     </>
   );
 }
 
-interface Drag { part: "node" | "knob"; i: number; from: Vec; grab: Vec; was: Waypoint; moved: boolean }
+/** `turn` is how far the knob's heading is from the pointer's. `wrote`: it has changed the project, not only moved. */
+interface Drag { part: "node" | "knob"; pointer: number; i: number; from: Vec; grab: Vec; turn: number; was: Waypoint; moved: boolean; wrote: boolean }
+const bearing = (from: Vec, to: Vec) => toDeg(Math.atan2(to.y - from.y, to.x - from.x));
 
 function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoint; plan: string; color: string }) {
-  const { project, sel, tool, setTool, select, apply, commit, discard } = useSession();
+  const { project, sel, tool, setTool, select, apply, commit, discard, isLive } = useSession();
   const { s, toField } = useFieldSpace();
   const { waypoints } = step.params, { size } = project.field, drawing = tool === "draw", editing = tool === "select";
   const px = (v: number) => v / s;
@@ -83,14 +94,20 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
   // ---- dragging a node, or the knob that turns it
   const onDown = (part: Drag["part"], pick: (p: Vec) => number) => (e: PointerEvent) => {
     if (e.button !== 0) return;
-    const p = toField({ x: e.clientX, y: e.clientY }), i = pick(p), was = waypoints[i]!;
+    if (drag.current && drag.current.pointer !== e.pointerId) return; // one at a time
+    finish(); // the same pointer pressing again: its release was lost
+    const p = toField(client(e)), i = pick(p), was = waypoints[i];
+    if (!was) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { part, i, from: { x: e.clientX, y: e.clientY }, grab: { x: was.x - p.x, y: was.y - p.y }, was, moved: false };
+    drag.current = { part, pointer: e.pointerId, i, from: client(e), grab: { x: was.x - p.x, y: was.y - p.y }, turn: was.deg - bearing(was, p), was, moved: false, wrote: false };
     setHeld({ part, i });
   };
   const moveTo = (to: At) => {
     const d = drag.current;
-    if (!d || (!d.moved && dist(to, d.from) < SLOP)) return;
+    if (!d) return;
+    // Something else, like another finger on Undo, committed or changed the drive: the drag is over.
+    if (!editing || (d.wrote ? !isLive() || !waypoints[d.i] : waypoints[d.i] !== d.was)) return letGo();
+    if (!d.moved && dist(to, d.from) < SLOP) return;
     d.moved = true;
     setPointer(to);
     const p = toField(to);
@@ -100,17 +117,27 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
       setGuides(put.guides);
       w = put.w;
     } else {
-      const { x, y, pose } = d.was, deg = +snapHeading(toDeg(Math.atan2(p.y - y, p.x - x)), !to.free).toFixed(1);
+      const { x, y, pose } = d.was, deg = +snapHeading(bearing(d.was, p) + d.turn, !to.free).toFixed(1);
       w = { x, y, deg };
       if (poses.some(q => q.name === pose && samePose(q, w))) w.pose = pose;
     }
     const now = waypoints[d.i]!;
-    if (now.x !== w.x || now.y !== w.y || now.deg !== w.deg || now.pose !== w.pose) change(was => was.with(d.i, w));
+    if (now.x === w.x && now.y === w.y && now.deg === w.deg && now.pose === w.pose) return;
+    d.wrote = true;
+    change(was => was.with(d.i, w));
   };
   const letGo = () => { drag.current = null; setHeld(null); setPointer(null); setGuides([]); };
-  const onUp = () => { const d = drag.current; if (d?.part === "node" && !d.moved) select({ kind: "waypoint", id: step.id, index: d.i }); };
-  const onLost = () => { if (drag.current?.moved) commit(); letGo(); };
-  const grip = { onPointerMove: (e: PointerEvent) => moveTo(at(e)), onPointerUp: onUp, onLostPointerCapture: onLost };
+  const finish = () => {
+    if (!drag.current) return;
+    if (drag.current.wrote && editing) commit();
+    letGo();
+  };
+  const mine = (fn: (e: PointerEvent, d: Drag) => void) => (e: PointerEvent) => { const d = drag.current; if (d && d.pointer === e.pointerId) fn(e, d); };
+  const grip = {
+    onPointerMove: mine(e => { if (e.buttons & 1) moveTo(at(e)); else finish(); /* the release was lost */ }),
+    onPointerUp: mine((_, d) => { if (d.part === "node" && !d.moved && waypoints[d.i]) select({ kind: "waypoint", id: step.id, index: d.i }); }),
+    onLostPointerCapture: mine(finish),
+  };
 
   // Shift counts the moment it goes down or up, and Esc puts back what is being dragged.
   useEffect(() => {
@@ -131,13 +158,13 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
   const end = waypoints.length, last = before(end);
   const next = drawing && pointer ? place(toField(pointer), end, last.deg, pointer.free) : null;
   const onClick = (e: MouseEvent) => {
-    const from = pressed.current, { w } = next ?? place(toField({ x: e.clientX, y: e.clientY }), end, last.deg, e.shiftKey); // where the ghost was; touch has none
-    if (e.detail > 1 || !from || dist(from, { x: e.clientX, y: e.clientY }) > DRAW_SLOP) return; // the second click of a double-click only finishes
+    const from = pressed.current, { w } = next ?? place(toField(client(e)), end, last.deg, e.shiftKey); // where the ghost was; touch has none
+    if (e.detail > 1 || !from || dist(from, client(e)) > LOOSE_SLOP) return; // the second click of a double-click only finishes
     if (end === 0 || w.x !== last.x || w.y !== last.y) change(was => [...was, w]);
   };
 
   const chosen = sel.kind === "waypoint" ? sel.index : null, turned = held?.i ?? chosen ?? end - 1;
-  const live = next?.w ?? (held && pointer ? waypoints[held.i]! : null); // what the pointer is placing
+  const live = next?.w ?? ((held && pointer && waypoints[held.i]) || null); // what the pointer is placing
   const knob = next?.w ?? (editing ? waypoints[turned] : undefined);
   const lead = live?.pose && <>{poseLabel(live.pose)} </>;
   const shownGuides = next?.guides ?? guides;
@@ -175,7 +202,7 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
         </Chip>
       )}
       {drawing && <rect className="drawpad" x={-5 * size} y={-5 * size} width={11 * size} height={11 * size} fill="transparent"
-        onPointerDown={e => { if (e.button === 0) pressed.current = { x: e.clientX, y: e.clientY }; }}
+        onPointerDown={e => { if (e.button === 0) pressed.current = client(e); }}
         onPointerMove={e => setPointer(at(e))} onPointerLeave={() => setPointer(null)} onClick={onClick} onDoubleClick={() => setTool("select")} />}
     </g>
   );
@@ -196,7 +223,7 @@ function Stick({ px, ...w }: Waypoint & { px: (v: number) => number }) {
 
 function Chip({ p, s, left, below, children }: { p: Vec; s: number; left: boolean; below: boolean; children: ReactNode }) {
   return (
-    <foreignObject width={280} height={24} pointerEvents="none" transform={`translate(${p.x} ${p.y}) scale(${1 / s})`} x={left ? -300 : 20} y={below ? 20 : -44} style={{ textAlign: left ? "right" : "left" }}>
+    <foreignObject width={CHIP.width} height={24} pointerEvents="none" transform={`translate(${p.x} ${p.y}) scale(${1 / s})`} x={left ? -CHIP.width - 20 : 20} y={below ? 20 : -44} style={{ textAlign: left ? "right" : "left" }}>
       <span className="chip ink-chip">{children}</span>
     </foreignObject>
   );
