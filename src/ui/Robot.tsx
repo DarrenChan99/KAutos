@@ -10,21 +10,22 @@ const MIN_TEXT_PX = 9;
 
 /**
  * Top view in mm, ported from design v4 `KF.robot()`. Local frame: +x = front (intake A, heading notch), −x = back
- * (intake B and flower arm). Drawn for a 504 × 337 footprint and stretched to `size`. `s` is px per mm.
+ * (intake B and flower arm). Drawn for a 504 × 337 footprint and stretched to `size`, except the turret, which must point true. `s` is px per mm.
  * A ghost is only the dashed footprint, in the parent's `color`.
  */
 export function Robot(props: Props) {
-  const { x, y, deg, size, s } = props;
+  const { x, y, deg, size, s } = props, sx = size.length / 504, sy = size.width / 337, k = Math.min(sx, sy);
   return (
-    <g transform={`translate(${x} ${y}) rotate(${deg}) scale(${size.length / 504} ${size.width / 337})`}>
+    <g transform={`translate(${x} ${y}) rotate(${deg}) scale(${sx} ${sy})`}>
       {props.ghost
         ? <rect x={-252} y={-168.5} width={504} height={337} rx={34} fill="none" stroke="currentColor" vectorEffect="non-scaling-stroke" strokeWidth={1} strokeDasharray="4 3" />
-        : <Body state={props.state} turret={props.turret} s={s} upsideDown={Math.abs(wrapDeg(deg)) > 90} />}
+        : <Body state={props.state} turret={props.turret} even={`scale(${k / sx} ${k / sy})`} s={s} upsideDown={Math.abs(wrapDeg(deg)) > 90} />}
     </g>
   );
 }
 
-function Body({ state, turret, s, upsideDown }: { state: RobotState; turret: number; s: number; upsideDown: boolean }) {
+/** `even` undoes the uneven part of the stretch. */
+function Body({ state, turret, even, s, upsideDown }: { state: RobotState; turret: number; even: string; s: number; upsideDown: boolean }) {
   const id = useId();
   const px = (v: number) => v / s; // screen px → mm, for detail that must stay visible at any zoom
   const rim = { stroke: c("rim"), strokeWidth: px(1) };
@@ -42,9 +43,11 @@ function Body({ state, turret, s, upsideDown }: { state: RobotState; turret: num
       <rect x={-172} y={-138} width={344} height={276} rx={22} fill={`url(#${id}g)`} style={rim} />
       {[-1, 1].map(side => <NumberPlate key={side} cy={side * 151.5} s={s} upsideDown={upsideDown} />)}
       <path d="M178,0 L146,-26 L146,26 Z" style={{ fill: c("metal") }} />
-      <circle cx={5.6} r={66} style={{ fill: c("housing"), stroke: c("metal-2"), strokeWidth: px(1) }} />
-      <line x1={5.6} x2={109.6} transform={`rotate(${turret} 5.6 0)`} style={{ stroke: c("metal"), strokeWidth: Math.max(22, px(3)) }} strokeLinecap="round" />
-      <circle cx={5.6} r={28} style={{ fill: c("metal") }} />
+      <g transform={`translate(5.6 0) ${even}`}>
+        <circle r={66} style={{ fill: c("housing"), stroke: c("metal-2"), strokeWidth: px(1) }} />
+        <line x2={104} transform={`rotate(${turret})`} style={{ stroke: c("metal"), strokeWidth: Math.max(22, px(3)) }} strokeLinecap="round" />
+        <circle r={28} style={{ fill: c("metal") }} />
+      </g>
       <FlowerArm pos={state.arm} px={px} shadow={`url(#${id}b)`} />
     </>
   );

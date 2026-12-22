@@ -5,7 +5,7 @@ import type { Project } from "../model/types";
 import type { SimOptions } from "../sim/build";
 import { simulate } from "../sim/simulate";
 import { debounce, KEYS, saveAuto, type Store } from "../store/library";
-import { freshProject, openAuto, THEME_KEY, validSel, type Sel, type ThemePref, type Tool } from "./session";
+import { freshProject, openAuto, sameAuto, THEME_KEY, validSel, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
 import { insertTarget, insertTime, shownSide, startOf, type Spot } from "./tree";
 import type { ToastMsg } from "./ui";
@@ -75,10 +75,11 @@ function useSessionState(boot: Boot) {
     show(p); setSave("saving"); autosave(p);
     showToast(was => was?.onUndo ? null : was); // its Undo would now undo something else
   };
-  /** "live" shows an uncommitted project (drags); the next "push" commits it as one entry. */
+  /** "live" shows an uncommitted project (drags); the next "push" commits it as one entry, or none if nothing changed. */
   const apply = (fn: (p: Project) => Project, mode: "push" | "live" = "push") => {
-    const next = fn(shown.current);
-    if (mode === "push" && next !== hist.current) hist.push(next);
+    let next = fn(shown.current);
+    if (mode === "push" && sameAuto(next, hist.current)) next = hist.current;
+    else if (mode === "push") hist.push(next);
     if (next !== shown.current) edit(next);
   };
   const step = (dir: "undo" | "redo") => {

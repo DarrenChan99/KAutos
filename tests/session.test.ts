@@ -1,6 +1,6 @@
-import { freshProject, keyAction, openAuto, validSel, type Sel } from "../src/ui/session";
+import { freshProject, keyAction, openAuto, sameAuto, validSel, type Sel } from "../src/ui/session";
 import { KEYS, saveAuto, type Store } from "../src/store/library";
-import { INTAKE_MS, newProject } from "../src/model/project";
+import { INTAKE_MS, newProject, updateStep } from "../src/model/project";
 import { tipOnce } from "./fixtures/projects";
 
 const mem = (): Store => {
@@ -87,4 +87,10 @@ describe("validSel", () => {
     expect(validSel(p, { kind: "waypoint", id: drive.id, index: 1 })).toEqual({ kind: "step", id: drive.id });
     expect(validSel(p, { kind: "step", id: "gone" })).toEqual({ kind: "none" });
   });
+});
+
+it("sameAuto sees through a rebuilt copy and a new timestamp, not a change", () => {
+  const p = tipOnce(), id = p.steps[0]!.id, set = (params: object) => updateStep(p, id, s => ({ ...s, params: { ...s.params, ...params } }) as typeof s);
+  expect(sameAuto(p, { ...set({ target: "A", gateMs: undefined }), updatedAt: 1 })).toBe(true);
+  expect(sameAuto(p, set({ target: "B" }))).toBe(false);
 });

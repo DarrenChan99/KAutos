@@ -1,5 +1,6 @@
 import type { Project } from "../model/types";
-import { DEFAULT_SETTINGS, fill, newProject, validateProjectName, type Settings } from "../model/project";
+import { newProject, validateProjectName } from "../model/project";
+import { settingsFrom, type Settings } from "../model/settings";
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export const KEYS = { autos: "kautos.v1.autos", poses: "kautos.v1.poses", defaults: "kautos.v1.defaults", open: "kautos.v1.open" };
@@ -92,12 +93,12 @@ export function renameAuto(st: Store, id: string, name: string): string | null {
 
 /** The settings new autos start with in this browser. */
 export function loadDefaults(st: Store): Settings {
-  try { return fill(DEFAULT_SETTINGS, JSON.parse(st.getItem(KEYS.defaults) ?? "null")); } catch { return structuredClone(DEFAULT_SETTINGS); }
+  try { return settingsFrom(JSON.parse(st.getItem(KEYS.defaults) ?? "null")); } catch { return settingsFrom(null); }
 }
 
 /** null on success, otherwise the reason. */
 export function saveDefaults(st: Store, p: Project): string | null {
-  try { st.setItem(KEYS.defaults, JSON.stringify(fill(DEFAULT_SETTINGS, p))); return null; }
+  try { st.setItem(KEYS.defaults, JSON.stringify(settingsFrom(p))); return null; }
   catch (e) { return `Could not save: ${why(e)}`; }
 }
 

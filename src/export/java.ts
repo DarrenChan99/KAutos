@@ -1,6 +1,7 @@
 import type { NamedPose, Pose, Project, Step } from "../model/types";
 import { findCycles, resolveDeps } from "../model/deps";
 import { findStep, LOOK_TIMEOUT_MS } from "../model/project";
+import { DEFAULT_ROBOT } from "../field/robot";
 import { simulate, type SimResult } from "../sim/simulate";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
 import { cap, num, posExpr, samePose } from "./fmt";
@@ -89,7 +90,8 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
           : `${v}.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target, not reached in the sim: defaulted to Cell A`);
       } else lines.push(`${v}.setTargetPoint(ShooterConfig.TARGET_POINT_${q.target === "A" ? 1 : 2});`);
       if (q.readyTimeoutMs !== undefined) lines.push(`${v}.setShooterReadyTimeoutMs(${num(q.readyTimeoutMs)});`);
-      if (q.shootTimeMs !== undefined) lines.push(`${v}.setShootTimeMs(${num(q.shootTimeMs)});`);
+      const feed = q.shootTimeMs ?? ctx.p.robot.shotFeedMs;
+      if (feed !== DEFAULT_ROBOT.shotFeedMs) lines.push(`${v}.setShootTimeMs(${num(feed)});`); // IntakeConfig.shootTimeMS unless set
       return { lines };
     }
     case "intake": {

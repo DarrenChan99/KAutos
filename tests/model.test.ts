@@ -167,6 +167,28 @@ describe("intakes always end", () => {
     const other = updateStep(start, shoot!.id, s => ({ ...s, after: { mode: "none" } }));
     expect(intakeOf(set(other, { stopAfter: shoot!.id })).params).toEqual({ side: "back", stopAfter: shoot!.id });
   });
+  describe("by the clock when the step that stops them is over before they start", () => {
+    const top = { owner: null, branch: null } as const;
+    const w = (id: string, after: Step["after"] = { mode: "prev" }): Step => ({ ...wait(id, after), params: { ms: 100 } } as Step);
+    const grab = (after: Step["after"], params = {}): Step => ({ id: "g", name: "g", kind: "intake", after, params: { side: "back", stopAfter: "d", ...params } });
+    const of = (...steps: Step[]): Project => ({ ...newProject(), steps });
+    const timed = (p: Project) => { expect(intakeOf(p).params).toEqual({ side: "back", timeMs: INTAKE_MS }); expect(simulate(p).spans.get("g")!.end).not.toBeNull(); };
+    const beside = of(w("d"), grab({ mode: "withPrev" })), overlapping = of(w("d"), w("b", { mode: "none" }), grab({ mode: "prev" }));
+    test("edited", () => timed(updateStep(beside, "g", s => ({ ...s, after: { mode: "prev" } }))));
+    test("edited, through another step", () => timed(updateStep(overlapping, "b", s => ({ ...s, after: { mode: "prev" } }))));
+    test("a step inserted between", () => timed(insertStep(beside, top.owner, top.branch, 1, w("n"))));
+    test("a step between removed", () => timed(removeStep(overlapping, "b")));
+    test("a step between moved away", () => timed(moveStep(overlapping, "b", top.owner, top.branch, 2)));
+    test("opened", () => timed(repair(of(w("d"), grab({ mode: "prev" })))));
+    test("with a time of its own, which it keeps", () => {
+      const p = of(w("d"), grab({ mode: "prev" }, { timeMs: 700 }));
+      expect(simulate(p).spans.get("g")).toMatchObject({ start: 100, end: 100 }); // stopped as it starts
+      expect(intakeOf(repair(p)).params).toEqual({ side: "back", timeMs: 700 });
+    });
+    test("but not while they overlap", () => {
+      for (const p of [repair(beside), repair(overlapping)]) expect(intakeOf(p).params).toEqual({ side: "back", stopAfter: "d" });
+    });
+  });
   test("when a saved auto with an endless one is opened", () => {
     const p = driven(), endless = { ...p, steps: p.steps.map(s => s.kind === "intake" ? { ...s, params: { side: "back" as const } } : s) };
     expect(simulate(endless).mainDoneT).toBeNull();

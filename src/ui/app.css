@@ -331,6 +331,7 @@ body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }
 .set .what { flex: 1; min-width: 0; color: var(--text-2); line-height: 18px; }
 .set.changed .what { color: var(--text); font-weight: 500; }
 .set small { display: flex; align-items: center; gap: 4px; font-size: var(--t-sm); font-weight: 400; color: var(--text-3); }
+.set .aside { margin: 0 32px 8px 0; font-size: var(--t-sm); color: var(--text-3); }
 .set small svg.i { color: var(--problem); }
 .rows > .sec { margin-bottom: 8px; font-size: var(--t-sm); }
 .set .kv > .input { width: 124px; }

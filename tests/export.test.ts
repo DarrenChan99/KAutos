@@ -1,6 +1,6 @@
 import { errorHeader, exportOpMode, exportSection, num, posExpr } from "../src/export/java";
 import { insertStep, newProject, newStep, updateStep, walk } from "../src/model/project";
-import type { Project } from "../src/model/types";
+import type { Project, Step } from "../src/model/types";
 import { DEFAULT_POSES } from "../src/field/field";
 import { branchAfterTip, flowerTrip, nested, tipOnce } from "./fixtures/projects";
 import { simulate } from "../src/sim/simulate";
@@ -237,4 +237,14 @@ describe("exportSection", () => {
     const body = methodBody(exportSection(p, id).method, "buildS");
     expect(body.trim().split("\n").map(l => l.trim())).toEqual(['KActionSet s = new KActionSet();', 's.setName("s");', "return s;"]);
   });
+});
+
+test("a feed time other than the robot's own reaches every shot; a step's own time wins", () => {
+  const p = tipOnce(), feeds = (q: Project) => exportOpMode(q).match(/shoot\d\.setShootTimeMs\(\d+\)/g);
+  expect(feeds(p)).toBeNull();
+  const slow = { ...p, robot: { ...p.robot, shotFeedMs: 3000 } }, id = p.steps.find(s => s.name === "shoot2")!.id;
+  expect(feeds(slow)).toEqual(["shoot1.setShootTimeMs(3000)", "shoot2.setShootTimeMs(3000)"]);
+  const own = (ms: number) => updateStep(slow, id, s => ({ ...s, params: { ...s.params, shootTimeMs: ms } }) as Step);
+  expect(feeds(own(900))).toEqual(["shoot1.setShootTimeMs(3000)", "shoot2.setShootTimeMs(900)"]);
+  expect(feeds(own(1200))).toEqual(["shoot1.setShootTimeMs(3000)"]); // the robot's own time already
 });

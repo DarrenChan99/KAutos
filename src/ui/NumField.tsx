@@ -34,7 +34,7 @@ export function NumField({ label, value, unit, range = {}, fmt = fmtNum, placeho
   const shown = value === undefined ? "" : fmt(value);
   const { draft, input } = useDraft(text => {
     const n = parseNum(text, range);
-    if (n !== null && text !== shown) onCommit(n);
+    if (n !== null && n !== value && n !== parseNum(shown)) onCommit(n); // 2100.0 is still 2100
   });
   const { min, max } = range;
   return (

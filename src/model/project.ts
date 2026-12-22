@@ -1,6 +1,6 @@
-import { DEFAULT_FIELD, DEFAULT_POSES } from "../field/field";
-import { DEFAULT_ROBOT } from "../field/robot";
-import { endWaits, findCycles, reach } from "./deps";
+import { DEFAULT_POSES } from "../field/field";
+import { endWaits, findCycles, reach, resolveDeps } from "./deps";
+import { DEFAULT_SETTINGS, settingsFrom } from "./settings";
 import type { Project, Step, StepKind } from "./types";
 import { TEMPLATE_CONSTANTS, TEMPLATE_IDENTIFIERS } from "../export/template";
 
@@ -20,10 +20,6 @@ type Branch = "a" | "b" | null;
 const clone = <T,>(v: T): T => structuredClone(v);
 const stamp = (p: Project): Project => ({ ...p, updatedAt: Date.now() });
 
-/** What Settings edits: the robot, the field and the auto's own times. */
-export type Settings = Pick<Project, "robot" | "field" | "forceParkMsLeft" | "startDelayMs">;
-export const DEFAULT_SETTINGS: Settings = { robot: DEFAULT_ROBOT, field: DEFAULT_FIELD, forceParkMsLeft: 2700, startDelayMs: 0 };
-
 export function newProject(name = "NewAuto"): Project {
   const pose = (n: string) => { const { x, y, deg } = DEFAULT_POSES.find(q => q.name === n)!; return { x, y, deg }; };
   return {
@@ -34,18 +30,9 @@ export function newProject(name = "NewAuto"): Project {
   };
 }
 
-/** `v` where it has the shape of `base`, else `base`: numbers a newer version added, or that were damaged, get their default. */
-export function fill<T>(base: T, v: unknown): T {
-  if (typeof base === "number") return Number.isFinite(v) ? v as T : base;
-  if (typeof base !== "object" || base === null) return typeof v === typeof base ? v as T : base;
-  const from = (typeof v === "object" && v !== null ? v : {}) as Record<string, unknown>;
-  const out = Object.entries(base).map(([k, b]) => [k, fill(b, from[k])] as const);
-  return (Array.isArray(base) ? out.map(([, x]) => x) : Object.fromEntries(out)) as T;
-}
-
 /** A stored auto made fit for this version. */
 export function repair(p: Project): Project {
-  const q = { ...clone(p), robot: fill(DEFAULT_ROBOT, p.robot), field: fill(DEFAULT_FIELD, p.field) };
+  const q = { ...clone(p), ...settingsFrom(p) };
   endIntakes(q);
   return q;
 }
@@ -175,11 +162,17 @@ function endByTime(s: Intake): void {
   s.params.timeMs ??= INTAKE_MS;
 }
 
-/** An intake must end: with a sibling that does end and isn't waiting for this intake, or else by the clock. */
+/** What is over by the time `s` starts, so nothing here can stop it if it is an intake. */
+export const overBefore = (list: Step[], s: Step): Set<string> => reach(endWaits(list), resolveDeps(list).get(s.id)!);
+
+/** An intake must run and then end: with a sibling that ends after it starts and isn't waiting for it, or else by the clock. */
 function endIntakes(p: Project): void {
   walk(p.steps, (s, list) => {
-    if (s.kind !== "intake" || s.params.timeMs !== undefined) return;
-    const deps = endWaits(list), stuck = findCycles(list, deps), { stopAfter } = s.params;
+    if (s.kind !== "intake") return;
+    const { stopAfter, timeMs } = s.params, deps = endWaits(list);
+    if (stopAfter && overBefore(list, s).has(stopAfter)) return endByTime(s); // stopped before or as it starts, even with a time of its own
+    if (timeMs !== undefined) return;
+    const stuck = findCycles(list, deps);
     if (!stopAfter || !deps.has(stopAfter) || [...reach(deps, [stopAfter])].some(id => stuck.has(id))) endByTime(s);
   });
 }

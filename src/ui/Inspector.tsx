@@ -2,8 +2,8 @@ import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { driveTimeoutMs } from "../export/java";
 import { samePose } from "../export/fmt";
 import { wrapDeg } from "../field/geom";
-import { addsLoop, INTAKE_MS, LOOK_TIMEOUT_MS, updateStep, findStep, validateProjectName, validateStepName } from "../model/project";
-import { reach, resolveDeps } from "../model/deps";
+import { addsLoop, INTAKE_MS, LOOK_TIMEOUT_MS, overBefore, updateStep, findStep, validateProjectName, validateStepName } from "../model/project";
+import { resolveDeps } from "../model/deps";
 import { trips } from "../model/trips";
 import type { After, Pose, Project, Step, Waypoint } from "../model/types";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
@@ -190,7 +190,7 @@ function KindFields({ step, ...edit }: Edit & { step: Step }) {
 
 function IntakeFields({ step, project, apply }: Edit & { step: Of<"intake"> }) {
   const { list } = findStep(project, step.id)!, { side, stopAfter, timeMs } = step.params, set = setter(apply, step);
-  const deps = resolveDeps(list), before = reach(deps, deps.get(step.id)!);
+  const before = overBefore(list, step);
   const why = (o: Step) => before.has(o.id) ? "ends before this starts"
     : addsLoop(list, { ...step, params: { side, stopAfter: o.id } }) ? "waits for this" : null;
   return (

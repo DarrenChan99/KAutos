@@ -1,13 +1,12 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Project } from "../model/types";
-import { DEFAULT_SETTINGS, fill } from "../model/project";
 import type { SimResult } from "../sim/simulate";
 import { loadDefaults, saveDefaults } from "../store/library";
 import { endT } from "./blocks";
 import { fmtNum, fmtS } from "./format";
 import { Icon } from "./Icon";
 import { NumField } from "./NumField";
-import { isChanged, rangeOf, read, reset, robotNotes, SETTINGS, TOP_SPEED, write, type Setting } from "./settingRows";
+import { DEFAULT_SETTINGS, isChanged, rangeOf, read, reset, robotNotes, SETTINGS, settingsFrom, TOP_SPEED, write, type Setting } from "../model/settings";
 import { Button, Disclosure } from "./ui";
 import { store, useSession } from "./useSession";
 
@@ -37,7 +36,7 @@ export function Settings() {
         <Button className="ghost icon" aria-label="Close settings" title="Close" onClick={() => setSettings(false)}><Icon name="x" /></Button>
       </div>
       <div className="scroll">
-        <p className="about">Saved with this auto. Only force park and start delay are written into the Java. The rest tunes the simulation, which also sets the time limits of drives.</p>
+        <p className="about">Saved with this auto. Only force park, start delay and feed time are written into the Java. The rest tunes the simulation, which also sets the time limits of drives.</p>
         {rows}
       </div>
       <Keep project={project} />
@@ -52,7 +51,7 @@ function ending(p: Project, sim: SimResult, was: SimResult): string {
 }
 
 function Section({ title, rows, project, apply }: { title: string; rows: Setting[]; project: Project; apply: Apply }) {
-  const changed = rows.some(r => isChanged(project, r)), notes = title === "Driving" ? robotNotes(project.robot) : [];
+  const changed = rows.some(r => isChanged(project, r)), notes = robotNotes(project, rows);
   const folded = title === "Field measurements";
   const list = <div className="rows">{folded && <p className="sec">In mm from the corner at 0, 0. A place is its x and y; a side runs from one number to the other.</p>}{rows.map(r => <Row key={r.label} row={r} project={project} apply={apply} />)}</div>;
   const again = changed && <button type="button" className="link" aria-label={`Reset ${title}`} onClick={() => apply(p => reset(p, rows))}>Reset</button>;
@@ -80,6 +79,7 @@ function Row({ row, project, apply }: { row: Setting; project: Project; apply: A
         ))}
         <button type="button" className="back" disabled={!changed} aria-label={`Reset ${label} to ${normal}`} title={changed ? `Back to ${normal}` : undefined} onClick={() => apply(p => reset(p, [row]))}><Icon name="rotate" size={14} /></button>
       </div>
+      {row.note && <p className="aside">{row.note}</p>}
       {row === TOP_SPEED && <Slider row={row} project={project} apply={apply} />}
     </div>
   );
@@ -88,6 +88,9 @@ function Row({ row, project, apply }: { row: Setting; project: Project; apply: A
 /** Dragging shows each speed as it goes; letting go makes it one change to undo. */
 function Slider({ row, project, apply }: { row: Setting; project: Project; apply: Apply }) {
   const path = row.at[0], { min, max } = rangeOf(project, row, 0), n = read(project, path), commit = () => apply(p => p);
+  const last = useRef(commit);
+  useLayoutEffect(() => { last.current = commit; });
+  useLayoutEffect(() => () => last.current(), []); // closed while dragging
   return (
     <input type="range" className="slider" aria-label={`${row.label}, slider`} min={min} max={max} step={50} value={n} style={{ "--at": `${((n - min) / (max - min)) * 100}%` } as CSSProperties}
       onChange={e => { const to = Number(e.target.value); apply(p => write(p, path, to), "live"); }} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
@@ -98,7 +101,7 @@ function Slider({ row, project, apply }: { row: Setting; project: Project; apply
 function Keep({ project }: { project: Project }) {
   const [saved, setSaved] = useState(() => JSON.stringify(loadDefaults(store)));
   const [error, setError] = useState<string | null>(null);
-  const mine = JSON.stringify(fill(DEFAULT_SETTINGS, project)), same = mine === saved;
+  const mine = JSON.stringify(settingsFrom(project)), same = mine === saved;
   const keep = () => {
     const why = saveDefaults(store, project);
     setError(why);

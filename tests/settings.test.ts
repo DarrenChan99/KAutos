@@ -1,10 +1,10 @@
 import { exportOpMode } from "../src/export/java";
-import { DEFAULT_SETTINGS, newProject } from "../src/model/project";
+import { newProject } from "../src/model/project";
+import { DEFAULT_SETTINGS, rangeOf, read, robotNotes, SETTINGS, settingsFrom, write } from "../src/model/settings";
 import type { Project } from "../src/model/types";
 import { simulate } from "../src/sim/simulate";
 import { KEYS, loadDefaults, saveAuto, saveDefaults, type Store } from "../src/store/library";
 import { freshProject, openAuto } from "../src/ui/session";
-import { rangeOf, read, robotNotes, SETTINGS, write } from "../src/ui/settingRows";
 import { branchAfterTip, flowerTrip, tipOnce } from "./fixtures/projects";
 
 const mem = (): Store => {
@@ -12,6 +12,12 @@ const mem = (): Store => {
   return { getItem: k => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); }, removeItem: k => { m.delete(k); } };
 };
 const rows = SETTINGS.flatMap(s => s.rows);
+
+const openStored = (p: Project): Project => {
+  const st = mem();
+  saveAuto(st, p);
+  return openAuto(st, p.id).project;
+};
 
 const paths = (v: unknown, at = ""): string[] =>
   typeof v === "number" ? [at] : typeof v === "object" && v !== null ? Object.entries(v).flatMap(([k, x]) => paths(x, at ? `${at}.${k}` : k)) : [];
@@ -58,10 +64,32 @@ it("write changes one number and leaves the project it was given alone", () => {
   expect(read(p, "field.cellA.x")).toBe(1456.92);
 });
 
-it("says which robot constant to change, only when the timing no longer matches it", () => {
-  const { robot } = newProject();
-  expect(robotNotes(robot)).toEqual([]);
-  expect(robotNotes({ ...robot, vMax: 1800 })).toEqual(["Timed at 1800 mm/s. The robot is set to 2100: change PATH_MAX_VELOCITY in PurePursuitConfig to match."]);
+it("says which robot constant to change, only when the simulation no longer matches it", () => {
+  const p = newProject(), note = (path: string, n: number) => robotNotes(write(p, path, n));
+  expect(robotNotes(p)).toEqual([]);
+  expect(note("robot.vMax", 1800)).toEqual(["Timed at 1800 mm/s. The robot is set to 2100: change PATH_MAX_VELOCITY in PurePursuitConfig to match."]);
+  expect(note("robot.pivotMs", 600)).toEqual(["Timed at 600 ms for an intake pivot. The robot is set to 400: change PIVOT_MOVE_MS in IntakeConfig to match."]);
+  expect(note("robot.length", 480)).toEqual([]);
+});
+
+describe("numbers from storage", () => {
+  const from = (path: string, n: number) => read(settingsFrom(write(newProject(), path, n)), path);
+  it("come into range, whole where a part makes no sense", () => {
+    expect([from("robot.capacity", 2.5), from("robot.capacity", -1), from("robot.vMax", 0), from("robot.vMax", 1e9), from("forceParkMsLeft", -5)]).toEqual([3, 1, 300, 3000, 0]);
+    expect(openStored(write(tipOnce(), "robot.capacity", -1)).robot.capacity).toBe(1);
+  });
+  it("keep a side's ends in order", () => {
+    const z = settingsFrom(write(write(newProject(), "field.loadingZone.x0", 500), "field.loadingZone.x1", 200)).field.loadingZone;
+    expect(z.x0).toBeLessThanOrEqual(z.x1);
+  });
+  it("come back as they were when the fields allow them, also with a smaller field", () => {
+    for (const r of rows) for (const end of ["min", "max"] as const) r.at.forEach((path, i) => {
+      const p = write(newProject(), path, rangeOf(newProject(), r, i)[end]);
+      expect(read(settingsFrom(p), path), path).toBe(read(p, path));
+    });
+    const small = write(newProject(), "field.size", 3000);
+    expect(settingsFrom(small).field).toEqual(small.field);
+  });
 });
 
 describe("defaults for new autos", () => {

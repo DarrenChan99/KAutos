@@ -30,6 +30,9 @@ export function openAuto(st: Store, id: string | null): { project: Project; erro
   }
 }
 
+/** Nothing to undo between these two. */
+export const sameAuto = (a: Project, b: Project): boolean => a === b || JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
+
 /** Undo and delete can remove what was selected. */
 export function validSel(p: Project, sel: Sel): Sel {
   if (sel.kind !== "step" && sel.kind !== "waypoint") return sel;
