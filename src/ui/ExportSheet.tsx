@@ -17,7 +17,7 @@ const names = (steps: Step[]) => new Intl.ListFormat("en").format(steps.map(s =>
 
 /** The Java, what to know before it runs, and the ways out. A modal dialog keeps the focus inside, closes on Esc and gives the focus back. */
 export function ExportSheet({ onClose }: { onClose: () => void }) {
-  const { auto, outcomes, fresh, failed, retry, exp, problems, showProblem, apply, copyPrompt, uncopied } = useSession();
+  const { auto, outcomes, fresh, failed, retry, exp, problems, showProblem, apply, copyPrompt, uncopied, exported } = useSession();
   const [section, setSection] = useState(""); // none: the whole OpMode
   const [copied, setCopied] = useState<"yes" | "prompt" | "refused" | null>(null);
   const sheet = useRef<HTMLDialogElement>(null), code = useRef<HTMLPreElement>(null);
@@ -38,12 +38,13 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
   }, [copied]);
 
   const close = () => sheet.current!.close();
-  const save = () => { if (java) download(java.name, java.text); };
+  const save = () => { if (!java) return; download(java.name, java.text); exported(); };
   const copy = async () => {
     if (!java) return;
     try {
       await navigator.clipboard.writeText(java.text);
       setCopied("yes");
+      exported();
     } catch {
       if (!code.current) return;
       code.current.parentElement!.focus();

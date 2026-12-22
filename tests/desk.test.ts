@@ -2,7 +2,7 @@ import { newProject } from "../src/model/project";
 import type { Project } from "../src/model/types";
 import { deleteAuto, duplicateAuto, KEYS, listAutos, loadAuto, renameAuto, restoreAuto, saveAuto, type Store } from "../src/store/library";
 import { Desk, type Saved } from "../src/ui/desk";
-import { openAuto } from "../src/ui/session";
+import { isUnplaced, openAuto, putDown } from "../src/ui/session";
 import { autoFile } from "../src/share/autoFile";
 
 /** A browser's storage. `before` runs ahead of each call, as another tab might, and can refuse it by throwing. */
@@ -383,5 +383,31 @@ describe("importing an auto", () => {
     expect(a.auto).toMatchObject({ id: x.id, startDelayMs: 11 });
     d.before = () => {};
     expect(names(st)).toEqual(["Xray"]);
+  });
+});
+
+describe("putting the robot of a new auto on the field", () => {
+  it("is one entry to undo, even where the start already was, and undo asks again", () => {
+    const { st } = setup(), a = tab(st, null), { start } = a.auto;
+    expect(isUnplaced(a.auto)).toBe(true);
+    a.draft.push(p => ({ ...p, alliance: "BLUE" }));
+    expect(isUnplaced(a.auto)).toBe(true);
+    a.draft.push(p => putDown(p, start));
+    expect(isUnplaced(a.auto)).toBe(false);
+    a.draft.undo();
+    expect([isUnplaced(a.auto), a.auto.alliance]).toEqual([true, "BLUE"]);
+    a.draft.redo();
+    expect(isUnplaced(a.auto)).toBe(false);
+  });
+  it("is asked only of an auto that is new here", () => {
+    const { st, x } = setup(), a = tab(st, null);
+    a.fresh();
+    expect(isUnplaced(a.auto)).toBe(true);
+    edit(a, 11); a.save();
+    const { id } = a.auto; // stored without a step, and without its robot placed
+    for (const get of [() => a.open(x.id), () => a.open(id), () => a.duplicate(id), () => a.import(autoFile(auto("Zulu")).text), () => a.restore(a.remove(id)!.gone!)]) {
+      get();
+      expect(isUnplaced(a.auto), a.auto.name).toBe(false);
+    }
   });
 });

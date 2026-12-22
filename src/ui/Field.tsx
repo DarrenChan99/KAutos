@@ -39,7 +39,7 @@ export function useFieldSpace(): FieldSpace {
 
 /** The field in mm. `children` are extra SVG layers on top, so the robot can't cover what they offer to grab; they read `useFieldSpace`. */
 export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) {
-  const { project, sim, sel, t, setTool, ghostAt, tab, test, outcomes, fresh } = useSession();
+  const { project, sim, sel, t, setTool, ghostAt, tab, test, outcomes, fresh, placing } = useSession();
   const { field } = project;
   const fit = useMemo(() => fitView(field.size), [field.size]);
   const [view, setView] = useState(fit), [fitted, setFitted] = useState(fit);
@@ -114,13 +114,13 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
             <Flowers project={project} tm={tm} selTrip={selTrip} s={s} />
             {ballsAt(sim, t, field).map((b, i) => <Ball key={i} at={b} d={field.ballDiameter} s={s} />)}
             <Label x={40} y={field.size - 100 - 6 / s} s={s}>Garden</Label>
-            <g style={{ color: "var(--text-3)" }}><Robot ghost {...project.start} size={project.robot} s={s} /></g>
+            {!placing && <g style={{ color: "var(--text-3)" }}><Robot ghost {...project.start} size={project.robot} s={s} /></g>}
             {ghosts.map((d, i) => <path key={i} className="ghostpath" d={d} strokeDasharray={`${4 / s} ${4 / s}`} style={{ strokeWidth: 1.25 / s }} />)}
             {unrun.map(l => <path key={l.id} d={l.d} fill="none" strokeLinecap="round" strokeLinejoin="round" style={{ stroke: tripColor(project, tm.get(l.id) ?? null), strokeOpacity: "var(--trip-quiet)", strokeWidth: 2 / s }} />)}
             <Trips project={project} sim={sim} tm={tm} selTrip={selTrip} s={s} />
-            <Park project={project} sim={sim} s={s} />
+            {!placing && <Park project={project} sim={sim} s={s} />}
             <Looks project={project} sim={sim} t={t} s={s} />
-            <Robot {...at} size={project.robot} state={robotState(f)} turret={turretDeg(at, aimCell(project, sim, f) === "A" ? field.cellA : field.cellB)} s={s} />
+            {!placing && <Robot {...at} size={project.robot} state={robotState(f)} turret={turretDeg(at, aimCell(project, sim, f) === "A" ? field.cellA : field.cellB)} s={s} />}
             <Shots sim={sim} t={t} field={field} s={s} />
             <Space value={space}>{children}</Space>
             {ghostAt !== null && <NewStep at={poseAt(sim, ghostAt)} t={ghostAt} project={project} s={s} />}
@@ -129,7 +129,7 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
       </div>
       <div className="tools" role="group" aria-label="Tools">
         {TOOLS.map(b => (
-          <button key={b.tool} type="button" className={b.tool === tool ? "tool on" : "tool"} aria-pressed={b.tool === tool} aria-label={b.label} title={b.label} onClick={() => setTool(b.tool)}><Icon name={b.icon} /></button>
+          <button key={b.tool} type="button" className={b.tool === tool ? "tool on" : "tool"} aria-pressed={b.tool === tool} aria-label={b.label} disabled={placing && b.tool === "draw"} title={b.label} onClick={() => setTool(b.tool)}><Icon name={b.icon} /></button>
         ))}
       </div>
       <div className="zoom" role="group" aria-label="View">

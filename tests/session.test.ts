@@ -19,10 +19,18 @@ describe("freshProject", () => {
 
 describe("keyAction", () => {
   const step: Sel = { kind: "step", id: "s" }, node: Sel = { kind: "waypoint", id: "s", index: 0 };
-  const press = (key: string, o: Partial<{ meta: boolean; shift: boolean; typing: boolean; tool: "select" | "draw" | "pan"; sel: Sel; overlay: boolean }> = {}) => {
-    const { meta = false, shift = false, typing = false, tool = "select", sel = { kind: "none" }, overlay = false } = o;
-    return keyAction({ key, meta, shift, typing }, { tool, sel, overlay });
+  const press = (key: string, o: Partial<{ meta: boolean; shift: boolean; typing: boolean; tool: "select" | "draw" | "pan"; sel: Sel; overlay: boolean; placing: boolean }> = {}) => {
+    const { meta = false, shift = false, typing = false, tool = "select", sel = { kind: "none" }, overlay = false, placing = false } = o;
+    return keyAction({ key, meta, shift, typing }, { tool, sel, overlay, placing });
   };
+  it("only turns the robot and undoes while the robot is being placed", () => {
+    for (const key of [" ", "a", "ArrowLeft", "Delete"]) expect(press(key, { placing: true })).toBeNull();
+    expect(press("r", { placing: true })).toBe("turnStart");
+    expect(press("z", { placing: true, meta: true })).toBe("undo");
+    expect(press("r", { placing: true, meta: true })).toBeNull();
+    expect(press("r", { placing: true, typing: true })).toBeNull();
+    expect(press("r")).toBeNull();
+  });
   it("never steals typing", () => {
     for (const key of ["Backspace", "Delete"]) {
       expect(press(key, { typing: true, sel: step })).toBeNull();

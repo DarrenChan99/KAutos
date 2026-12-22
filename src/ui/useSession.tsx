@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { wrapDeg } from "../field/geom";
 import { addLook, findStep, insertStep, newStepsAt } from "../model/project";
-import type { Branching, Project, StepKind } from "../model/types";
+import type { Branching, Pose, Project, StepKind } from "../model/types";
 import { holds, optsOf, PLAN, unforced, type Cause } from "../sim/outcomes";
 import { simulate } from "../sim/simulate";
 import { debounce, dismiss, KEYS, nameProblem, renameAuto, type Store } from "../store/library";
@@ -10,8 +11,9 @@ import { agentPrompt, type PromptKind } from "../share/prompts";
 import { causeText } from "../sim/words";
 import { exportNow, othersNow, problems as allProblems, runProblems, survey, worthSaying, type Problem } from "./problems";
 import { Desk, type Gone, type Saved } from "./desk";
-import { THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
+import { isUnplaced, putDown, THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
+import { checklist } from "./start";
 import { testing, type Found, type TestAction, type Testing } from "./testing";
 import { insertTarget, insertTime, shownSide, startOf, type Spot } from "./tree";
 import { download, type ToastMsg } from "./ui";
@@ -42,6 +44,9 @@ export const TICK_MS = 20;
 /** Outcomes are worked out once edits have stopped for this long, in slices short enough to fit between frames. */
 const SETTLED_MS = 250, SLICE_MS = 5;
 
+/** The checklist of an auto made just now, for as long as it is open. */
+const guideFor = (p: Project) => ({ on: isUnplaced(p), played: false, exported: false });
+
 function useSessionState(boot: Boot) {
   const told = useRef<(r: Saved) => void>(() => {});
   const [desk] = useState(() => new Desk(store, boot, r => told.current(r))), { draft } = desk;
@@ -55,7 +60,8 @@ function useSessionState(boot: Boot) {
   const [exporting, setExportingOnly] = useState(!!boot.exporting && boot.project.steps.length > 0);
   const [importing, setImportingOnly] = useState(false);
   const [uncopied, setUncopied] = useState<string | null>(null); // a prompt the browser didn't let through, to copy by hand
-  const [startConfirmed, setStartConfirmed] = useState(false);
+  const placing = isUnplaced(auto), [turn, setTurn] = useState(0); // a new auto first asks where the robot starts, and which way it faces
+  const [guided, setGuided] = useState(() => guideFor(boot.project));
   const [toast, showToast] = useState<ToastMsg | null>(boot.note ? { text: boot.note } : null);
   const [owed, setOwed] = useState<ToastMsg[]>([]); // stay until they are dismissed: other toasts only cover them
   const owe = (msg: ToastMsg) => setOwed(was => [...was, { ...msg, stays: true }]);
@@ -111,6 +117,9 @@ function useSessionState(boot: Boot) {
     return allProblems(real, plan, exp, run.test ? [...others, ...worthSaying(runProblems(run.project, sim, run.test), run.test, outcomes?.list ?? [])] : others);
   }, [outcomes, failedOn, run, real, plan, exp, sim]);
 
+  const guide = guided.on ? checklist(auto, { ...guided, placed: !placing }, problems.length) : null;
+  if (guide?.every(Boolean)) setGuided(was => ({ ...was, on: false })); // done for good, whatever is edited next
+
   const sel = useMemo(() => visibleSel(project, sim, rawSel), [project, sim, rawSel]);
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
   const onDrive = selId !== null && findStep(project, selId)?.step.kind === "drive";
@@ -163,6 +172,7 @@ function useSessionState(boot: Boot) {
   /** "live" shows a change without an entry to undo (a drag, a path being drawn); see `Draft`. */
   const apply = (fn: (p: Project) => Project, mode: "push" | "live" = "push") => act(() => draft[mode](fn));
   const commit = () => act(() => draft.commit());
+  const place = (start: Pose) => apply(p => putDown(p, start));
 
   // ---- drawing. Whatever ends it keeps the path as one entry to undo; only Esc throws it away.
   const endDraw = () => { commit(); setToolOnly(was => was === "draw" ? "select" : was); };
@@ -183,12 +193,14 @@ function useSessionState(boot: Boot) {
     setExportingOnly(open);
   };
   const setImporting = (open: boolean) => { endDraw(); setImportingOnly(open); };
+  /** The Java, or a prompt with it, was copied or saved. */
+  const exported = () => setGuided(was => ({ ...was, exported: true }));
   /** Did it get to the clipboard? If not, it is on show. */
   const copyPrompt = async (kind: PromptKind): Promise<boolean> => {
     const text = agentPrompt(kind, auto, exp.state === "ready" ? exp.text : "");
-    try { await navigator.clipboard.writeText(text); return true; } catch { showToast(null); setUncopied(text); return false; } // an older "Copied" would be wrong now
+    try { await navigator.clipboard.writeText(text); if (kind === "addToTeamCode" || kind === "updateTeamCode") exported(); return true; } catch { showToast(null); setUncopied(text); return false; } // an older "Copied" would be wrong now
   };
-  const setAdding = (at: Adding | null) => { if (at !== null) { endDraw(); setTab("steps"); } setAddingOnly(at); };
+  const setAdding = (at: Adding | null) => { if (placing && at !== null) return; if (at !== null) { endDraw(); setTab("steps"); } setAddingOnly(at); };
 
   const step = (dir: "undo" | "redo") => {
     endDraw(); // also an unfinished drag, so undo returns to where it began
@@ -200,7 +212,7 @@ function useSessionState(boot: Boot) {
   const replaced = () => {
     const p = desk.auto;
     remember(KEYS.open, p.id);
-    setProject(p); setSave("saved"); setSel({ kind: "none" }); setSettingsOnly(false); setExportingOnly(false); setTime(0); setToolOnly("select"); setAddingOnly(null); setStartConfirmed(false); setLive(false);
+    setProject(p); setSave("saved"); setSel({ kind: "none" }); setSettingsOnly(false); setExportingOnly(false); setTime(0); setToolOnly("select"); setAddingOnly(null); setTurn(0); setGuided(guideFor(p)); setLive(false);
     show({ type: "opened" }); showToast(was => was?.stays ? was : test && { text: "Back to the plan: the test was of another auto", brief: true });
     setLibraryVersion(v => v + 1);
   };
@@ -282,6 +294,7 @@ function useSessionState(boot: Boot) {
   };
   /** Draw goes on with the selected drive, or adds one. */
   const setTool = (next: Tool) => {
+    if (placing && next === "draw") return;
     if (next !== "draw") { endDraw(); setToolOnly(next); }
     else if (!onDrive) addStep("drive", addTarget);
     else if (tool !== "draw") { select({ kind: "step", id: selId! }); draw(); }
@@ -291,7 +304,7 @@ function useSessionState(boot: Boot) {
   const isForced = useMemo(() => unforced(auto) !== auto, [auto]);
   /** Runs a cause everywhere; null is the plan. An element kept from an earlier render may call it, so it must not read `test` or `tour`. */
   const startTest = (cause: Cause[] | null) => { endDraw(); show({ type: "test", cause }); };
-  const playAll = () => { endDraw(); if (fresh) { setTime(0); show({ type: "playAll", found }); } };
+  const playAll = () => { endDraw(); if (fresh) { setTime(0); setGuided(was => ({ ...was, played: true })); show({ type: "playAll", found }); } };
   /** The run on show has played to its end. */
   const played = () => { if (tour && tour.at + 1 < tour.list.length) setTime(0); show({ type: "played" }); };
 
@@ -320,7 +333,9 @@ function useSessionState(boot: Boot) {
     endDraw();
     if (playing) setTime(Math.round(t / TICK_MS) * TICK_MS);
     else if (t >= stopT(sim)) setTime(0);
-    show({ type: "play", on: !playing && endT(sim) > 0 });
+    const on = !playing && endT(sim) > 0;
+    if (on) setGuided(was => ({ ...was, played: true }));
+    show({ type: "play", on });
   };
 
   // ---- theme
@@ -343,7 +358,7 @@ function useSessionState(boot: Boot) {
     exp, problems, showProblem, lookBefore, openError, dismissOpenError: () => { dismiss(store, openError!); setOpenError(null); },
     auto, save, openId, newAuto, duplicate, remove, rename, library, setLibrary, libraryVersion,
     importing, setImporting, importAuto, saveFile, copyPrompt, uncopied, dismissUncopied: () => setUncopied(null),
-    startConfirmed, confirmStart: () => setStartConfirmed(true),
+    placing, turn, turnStart: () => setTurn(d => wrapDeg(d + 90)), place, guide, exported,
     theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },
     tool, setTool, settings, setSettings, exporting, setExporting, toast: toast ?? owed.at(-1) ?? null, showToast, closeToast,
   };

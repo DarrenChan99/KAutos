@@ -1,5 +1,5 @@
 import { findStep, freeName, newProject, repair } from "../model/project";
-import type { Project } from "../model/types";
+import type { Pose, Project } from "../model/types";
 import { simulate } from "../sim/simulate";
 import { isGone, listAutos, loadAuto, loadDefaults, storedText, unreadable, type Store, type Unreadable } from "../store/library";
 
@@ -9,9 +9,19 @@ export type ThemePref = "system" | "light" | "dark";
 export const THEME_KEY = "kautos.v1.theme";
 export const GRID_KEY = "kautos.v1.grid";
 
+/** On a new auto, until its robot is put on the field. A symbol goes along with edits and undo but is never stored, so an auto from anywhere else has its start. */
+const UNPLACED = Symbol("unplaced");
+type New = Project & { [UNPLACED]?: true };
+export const isUnplaced = (p: Project): boolean => !!(p as New)[UNPLACED];
+export function putDown(p: Project, start: Pose): Project {
+  const { [UNPLACED]: _, ...placed } = p as New;
+  return { ...placed, start };
+}
+
 /** A new auto under the first free name of NewAuto, NewAuto2, …, with this browser's default settings. */
 export function freshProject(st: Store, alliance: "RED" | "BLUE" = "RED"): Project {
-  return { ...newProject(freeName(new Set(listAutos(st).map(a => a.name)), "NewAuto")), ...loadDefaults(st), alliance };
+  const p: New = { [UNPLACED]: true, ...newProject(freeName(new Set(listAutos(st).map(a => a.name)), "NewAuto")), ...loadDefaults(st), alliance };
+  return p;
 }
 
 /** What couldn't be opened, and a copy of it: a file's name and its text. `id`: the stored auto, when it is only that one. */
@@ -43,7 +53,7 @@ export function openAuto(st: Store, id: string | null): { project: Project; base
 }
 
 /** Nothing to undo between these two. */
-export const sameAuto = (a: Project, b: Project): boolean => a === b || JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
+export const sameAuto = (a: Project, b: Project): boolean => a === b || isUnplaced(a) === isUnplaced(b) && JSON.stringify({ ...a, updatedAt: 0 }) === JSON.stringify({ ...b, updatedAt: 0 });
 
 /** Undo and delete can remove what was selected. */
 export function validSel(p: Project, sel: Sel): Sel {
@@ -54,19 +64,20 @@ export function validSel(p: Project, sel: Sel): Sel {
   return sel;
 }
 
-export type KeyCmd = "play" | "back100" | "fwd100" | "undo" | "redo" | "export" | "addStep" | "deleteStep" | "deleteNode" | "drawUndoPoint" | "drawFinish" | "drawCancel" | "deselect";
+export type KeyCmd = "play" | "back100" | "fwd100" | "undo" | "redo" | "export" | "addStep" | "deleteStep" | "deleteNode" | "drawUndoPoint" | "drawFinish" | "drawCancel" | "deselect" | "turnStart";
 
 const PLAIN: Record<string, KeyCmd> = { " ": "play", ArrowLeft: "back100", ArrowRight: "fwd100", a: "addStep" };
 const DRAW: Record<string, KeyCmd> = { Backspace: "drawUndoPoint", Delete: "drawUndoPoint", Enter: "drawFinish", Escape: "drawCancel" };
 
-/** The one map from global keys to commands. `typing` = focus is in a text field, `overlay` = an open menu or sheet owns the keys. */
-export function keyAction(e: { key: string; meta: boolean; shift: boolean; typing: boolean }, ctx: { tool: Tool; sel: Sel; overlay: boolean }): KeyCmd | null {
+/** The one map from global keys to commands. `typing` = focus is in a text field, `overlay` = an open menu or sheet owns the keys, `placing` = a new auto's robot isn't on the field yet. */
+export function keyAction(e: { key: string; meta: boolean; shift: boolean; typing: boolean }, ctx: { tool: Tool; sel: Sel; overlay: boolean; placing: boolean }): KeyCmd | null {
   if (e.typing || ctx.overlay) return null;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (e.meta) {
     if (key === "z") return e.shift ? "redo" : "undo";
     return key === "e" && !e.shift ? "export" : null;
   }
+  if (ctx.placing) return key === "r" ? "turnStart" : null;
   if (ctx.tool === "draw" && DRAW[key]) return DRAW[key];
   if (key === "Delete" || key === "Backspace") return ctx.sel.kind === "waypoint" ? "deleteNode" : ctx.sel.kind === "step" ? "deleteStep" : null;
   if (key === "Escape") return ctx.sel.kind === "none" ? null : "deselect";

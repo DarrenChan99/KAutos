@@ -14,6 +14,7 @@ import { plural, sideCondition } from "../sim/words";
 import { sideName } from "./labels";
 import { fmtMm, fmtNum, fmtS, pathLength, type Range } from "./format";
 import { pickReason, startPose, swapKind, swapProblem } from "./branch";
+import { Checklist } from "./FirstRun";
 import { Icon } from "./Icon";
 import { NumField, TextField } from "./NumField";
 import { problemsIn, type Problem } from "./problems";
@@ -30,7 +31,7 @@ interface Edit { project: Project; sim: SimResult; list: Outcome[]; apply: (fn: 
 type Of<K extends Step["kind"]> = Extract<Step, { kind: K }>;
 
 export function Inspector() {
-  const { project, sim, sel, save, t, apply, select, showSide, tool, test, startTest, problems, outcomes, fresh } = useSession();
+  const { project, sim, sel, save, t, apply, select, showSide, tool, test, startTest, problems, outcomes, fresh, placing } = useSession();
   const saveError = typeof save === "object" ? save.error : null;
   // Kept as one element, so playing doesn't redraw it. `apply` and `select` work on current state.
   const panel = useMemo(() => {
@@ -43,12 +44,13 @@ export function Inspector() {
       <>
         <Head title={project.name}>Select a step to edit it</Head>
         <Sect><TextField key={project.id} label="Name" value={project.name} check={validateProjectName} error={saveError} onCommit={name => apply(p => ({ ...p, name }))} /></Sect>
+        <Checklist />
       </>
     );
   }, [project, sim, sel, saveError, tool, test, problems, outcomes, fresh]);
   return (
     <aside className="right" aria-label="Inspector">
-      <div className="scroll">{panel}<Readouts project={project} sim={sim} t={t} /></div>
+      <div className="scroll">{placing ? <Checklist /> : <>{panel}<Readouts project={project} sim={sim} t={t} /></>}</div>
     </aside>
   );
 }

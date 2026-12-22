@@ -7,6 +7,7 @@ import { simulate } from "../sim/simulate";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
 import { ExportSheet } from "./ExportSheet";
 import { Field } from "./Field";
+import { Ask, FirstSteps, PlaceStart } from "./FirstRun";
 import { Inspector } from "./Inspector";
 import { TestBar } from "./Outcomes";
 import { PathEditor } from "./PathEditor";
@@ -96,7 +97,7 @@ function Notice() {
 }
 
 function Shell() {
-  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, setAdding, settings, exporting, setExporting, importing, setImporting, uncopied, dismissUncopied, toast, showToast, closeToast } = useSession();
+  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, setAdding, settings, exporting, setExporting, importing, setImporting, uncopied, dismissUncopied, placing, turnStart, toast, showToast, closeToast } = useSession();
 
   // Space presses a button reached with Tab, but plays after a click on one. Read at focus time:
   // Chrome turns :focus-visible on for a clicked button as soon as any key goes down.
@@ -138,6 +139,7 @@ function Shell() {
       drawFinish: () => setTool("select"),
       drawCancel: discard,
       deselect: () => select({ kind: "none" }),
+      turnStart,
     };
     const onKey = (e: KeyboardEvent) => {
       const at = document.activeElement, combo = e.metaKey || e.ctrlKey;
@@ -146,7 +148,7 @@ function Shell() {
       if (e.key === "Escape" && settings) return; // closes them
       const cmd = keyAction(
         { key: e.key, meta: combo, shift: e.shiftKey, typing: !!at?.matches(combo ? TEXT : `${TEXT}, input, select`) },
-        { tool, sel, overlay: document.querySelector("[data-overlay]") !== null },
+        { tool, sel, overlay: document.querySelector("[data-overlay]") !== null, placing },
       );
       const fn = cmd && run[cmd];
       if (!fn) return;
@@ -161,9 +163,9 @@ function Shell() {
   return (
     <>
       <TopBar />
-      <StepTree />
+      {placing ? <FirstSteps /> : <StepTree />}
       <main>
-        <div className="canvas"><Field tool={tool}><PathEditor /></Field><div className="bars"><TestBar /><Notice key={project.id} /></div></div>
+        <div className={placing ? "canvas placing" : "canvas"}><Field tool={tool}>{placing ? <PlaceStart key={project.id} /> : <PathEditor />}</Field><div className="bars"><TestBar /><Notice key={project.id} />{placing && <Ask />}</div></div>
         <Timeline />
       </main>
       {settings ? <Settings /> : <Inspector />}

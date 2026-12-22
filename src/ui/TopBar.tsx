@@ -21,7 +21,7 @@ const Logo = () => (
 );
 
 export function TopBar() {
-  const { project, save, theme, setTheme, settings, setSettings, library, setLibrary, setExporting } = useSession(), empty = project.steps.length === 0;
+  const { project, save, theme, setTheme, settings, setSettings, library, setLibrary, setExporting, placing } = useSession(), empty = project.steps.length === 0;
   const [agents, setAgents] = useState(false), agent = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLButtonElement>(null), close = () => setLibrary(false);
   const { label, icon, next } = THEMES[theme];
@@ -37,8 +37,7 @@ export function TopBar() {
             onClick={e => { e.currentTarget.focus(); /* Safari doesn't */ setLibrary(!library); }}><span className="nm">{project.name}</span><Icon name="chev" /></button>
           {library && <Library button={title} onClose={close} />}
         </span>
-        <span className="swatch" style={{ background: red ? "var(--tape-red)" : "var(--tape-blue)" }} />
-        {red ? "Red alliance" : "Blue alliance"}
+        {!placing && <><span className="swatch" style={{ background: red ? "var(--tape-red)" : "var(--tape-blue)" }} />{red ? "Red alliance" : "Blue alliance"}</>}
       </span>
       <span className="spacer" />
       <span className={error ? "save error" : "save"} role="status" title={error ?? undefined}>{error ?? (save === "saving" ? "Saving" : "Saved")}</span>

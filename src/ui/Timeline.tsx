@@ -16,7 +16,7 @@ const pct = (ms: number, of = END_MS) => `${(ms / of) * 100}%`;
 const sec = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 export function Timeline() {
-  const { project, sim, sel, select, t, setT, playing, played, togglePlay, tour, tool } = useSession();
+  const { project, sim, sel, select, t, setT, playing, played, togglePlay, tour, tool, placing } = useSession(), empty = project.steps.length === 0;
   const [scrubbing, setScrubbing] = useState(false);
   const press = useRef<{ x: number; dragged: boolean } | null>(null);
   const end = endT(sim), stop = useMemo(() => stopT(sim), [sim]);
@@ -69,7 +69,7 @@ export function Timeline() {
   return (
     <div className="timeline">
       <div className="transport">
-        <Button className="primary lg play" disabled={end === 0} onClick={togglePlay}><Icon name={playing ? "pause" : "play"} />{playing ? "Pause" : "Play"}</Button>
+        <Button className="primary lg play" disabled={end === 0 || placing} onClick={togglePlay}><Icon name={playing ? "pause" : "play"} />{playing ? "Pause" : "Play"}</Button>
         <Button className="ghost lg icon" aria-label="Previous step" title="Previous step" onClick={() => jump(-1)}><Icon name="back" /></Button>
         <Button className="ghost lg icon" aria-label="Next step" title="Next step" onClick={() => jump(1)}><Icon name="fwd" /></Button>
         <div className="clock"><span className="big">{sec(ended ? end : t)}</span><span className="num muted">of {sec(end)}</span></div>
@@ -79,9 +79,9 @@ export function Timeline() {
             : <><Key>Space</Key>play <Key>←</Key><Key>→</Key>step</>}
         </span>
       </div>
-      <div className="track" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={e => { if (!e.currentTarget.hasPointerCapture(e.pointerId)) onUp(); }} onPointerCancel={onUp}>
+      <div className={empty ? "track empty" : "track"} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={e => { if (!e.currentTarget.hasPointerCapture(e.pointerId)) onUp(); }} onPointerCancel={onUp}>
         <Lane project={project} sim={sim} sel={sel} select={select} />
-        <div className="playhead" style={{ left: pct(t) }} />
+        {!empty && <div className="playhead" style={{ left: pct(t) }} />}
       </div>
     </div>
   );
@@ -105,6 +105,7 @@ const Lane = memo(function Lane({ project, sim, sel, select }: { project: Projec
         <div className="tk park" style={{ left: pct(park) }} title={`Force park at ${sec(park)}`}><span className="lab">Park</span></div>
       </div>
       <div className="lane">
+        {project.steps.length === 0 && "Steps you add play here, 30 s in all"}
         {blocks.map(k => {
           const on = k.trip === null ? selId !== null && k.stepIds.includes(selId) : k.trip === selTrip;
           const len = k.b - k.a || 1, [name, what] = k.label.split(" · ");

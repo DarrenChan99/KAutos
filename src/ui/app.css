@@ -565,3 +565,33 @@ body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }
 .sheet.small .sh-err { max-height: 120px; overflow-y: auto; align-items: flex-start; }
 .sheet.small .sh-err svg.i { flex: none; margin-top: 2px; }
 .sheet.small .sh-err span { min-width: 0; overflow-wrap: anywhere; }
+
+/* First run */
+.placing .field > svg { top: 104px; height: calc(100% - 128px); }
+.placing:has(.banner) .field > svg { top: 152px; height: calc(100% - 176px); }
+.bars > .ask { padding-top: 8px; text-align: center; pointer-events: none; }
+.ask h1 { font: 500 var(--t-xl)/var(--lh-xl) var(--font); }
+.ask p { margin-top: 4px; color: var(--text-2); }
+.first h2 { display: flex; justify-content: space-between; margin-bottom: 8px; font: 400 var(--t-sm)/var(--lh-sm) var(--font); color: var(--text-2); }
+.first > :not(h2) + h2 { margin-top: 24px; }
+.first p, .first .num { font-size: var(--t-sm); color: var(--text-3); }
+.unplaced { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 12px; border: 1px dashed var(--line-strong); border-radius: var(--r-card); color: var(--text-3); }
+.guide h3 { margin-bottom: 8px; }
+.guide ol { list-style: none; }
+.guide li { display: flex; align-items: center; gap: 12px; height: 32px; color: var(--text-3); }
+.guide .dot { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border: 1px solid var(--line-strong); border-radius: 6px; }
+.guide .now { color: var(--text); font-weight: 500; }
+.guide .now .dot { border-color: var(--ink); }
+.guide .now .dot::after { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--ink); }
+.guide .done { color: var(--text-2); }
+.guide .done .dot { background: var(--raised-2); border-color: transparent; color: var(--text); }
+.sect > .aside { margin-top: 12px; font-size: var(--t-sm); color: var(--text-3); }
+.veil { fill: var(--canvas); fill-opacity: .62; }
+.spot { cursor: pointer; outline: none; }
+.spot rect { fill: var(--surface); fill-opacity: .7; stroke: var(--text-2); }
+.spot text { fill: var(--text-2); }
+.mover { cursor: grab; }
+.mover:active { cursor: grabbing; }
+.start-chip { text-align: center; pointer-events: none; }
+.track.empty { pointer-events: none; }
+.track.empty .lane { display: flex; align-items: center; padding: 0 12px; border: 1px dashed var(--line-strong); border-radius: 8px; color: var(--text-3); font-size: var(--t-sm); }
