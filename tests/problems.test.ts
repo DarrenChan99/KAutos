@@ -319,6 +319,10 @@ it("asks for a Cell in plain words", () => {
   expect(ask(p)).toEqual(["shoot3 aims at Cell A as planned, but at Cell B when shoot2 misses 1 ball."]);
   expect(ask({ ...p, startDelayMs: 28000 })).toEqual(["KAutos found no run that shows where the robot is when shoot3 shoots, so it can't tell which Cell to aim at."]);
   expect(ask(params(p, "shoot3", { target: "B" }))).toBe("ready");
+  let [q] = add(newProject("T"), "drive", to([600, 800]));
+  [q] = add(q, "shoot", {}, null, null);
+  q = { ...q, steps: q.steps.map(s => ({ ...s, after: { mode: "none" } })) };
+  expect(ask(q)).toEqual(["shoot1 may aim at Cell A or Cell B, depending on how long steps take: drive1 and shoot1 don't wait for each other."]);
 });
 
 describe("the banner's entry", () => {

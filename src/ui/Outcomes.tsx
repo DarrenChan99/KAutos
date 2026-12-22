@@ -6,7 +6,8 @@ import { endT } from "./blocks";
 import { against } from "./branch";
 import { fmtS } from "./format";
 import { Icon } from "./Icon";
-import { causeText, outcomeTitle, plural, sideName } from "./labels";
+import { causeText, plural } from "../sim/words";
+import { outcomeTitle, sideName } from "./labels";
 import { Button } from "./ui";
 import { useSession } from "./useSession";
 

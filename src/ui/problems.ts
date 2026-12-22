@@ -10,7 +10,8 @@ import type { SimResult } from "../sim/simulate";
 import type { SimEvent } from "../sim/world";
 import { frameAt } from "./fieldGeom";
 import { fmtS, pathLength } from "./format";
-import { lowerFirst, plural, sideName, whenText } from "./labels";
+import { lowerFirst, plural, whenText } from "../sim/words";
+import { sideName } from "./labels";
 import { startOf } from "./tree";
 
 export type ExportTarget = "opmode" | { section: string };
@@ -43,7 +44,8 @@ export const exportNow = (found: { auto: Project; list: Outcome[] } | null, auto
   : { state: "checking" };
 
 /** What a shot without a settled Cell would do, in words. */
-export function askText(p: Project, { step, aims: [a, b] }: Undecided): string {
+export function askText(p: Project, { step, aims: [a, b], race }: Undecided): string {
+  if (race) return `${step.name} may aim at Cell A or Cell B, depending on how long steps take: ${race[0].name} and ${race[1].name} don't wait for each other.`;
   if (!a || !b) return `KAutos found no run that shows where the robot is when ${step.name} shoots, so it can't tell which Cell to aim at.`;
   const how = ({ cell, from: { cause } }: Aim) => `at Cell ${cell} ${sameCause(cause, PLAN) ? "as planned" : lowerFirst(whenText(p, cause))}`;
   return `${step.name} aims ${how(a)}, but ${how(b)}.`;

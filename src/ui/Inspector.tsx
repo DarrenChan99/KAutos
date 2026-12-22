@@ -10,7 +10,8 @@ import type { After, Branching, Pose, Project, Step, Waypoint } from "../model/t
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import { frameAt, poseAt, tripColor } from "./fieldGeom";
-import { plural, sideCondition, sideName } from "./labels";
+import { plural, sideCondition } from "../sim/words";
+import { sideName } from "./labels";
 import { fmtMm, fmtNum, fmtS, pathLength, type Range } from "./format";
 import { pickReason, startPose, swapKind, swapProblem } from "./branch";
 import { Icon } from "./Icon";

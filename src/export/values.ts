@@ -1,11 +1,12 @@
 import { findStep, walk } from "../model/project";
 import type { Pose, Project, Step } from "../model/types";
 import { isAssumed, runs, wasRight, type Outcome } from "../sim/outcomes";
+import { raceFor, type Race } from "./timing";
 
 /** A Cell that a shot aims at, and the simplest run where it does. */
 export interface Aim { cell: "A" | "B"; from: Outcome }
-/** A shot at the auto target that the runs don't settle a Cell for: `aims` has two that disagree, or none. */
-export interface Undecided { step: Step; aims: Aim[] }
+/** A shot at the auto target that has no sure Cell: `aims` has two that disagree, or none, or there is a race. */
+export interface Undecided { step: Step; aims: Aim[]; race: Race | null }
 
 /** The runs that get to a step, the plan first and those that rest on an assumption last. */
 const reaching = (list: Outcome[], id: string): Outcome[] => {
@@ -13,23 +14,19 @@ const reaching = (list: Outcome[], id: string): Outcome[] => {
   return [...all.filter(o => !isAssumed(o.cause)), ...all.filter(o => isAssumed(o.cause))];
 };
 
-/** Was a branch made to go by a side the robot isn't on, with the robot still there at `id`? The other half has the other Cell. */
-function misplaced(p: Project, { cause, sim }: Outcome, id: string): boolean {
-  const at = (step: string) => { const { start } = sim.spans.get(step)!; return { start, ...sim.frames.find(f => f.t >= start)! }; }, now = at(id);
-  return cause.some(c => {
-    if (c.kind !== "assumed" || findStep(p, c.stepId)!.step.kind !== "pickBySide") return false;
-    const then = at(c.stepId);
-    return then.start <= now.start && then.x === now.x && then.y === now.y;
-  });
-}
+/** Does the run rest on a side of a pickBySide that nothing found takes? Then the robot is on the wrong half of the field for it. */
+const isElsewhere = (p: Project, { cause }: Outcome): boolean => cause.some(c => c.kind === "assumed" && findStep(p, c.stepId)!.step.kind === "pickBySide");
 
-/** The Cells an auto target is, over the runs where the robot is right about the HIVE at every branch before the shot, or else over them all. */
-export function aimsOf(p: Project, list: Outcome[], id: string): Aim[] {
-  const right = ({ sim }: Outcome) => [...sim.picks].every(([pick, how]) => sim.spans.get(pick)!.start > sim.spans.get(id)!.start || wasRight(p, pick, how));
+/** What an auto target comes to: the Cells it is, over the runs where the robot is right about the HIVE at every branch before the shot, or else over them all, and two steps whose timing decides it. */
+export function settle(p: Project, list: Outcome[], shot: Step): Pick<Undecided, "aims" | "race"> {
+  const { id } = shot, right = ({ sim }: Outcome) => [...sim.picks].every(([pick, how]) => sim.spans.get(pick)!.start > sim.spans.get(id)!.start || wasRight(p, pick, how));
   const all = reaching(list, id), sure = all.filter(right), from = sure.length ? sure : all;
-  if (from.every(o => misplaced(p, o, id))) return [];
-  return (["A", "B"] as const).flatMap(cell => { const o = from.find(o => o.sim.aims.get(id) === cell); return o ? [{ cell, from: o }] : []; })
+  if (from.every(o => isElsewhere(p, o))) return { aims: [], race: null };
+  const aims = (["A", "B"] as const).flatMap(cell => { const o = from.find(o => o.sim.aims.get(id) === cell); return o ? [{ cell, from: o }] : []; })
     .sort((a, b) => from.indexOf(a.from) - from.indexOf(b.from));
+  let race: Race | null = null;
+  if (aims.length === 1) for (const o of from) race ??= raceFor(p, o.sim, shot);
+  return { aims, race };
 }
 
 /** Where a drive or flower starts, in the simplest run that gets to it. */
@@ -41,10 +38,10 @@ export function startOf(list: Outcome[], id: string): { pose: Pose; from: Outcom
 /** The time limit a drive gets when the step has none: half as long again as the sim took. */
 export const driveTimeoutMs = (simMs: number): number => Math.max(1000, Math.ceil(simMs * 1.5 / 100) * 100);
 
-/** The time limit from the run where a drive takes longest. */
+/** The time limit from the run where a drive takes longest. Force park cutting it short says nothing of how long it takes. */
 export function limitOf(list: Outcome[], id: string): { ms: number; from: Outcome } | null {
   return reaching(list, id).reduce<{ ms: number; from: Outcome } | null>((most, from) => {
-    const { start, end } = from.sim.spans.get(id)!, ms = end === null ? 0 : driveTimeoutMs(end - start);
+    const { start, end, cut } = from.sim.spans.get(id)!, ms = end === null || cut ? 0 : driveTimeoutMs(end - start);
     return ms > (most?.ms ?? 0) ? { ms, from } : most;
   }, null);
 }
@@ -59,11 +56,25 @@ function exported(p: Project, sectionId?: string): Step[] {
 /** The shots that must be given a Cell before there is Java. */
 export const undecided = (p: Project, list: Outcome[], sectionId?: string): Undecided[] => exported(p, sectionId).flatMap(step => {
   if (step.kind !== "shoot" || step.params.target !== "auto") return [];
-  const aims = aimsOf(p, list, step.id);
-  return aims.length === 1 ? [] : [{ step, aims }];
+  const { aims, race } = settle(p, list, step);
+  return aims.length === 1 && !race ? [] : [{ step, aims, race }];
 });
 
-/** The drives and flowers no run gets to, whose start or time limit is a default. */
-export const defaulted = (p: Project, list: Outcome[], sectionId?: string): Step[] => exported(p, sectionId).filter(s =>
-  s.kind === "drive" ? !(s.params.planStart || startOf(list, s.id)) || s.params.timeoutMs === undefined && !limitOf(list, s.id)
-  : s.kind === "flower" && !s.params.planStart && !startOf(list, s.id));
+/**
+ * What the Java has that no run shows. The drives and flowers no run gets to (`unreached`), and those with a start or time limit from a side
+ * that was assumed; the drives force park always cuts short, so their time limit is a default; and whether shots after a tip count on nothing missing.
+ */
+export function unchecked(p: Project, list: Outcome[], sectionId?: string): { unreached: Step[]; cut: Step[]; assumed: Step[]; misses: boolean } {
+  const unreached: Step[] = [], cut: Step[] = [], assumed: Step[] = [], steps = exported(p, sectionId);
+  for (const s of steps) {
+    if (s.kind !== "drive" && s.kind !== "flower") continue;
+    const own = s.params.planStart, start = startOf(list, s.id), timed = s.kind === "drive" && s.params.timeoutMs === undefined, limit = timed ? limitOf(list, s.id) : null;
+    if (!start) { if (!own || timed) unreached.push(s); continue; }
+    if (timed && !limit) cut.push(s);
+    if (!own && isAssumed(start.from.cause) || limit && isAssumed(limit.from.cause)) assumed.push(s);
+  }
+  let hive = false;
+  walk(p.steps, s => { hive ||= s.kind === "pickByHive"; });
+  const misses = !hive && list.some(({ sim }) => sim.events.some(e => e.type === "tip" && sim.launches.some(l => l.leaveT > e.t && l.stepId !== e.stepId && steps.some(s => s.id === l.stepId))));
+  return { unreached, cut, assumed, misses };
+}

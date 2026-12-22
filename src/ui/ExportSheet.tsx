@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { cap } from "../export/fmt";
-import { defaulted } from "../export/values";
+import { unchecked } from "../export/values";
 import { updateStep, walk } from "../model/project";
 import { robotNotes } from "../model/settings";
 import type { Step } from "../model/types";
 import { LIMIT } from "../sim/outcomes";
 import { Icon } from "./Icon";
-import { plural } from "./labels";
+import { plural } from "../sim/words";
 import { askText, exportNow } from "./problems";
 import { Button, download, Key } from "./ui";
 import { useSession } from "./useSession";
@@ -23,10 +23,10 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
 
   const shown = useMemo(() => section ? exportNow(outcomes, auto, failed, { section }) : exp, [section, outcomes, auto, failed, exp]);
   const java = shown.state === "ready" ? shown : null;
-  const guessed = useMemo(() => fresh ? defaulted(auto, outcomes!.list, section || undefined) : [], [fresh, auto, outcomes, section]);
+  const gaps = useMemo(() => fresh ? unchecked(auto, outcomes!.list, section || undefined) : null, [fresh, auto, outcomes, section]);
   const sections = useMemo(() => { const out: Step[] = []; walk(auto.steps, s => { if (s.kind === "section") out.push(s); }); return out; }, [auto]);
   const list = problems.filter(q => q.key !== "export"), errors = list.filter(q => q.severity === "error").length, warnings = list.length - errors;
-  const notes = robotNotes(auto), cut = fresh && outcomes!.list.length >= LIMIT;
+  const notes = robotNotes(auto), some = fresh && outcomes!.list.length >= LIMIT;
 
   useLayoutEffect(() => { if (!sheet.current!.open) sheet.current!.showModal(); }, []);
   useEffect(() => { sheet.current!.focus(); }, [shown.state]); // what had it may be gone
@@ -116,21 +116,28 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
               ))}
             </section>
           )}
-          {(guessed.length > 0 || cut) && (
+          {gaps && (some || gaps.misses || gaps.unreached.length + gaps.cut.length + gaps.assumed.length > 0) && (
             <section>
               <h3>Not checked</h3>
-              {guessed.length > 0 && <p>No route gets to {names(guessed)}. The Java guesses where {guessed.length > 1 ? "they start" : "it starts"} and gives a drive 15 s, unless you set those. Each guess is marked in the Java.</p>}
-              {cut && <p>Only the first {LIMIT} routes were checked. On another one, a Cell, a start or a time limit may be wrong.</p>}
+              {gaps.misses && <p>Misses weren't checked. If a shot doesn't tip the HIVE, later shots go into the down Cell. A look and a HIVE branch can handle that.</p>}
+              {gaps.unreached.length > 0 && <p>No route gets to {names(gaps.unreached)}. The Java guesses where {gaps.unreached.length > 1 ? "they start" : "it starts"} and gives a drive 15 s, unless you set those. Each guess is marked in the Java.</p>}
+              {gaps.assumed.length > 0 && <p>No route takes the branch side that leads to {names(gaps.assumed)}, so KAutos assumed one does. Where {gaps.assumed.length > 1 ? "they start" : "it starts"} or a time limit may be wrong. Each is marked in the Java.</p>}
+              {gaps.cut.length > 0 && <p>Force park always stops {names(gaps.cut)} early, so the Java gives {gaps.cut.length > 1 ? "them" : "it"} 15 s.</p>}
+              {some && <p>Only the first {LIMIT} routes were checked. On another one, a Cell, a start or a time limit may be wrong.</p>}
             </section>
           )}
           {notes.length > 0 && <section><h3>Change on the robot</h3>{notes.map(n => <p key={n}>{n}</p>)}</section>}
-          <section><h3>To run it</h3><p>Select {auto.name} in the OpMode list on the Driver Station.</p></section>
+          <section>
+            <h3>{section ? "To use it" : "To run it"}</h3>
+            {section ? <p>Paste the methods into your OpMode's class, and the lines at the end where that OpMode builds the list this section goes in. The OpMode needs the same fields and imports as one from KAutos.</p>
+              : <p>Select {auto.name} in the OpMode list on the Driver Station.</p>}
+          </section>
         </div>
       </div>
 
       {errors > 0 && <p className="sh-err" role="status"><Icon name="alert" />This auto has {plural(errors, "error")}. Fix {errors > 1 ? "them" : "it"} before it runs on the robot.</p>}
       <div className="sh-f">
-        <span className={copied === "refused" ? "bad-ink" : "muted"} role="status">{copied === "refused" ? "The browser didn't allow copying. The Java is selected: press ⌘C" : `Package ${PACKAGE}`}</span>
+        <span className={copied === "refused" ? "bad-ink" : "muted"} role="status">{copied === "refused" ? "The browser didn't allow copying. The Java is selected: press ⌘C" : section ? "" : `Package ${PACKAGE}`}</span>
         <Button className="lg" disabled={!java} onClick={save}><Icon name="save" />Save<Key>⌘S</Key></Button>
         <Button className="primary lg copy" disabled={!java} onClick={copy}><Icon name={copied === "yes" ? "check" : "copy"} />{copied === "yes" ? "Copied" : "Copy Java"}<Key>⇧⌘C</Key></Button>
       </div>

@@ -49,6 +49,8 @@
   --on-ink: #ffffff;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
+  --scrim: rgba(20, 21, 24, 0.28);   /* behind the export sheet */
   --shadow-field: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.06));
   --highlight: 0 0 #0000; /* top highlight on raised controls (dark only). Shadow tokens use 0 0 #0000, never none, so they compose in lists */
 
@@ -119,6 +121,8 @@
   --on-ink: #141414;
   --shadow-sm: 0 0 #0000;
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);   /* floating menus only */
+  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
+  --scrim: rgba(0, 0, 0, 0.5);
   --shadow-field: none;
   --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 

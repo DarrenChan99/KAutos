@@ -4,7 +4,8 @@ import { flowerPoses } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import type { SimEvent } from "../sim/world";
 import { frameAt, poseAt } from "./fieldGeom";
-import { sideCondition, sideName } from "./labels";
+import { sideCondition } from "../sim/words";
+import { sideName } from "./labels";
 import { validSel, type Sel } from "./session";
 import { shownSide, startOf } from "./tree";
 

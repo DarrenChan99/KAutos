@@ -4,10 +4,10 @@ import { findStep, LOOK_TIMEOUT_MS, posesOf } from "../model/project";
 import { DEFAULT_ROBOT } from "../field/robot";
 import { outcomes, PLAN, sameCause, type Outcome } from "../sim/outcomes";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
-import { lowerFirst, whenText } from "../ui/labels";
+import { lowerFirst, whenText } from "../sim/words";
 import { cap, num, posExpr, samePose } from "./fmt";
 import { classHead, classTail, imports, initMethods, runOpModeHead, runOpModeTail, TEMPLATE_IDENTIFIERS } from "./template";
-import { aimsOf, limitOf, startOf } from "./values";
+import { limitOf, settle, startOf } from "./values";
 
 export { num, posExpr } from "./fmt";
 
@@ -25,8 +25,9 @@ export function errorHeader(n: number): string {
   return `// KAutos: ${n} errors, see checks before running`;
 }
 
-function context(p: Project, list: Outcome[]): Ctx {
-  return { p, list, poses: posesOf(p), builders: [], pickBySide: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
+/** `poses`: the ones the text can name. */
+function context(p: Project, list: Outcome[], poses: NamedPose[]): Ctx {
+  return { p, list, poses, builders: [], pickBySide: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
 }
 
 /** Every step list in the project: the top level, section children and branch lists. */
@@ -60,7 +61,7 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
     case "drive": {
       const q = s.params, { start, note } = planStart(ctx, s, lastEnd), limit = limitOf(ctx.list, s.id);
       const timeout = q.timeoutMs !== undefined ? `${num(q.timeoutMs)});`
-        : limit ? `${limit.ms});${source(ctx, "longest", limit.from)}` : "15000); // not reached in the sim";
+        : limit ? `${limit.ms});${source(ctx, "longest", limit.from)}` : `15000); // ${startOf(ctx.list, s.id) ? "always cut short by force park" : "not reached"} in the sim`;
       const lines = [
         `IPurePursuitAction ${v} = new ${q.follower === "legacy" ? "PurePursuitAction" : "AdaptivePurePursuitAction"}(driveTrain);`,
         named,
@@ -77,8 +78,8 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
     case "shoot": {
       const q = s.params, lines = [`ShootAllAction ${v} = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);`, named];
       if (q.target === "auto") {
-        const [aim, other] = aimsOf(ctx.p, ctx.list, s.id);
-        if (!aim || other) throw new Error(`KAutos export: ${v} needs a Cell`);
+        const { aims: [aim, other], race } = settle(ctx.p, ctx.list, s);
+        if (!aim || other || race) throw new Error(`KAutos export: ${v} needs a Cell`);
         lines.push(`${v}.setTargetPoint(ShooterConfig.TARGET_POINT_${aim.cell === "B" ? 2 : 1});${source(ctx, "auto target", aim.from) || " // auto target, resolved from the sim"}`);
       } else lines.push(`${v}.setTargetPoint(ShooterConfig.TARGET_POINT_${q.target === "A" ? 1 : 2});`);
       if (q.readyTimeoutMs !== undefined) lines.push(`${v}.setShooterReadyTimeoutMs(${num(q.readyTimeoutMs)});`);
@@ -196,7 +197,7 @@ function builder(method: string, set: string, lines: string[], description?: str
 
 /** `list`: every way the auto can go. A shot whose Cell they don't settle is an error; `undecided` finds those first. */
 export function exportOpMode(p: Project, list: Outcome[] = outcomes(p)): string {
-  const ctx = context(p, list);
+  const ctx = context(p, list, posesOf(p));
   const body = listLines(ctx, p.steps, "auto", true, null).lines.map(l => (l ? IND + l : l)).join("\n");
   const builders = ctx.builders.map(b => `\n${b}\n`).join("");
   const used = ctx.poses.slice(2).filter(q => new RegExp(`\\b${q.name}\\b`).test(body + builders));
@@ -218,11 +219,11 @@ export function exportOpMode(p: Project, list: Outcome[] = outcomes(p)): string 
     + classTail(p.name);
 }
 
-/** The builder method(s) for one section, and the 3 lines that call it from its parent list. */
+/** The builder method(s) for one section, and the 3 lines that call it from its parent list. It names no poses: the file it is pasted into can have others by those names. */
 export function exportSection(p: Project, sectionId: string, list: Outcome[] = outcomes(p)): { method: string; callLines: string } {
   const hit = findStep(p, sectionId);
   if (!hit || hit.step.kind !== "section") throw new Error(`No section ${sectionId}`);
-  const ctx = context(p, list), par = hit.parent;
+  const ctx = context(p, list, []), par = hit.parent;
   const set = !par ? "auto"
     : par.kind === "section" ? par.name
     : par.name + branchNames(par)["branches" in par && hit.list === par.branches.a ? 0 : 1]; // in a branch builder

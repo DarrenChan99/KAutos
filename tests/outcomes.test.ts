@@ -3,7 +3,8 @@ import type { Branching, Project, Step, StepKind } from "../src/model/types";
 import { holds, LIMIT, neverRuns, optsOf, outcomes, picksWithoutLook, withMiss, type Cause, type Outcome } from "../src/sim/outcomes";
 import { simulate } from "../src/sim/simulate";
 import { against } from "../src/ui/branch";
-import { causeText, outcomeTitle } from "../src/ui/labels";
+import { causeText } from "../src/sim/words";
+import { outcomeTitle } from "../src/ui/labels";
 import { assumable, randomAuto, reachable, seeded, stepsRun, way } from "./fixtures/brute";
 import { branchAfterTip, nested, shootOnly } from "./fixtures/projects";
 

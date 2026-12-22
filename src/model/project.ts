@@ -15,7 +15,7 @@ export const INTAKE_MS = 1500;
 /** How long a look waits for the camera unless the step says. */
 export const LOOK_TIMEOUT_MS = 2000;
 
-type Hit = { step: Step; list: Step[]; parent: Step | null };
+export type Hit = { step: Step; list: Step[]; parent: Step | null };
 type Branch = "a" | "b" | null;
 
 const clone = <T,>(v: T): T => structuredClone(v);
