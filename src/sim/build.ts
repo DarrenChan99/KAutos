@@ -13,8 +13,8 @@ export interface SimOptions {
   blind?: string[];                  // HIVE branch ids where the camera saw nothing
 }
 
-/** `actual` is the Cell really up when the branch chose. */
-export interface HivePick { side: "a" | "b"; why: "reading" | "noReading" | "forced"; actual: "A" | "B" }
+/** `actual` is the Cell really up when the branch chose. "oldReading": the last look saw nothing, so an earlier one decided. */
+export interface HivePick { side: "a" | "b"; why: "reading" | "oldReading" | "noReading" | "forced"; actual: "A" | "B" }
 
 /** How long a ball is in the air. A display assumption, not measured; a short feed shortens it. */
 const SHOT_FLIGHT_MS = 500;
@@ -193,6 +193,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
           for (; next < plan.length && plan[next]!.leaveT <= ctx.t; next++) {
             world.launch({ stepId: s.id, ball: next, cell, ...plan[next]! }, next >= plan.length - (misses[s.id] ?? 0));
           }
+          world.land(ctx.t); // a feed too short for a flight lands at once
           if (ctx.t - t0 < total) return false;
           world.endShot(ctx.t, s.id, cell);
           return true;
@@ -240,8 +241,8 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
         const pick = reg(new PickAction(s.id, () => {
           const forced = force[s.id] ?? s.params.force;
           if (s.kind === "pickBySide") return forced ?? (world.pose.y < field.size / 2 ? "a" : "b");
-          const { up, read } = world.known, side = forced ?? (up === s.params.cell ? "a" : "b");
-          hivePicks.set(s.id, { side, why: forced ? "forced" : read && !blind.includes(s.id) ? "reading" : "noReading", actual: world.hive.up });
+          const { up, why } = world.known, side = forced ?? (up === s.params.cell ? "a" : "b");
+          hivePicks.set(s.id, { side, why: forced ? "forced" : why === "reading" && blind.includes(s.id) ? "oldReading" : why, actual: world.hive.up });
           return side;
         },
           new SimSet(`${s.id}:a`, buildList(s.branches.a, null)), new SimSet(`${s.id}:b`, buildList(s.branches.b, null))));

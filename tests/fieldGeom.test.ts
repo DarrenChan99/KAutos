@@ -96,6 +96,10 @@ describe("from the sim", () => {
     expect(marks.map(m => [m.trip, m.cell])).toEqual([[1, "A"], [2, "A"]]);
     expect(marks[0]!.at).toEqual({ x: p.start.x, y: p.start.y });
   });
+  it("a cut shot is marked where it was fired, not where the robot had parked to", () => {
+    const p = { ...shootOnly(), startDelayMs: 26240 };
+    expect(shotMarks(p, simulate(p), trips(p)).map(m => m.at)).toEqual([{ x: p.start.x, y: p.start.y }]);
+  });
 });
 
 describe("a ball in the air", () => {

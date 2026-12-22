@@ -1,7 +1,7 @@
 import { simulate } from "../src/sim/simulate";
 import { World } from "../src/sim/world";
 import { insertStep, newProject, newStep, removeStep, updateStep, walk } from "../src/model/project";
-import type { Project } from "../src/model/types";
+import type { Project, Step } from "../src/model/types";
 import { DEFAULT_POSES, flowerRect } from "../src/field/field";
 import { obbCorners, obbOverlapsRect } from "../src/field/geom";
 import { branchAfterTip, longWait, shootOnly, tipOnce } from "./fixtures/projects";
@@ -196,6 +196,26 @@ describe("shots, ball by ball", () => {
     expect([r.frames.at(-1)!.held, r.frames.at(-1)!.count]).toEqual([4 - r.launches.length, r.launches.length]);
   });
 
+  it.each([0, 20])("a %i ms feed lands every ball before the step's totals", ms => {
+    const base = shootOnly(), id = base.steps[0]!.id;
+    const r = simulate(updateStep(base, id, s => ({ ...s, params: { target: "B", shootTimeMs: ms } }) as typeof s));
+    expect(shotOf(r, id)).toMatchObject({ balls: 4, wasted: 4 });
+    for (const { landT } of r.launches) expect(at(r, landT).held).toBe(4 - r.launches.filter(l => l.landT <= landT).length);
+  });
+  it.each([0, 20])("a look right after a %i ms feed sees the tip", ms => {
+    const p = branchAfterTip(), q = updateStep(p, idOf(p, "shoot2"), s => ({ ...s, params: { target: "A", shootTimeMs: ms } }) as typeof s);
+    const r = simulate({ ...q, robot: { ...q.robot, hiveLookMs: 0 } });
+    expect(r.picks.get(idOf(p, "pickByHive1"))).toEqual({ side: "b", why: "reading", actual: "B" });
+  });
+
+  it("a cut shot that fired gets its totals once, when its last ball is down", () => {
+    const base = shootOnly(), id = base.steps[0]!.id, cut = (startDelayMs: number, o: Partial<Project> = {}) => simulate({ ...base, startDelayMs, ...o });
+    const r = cut(26240), shots = r.events.filter(e => e.type === "shot");
+    expect(shots).toEqual([{ t: r.launches.at(-1)!.landT, stepId: id, type: "shot", cell: "A", balls: r.launches.length, wasted: 0, missed: 0 }]);
+    expect(shotOf(cut(27000), id)).toBeUndefined(); // cut before its gate
+    expect(shotOf(cut(28800, { forceParkMsLeft: 200 }), id)).toMatchObject({ balls: cut(28800, { forceParkMsLeft: 200 }).launches.length }); // the 30 s end first
+  });
+
   it("balls into the down Cell are wasted", () => {
     const base = shootOnly(), id = base.steps[0]!.id;
     const r = simulate(updateStep(base, id, s => ({ ...s, params: { target: "B" } }) as typeof s));
@@ -248,7 +268,13 @@ describe("looking at the HIVE", () => {
     p = insertStep(insertStep(p, null, null, 99, look), null, null, 99, pick);
     const r = simulate(p, { blind: [pick.id] });
     expect(r.picks.get(pickOf(p))!.why).toBe("reading");
-    expect(r.picks.get(pick.id)).toMatchObject({ side: "b", why: "noReading" }); // the robot keeps its earlier answer
+    expect(r.picks.get(pick.id)).toMatchObject({ side: "b", why: "oldReading" }); // the robot keeps its earlier answer
+  });
+  it("a look that times out leaves an older reading, and says so", () => {
+    let p = branchAfterTip();
+    const late = { ...newStep(p, "look"), params: { cell: "A", timeoutMs: 100 } } as Step, pick = newStep(p, "pickByHive");
+    p = insertStep(insertStep(p, null, null, 99, late), null, null, 99, pick);
+    expect(simulate(p).picks.get(pick.id)).toMatchObject({ side: "b", why: "oldReading" });
   });
   it("forced sides say so", () => {
     const p = branchAfterTip();

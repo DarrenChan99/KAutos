@@ -98,8 +98,8 @@ export function aimCell(p: Project, sim: SimResult, f: Frame): "A" | "B" {
 
 /** The drawn Cell, in mm. */
 export const CELL = { w: 460, h: 400 };
-const TIP_MS = 200;
-/** How long a landed ball or a look's answer stays on the field. */
+export const TIP_MS = 200;
+/** How long a ball that didn't go in, or a look's answer, stays on the field. */
 export const SETTLE_MS = 800;
 const IN_FADE_MS = 120;
 const MISS_GAP = 90;      // from the Cell's side, and between misses
@@ -111,12 +111,15 @@ export function cellEdge(from: Vec, cell: Vec): Vec {
   return { x: from.x + dx * k, y: from.y + dy * k };
 }
 
+/** How long a ball shows after it lands. */
+export const stayMs = (l: Launch): number => (l.result === "in" ? IN_FADE_MS : SETTLE_MS);
+
 const settle = (age: number) => Math.min(1, 2 * (1 - age / SETTLE_MS)); // holds, then fades
 
 /** A ball at `t`: flying, or fading where it came down. Null before it leaves and once it has faded. */
 export function launchAt(l: Launch, t: number, field: FieldParams): Vec & { scale: number; opacity: number } | null {
-  const age = t - l.landT, stay = l.result === "in" ? IN_FADE_MS : SETTLE_MS;
-  if (t < l.leaveT || age >= stay) return null;
+  const age = t - l.landT;
+  if (t < l.leaveT || age >= stayMs(l)) return null;
   const cell = l.cell === "A" ? field.cellA : field.cellB, side = l.from.x > cell.x ? 1 : -1;
   const to = l.result === "in" ? cell : l.result === "wasted" ? cellEdge(l.from, cell)
     : { x: cell.x + side * (CELL.w / 2 + MISS_GAP), y: cell.y + (l.ball % 4 - 1.5) * MISS_GAP };
@@ -165,6 +168,6 @@ export function tripPaths(p: Project, sim: SimResult, tm: TripMap): { stepId: st
 
 export const shotMarks = (_p: Project, sim: SimResult, tm: TripMap): { stepId: string; trip: number | null; at: Vec; cell: "A" | "B" }[] =>
   sim.events.filter(e => e.type === "shot").map(e => {
-    const { x, y } = frameAt(sim, e.t);
+    const { x, y } = sim.launches.filter(l => l.stepId === e.stepId).at(-1)?.from ?? frameAt(sim, e.t); // a cut shot's totals come after the robot has left
     return { stepId: e.stepId, trip: tm.get(e.stepId) ?? null, at: { x, y }, cell: e.cell! };
   });

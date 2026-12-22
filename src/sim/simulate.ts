@@ -38,6 +38,7 @@ export function simulate(p: Project, opts: SimOptions = {}): SimResult {
         for (const a of b.actions) if (a.started && !a.done) cut.add(a.id);
         world.mech.front.running = world.mech.back.running = false;
       }
+      world.endCutShots(t, t === END_MS);
       b.forcePark.tick(ctx);
     }
     world.collect(t, b.intakeId());

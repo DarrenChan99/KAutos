@@ -72,7 +72,11 @@ it("tripLabel", () => {
 
 it("playing runs on until the last ball has settled, but not after a run that ends quietly", () => {
   const shot = simulate(tipOnce()), quiet = simulate(project(make("shoot"), make("wait", s => { s.params.ms = 5000; })));
-  expect(stopT(shot)).toBeGreaterThan(endT(shot));
+  expect(stopT(shot) - endT(shot)).toBe(200); // the tip
+  const p = tipOnce(), missed = simulate(p, { misses: { [p.steps[3]!.id]: 1 } });
+  expect(stopT(missed) - endT(missed)).toBe(800); // the Miss label
+  const plain = simulate(project(make("shoot")));
+  expect(stopT(plain) - endT(plain)).toBe(120); // the ball
   expect(stopT(quiet)).toBe(endT(quiet));
-  expect(stopT(simulate({ ...project(make("shoot")), startDelayMs: 27800, forceParkMsLeft: 0 }))).toBe(30000);
+  expect(stopT(simulate({ ...project(make("shoot")), startDelayMs: 28000, forceParkMsLeft: 0 }))).toBe(30000);
 });

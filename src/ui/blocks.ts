@@ -1,7 +1,7 @@
 import { walk } from "../model/project";
 import type { Project, Step } from "../model/types";
 import type { SimResult, Span } from "../sim/simulate";
-import { SETTLE_MS } from "./fieldGeom";
+import { SETTLE_MS, stayMs, TIP_MS } from "./fieldGeom";
 import { tripLabel } from "./labels";
 
 /** Consecutive steps of one trip, in ms. `hit` runs from the first to the last moment a step was cut or timed out. */
@@ -47,7 +47,8 @@ export const endT = (sim: SimResult): number => sim.mainDoneT ?? sim.forceParkT;
 
 /** Where playing stops: once the last ball, tip or look has finished showing on the field. */
 export const stopT = (sim: SimResult): number => Math.min(sim.frames.at(-1)!.t, Math.max(endT(sim),
-  ...sim.launches.map(l => l.landT + SETTLE_MS), ...sim.events.filter(e => e.type === "look").map(e => e.t + SETTLE_MS)));
+  ...sim.launches.map(l => l.landT + stayMs(l)),
+  ...sim.events.flatMap(e => e.type === "tip" ? [e.t + TIP_MS] : e.type === "look" ? [e.t + SETTLE_MS] : [])));
 
 /** When each of the auto's own steps began, once each; generated spans such as `<id>:stop` don't count. */
 export function stepStarts(p: Project, sim: SimResult): number[] {

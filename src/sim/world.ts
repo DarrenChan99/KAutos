@@ -19,10 +19,11 @@ export class World {
   flowerBalls: Record<1 | 2 | 3 | 4, number> = { 1: 4, 2: 4, 3: 4, 4: 4 };
   hive: { up: "A" | "B"; count: number; tips: number } = { up: "A", count: 0, tips: 0 };
   /** The robot's own answer for the up Cell. The exported OpMode starts by assuming A; only a look changes it here. */
-  known: { up: "A" | "B"; read: boolean } = { up: "A", read: false };
+  known: { up: "A" | "B"; why: "reading" | "oldReading" | "noReading" } = { up: "A", why: "noReading" };
   events: SimEvent[] = [];
   launches: Launch[] = [];
   private flying: Launch[] = [];
+  private firing = new Map<string, "A" | "B">(); // shoot steps that have fired and have no totals yet
   private claimed = 0;                 // held balls a running shot will fire
   mech: Mech = { front: { down: false, running: false }, back: { down: false, running: false }, arm: "UP" };
 
@@ -60,6 +61,7 @@ export class World {
     const ball: Launch = { ...l, from: { x: this.pose.x, y: this.pose.y }, result: miss ? "miss" : "in" };
     this.launches.push(ball);
     this.flying.push(ball);
+    this.firing.set(l.stepId, l.cell);
   }
 
   /** Balls due by `t` leave `held` and count. The HIVE tips at the threshold; balls into the down Cell are wasted. */
@@ -83,11 +85,18 @@ export class World {
   /** The step's totals, once its last ball has landed. */
   endShot(t: number, stepId: string, cell: "A" | "B"): void {
     const mine = this.launches.filter(l => l.stepId === stepId), count = (r: Launch["result"]) => mine.filter(l => l.result === r).length;
+    this.firing.delete(stepId);
     this.events.push({ t, stepId, type: "shot", cell, balls: mine.length, wasted: count("wasted"), missed: count("miss") });
   }
 
+  /** Totals for shots cut by force park, each once its last ball is down, or at the end of the run (`last`). */
+  endCutShots(t: number, last: boolean): void {
+    for (const [id, cell] of [...this.firing]) if (last || !this.flying.some(l => l.stepId === id)) this.endShot(t, id, cell);
+  }
+
   look(t: number, stepId: string, cell: "A" | "B", sees: boolean): void {
-    if (sees) this.known = { up: this.hive.up, read: true };
+    if (sees) this.known = { up: this.hive.up, why: "reading" };
+    else if (this.known.why === "reading") this.known.why = "oldReading";
     this.events.push({ t, stepId, type: "look", cell, ...(sees && { up: this.hive.up }) });
   }
 

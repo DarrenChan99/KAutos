@@ -17,6 +17,9 @@ export function Timeline() {
   const [scrubbing, setScrubbing] = useState(false);
   const press = useRef<{ x: number; dragged: boolean } | null>(null);
   const end = endT(sim), stop = useMemo(() => stopT(sim), [sim]);
+  // Where playing stopped by itself. The clock then gives the auto's end, not the moment the last ball had settled.
+  const [ended, setEnded] = useState<{ t: number; sim: SimResult } | null>(null);
+  if (ended && (ended.t !== t || ended.sim !== sim)) setEnded(null);
 
   // The loop adds to whatever time is showing, so a scrub, a jump or an arrow key just moves where it carries on from.
   const now = useRef({ t, setT });
@@ -29,10 +32,11 @@ export function Timeline() {
       last = at;
       if (next < stop) { setT(next); id = requestAnimationFrame(tick); return; }
       if (t < stop) setT(stop);
+      setEnded({ t: stop, sim });
       setPlaying(false);
     });
     return () => cancelAnimationFrame(id);
-  }, [running, stop, setPlaying]);
+  }, [running, stop, sim, setPlaying]);
 
   const jump = (dir: 1 | -1) => {
     const from = dir < 0 && playing ? t - 500 : t; // or a playing robot leaves a start faster than you can press again
@@ -65,7 +69,7 @@ export function Timeline() {
         <Button className="primary lg play" disabled={end === 0} onClick={togglePlay}><Icon name={playing ? "pause" : "play"} />{playing ? "Pause" : "Play"}</Button>
         <Button className="ghost lg icon" aria-label="Previous step" title="Previous step" onClick={() => jump(-1)}><Icon name="back" /></Button>
         <Button className="ghost lg icon" aria-label="Next step" title="Next step" onClick={() => jump(1)}><Icon name="fwd" /></Button>
-        <div className="clock"><span className="big">{sec(t > end && t <= stop ? end : t)}</span><span className="num muted">of {sec(end)}</span></div>
+        <div className="clock"><span className="big">{sec(ended ? end : t)}</span><span className="num muted">of {sec(end)}</span></div>
         <span className="spacer" />
         <span className="keys"><Key>Space</Key>play <Key>←</Key><Key>→</Key>step</span>
       </div>

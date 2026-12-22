@@ -6,7 +6,7 @@ import type { SimOptions } from "../sim/build";
 import { simulate } from "../sim/simulate";
 import { debounce, KEYS, saveAuto, type Store } from "../store/library";
 import { freshProject, openAuto, THEME_KEY, validSel, type Sel, type ThemePref, type Tool } from "./session";
-import { endT } from "./blocks";
+import { endT, stopT } from "./blocks";
 import { insertTarget, insertTime, shownSide, startOf, type Spot } from "./tree";
 import type { ToastMsg } from "./ui";
 
@@ -123,10 +123,9 @@ function useSessionState(boot: Boot) {
 
   /** Playing again from the end starts over. An empty auto has nothing to play. Pausing lands on a sim tick. */
   const togglePlay = () => {
-    const end = endT(sim);
     if (playing) setTime(Math.round(t / TICK_MS) * TICK_MS);
-    else if (t >= end) setTime(0);
-    setPlaying(!playing && end > 0);
+    else if (t >= stopT(sim)) setTime(0);
+    setPlaying(!playing && endT(sim) > 0);
   };
 
   // ---- theme

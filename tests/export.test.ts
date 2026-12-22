@@ -97,6 +97,13 @@ describe("exportOpMode", () => {
     expect(exportOpMode(slow)).toContain("untilKnown(Cell.B, 750)");
   });
 
+  it("an auto shot cut by force park still aims at the Cell it fired at", () => {
+    let p = { ...newProject("CutAuto"), startDelayMs: 26240 };
+    const { x, y, deg } = DEFAULT_POSES.find(q => q.name === "B_SHOOT_POS")!;
+    p = { ...insertStep(p, null, null, 0, newStep(p, "shoot")), start: { x, y, deg } } as typeof p;
+    expect(exportOpMode(p)).toContain("shoot1.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target, resolved from the sim");
+  });
+
   it("pickBySide: imports PickBySideAction and passes Low/High builders", () => {
     let p = newProject("SideAuto");
     const s = newStep(p, "pickBySide");
