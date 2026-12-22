@@ -225,6 +225,12 @@ describe("every outcome", () => {
     const p = { ...tipOnce(), startDelayMs: 28000 };
     expect(say(all(p))).toEqual(['warning: "shoot1" never runs. The time is up before it starts. Shorten the start delay']);
   });
+  it("an assumed outcome speaks only for the steps nothing real gets to", () => {
+    let [p, side] = add(newProject("T"), "pickBySide");
+    [p] = add(p, "shoot", { target: "B" }, side, "a"); // the robot is at high y
+    [p] = add(p, "shoot", { target: "A" });            // empty after shoot1, but shoot1 never comes before it
+    expect(say(all(p))).toEqual(['warning: "shoot1" shoots into the down Cell. Assuming the robot is at low y at pickBySide1: 4 balls wasted at 2.0 s. Set its target to Cell A']);
+  });
   it("claims nothing when the list was cut at its limit", () => {
     const base = clear(branchAfterTip());
     let [p, inner] = add(base, "pickByHive", {}, id(base, "pickByHive1"), "a");

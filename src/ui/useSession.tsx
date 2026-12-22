@@ -7,7 +7,7 @@ import { simulate } from "../sim/simulate";
 import { debounce, dismiss, KEYS, saveAuto, type Store } from "../store/library";
 import { chooseSide, visibleSel } from "./branch";
 import { causeText } from "./labels";
-import { othersNow, problems as allProblems, runProblems, safeExport, survey, type Problem } from "./problems";
+import { othersNow, problems as allProblems, runProblems, safeExport, survey, worthSaying, type Problem } from "./problems";
 import { freshProject, openAuto, sameAuto, THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
 import { testing, type Found, type TestAction, type Testing } from "./testing";
@@ -98,7 +98,7 @@ function useSessionState(boot: Boot) {
   const exp = useMemo(() => safeExport(run.auto, plan), [run.auto, plan]);
   const problems = useMemo(() => {
     const others = othersNow(outcomes, run.auto, failedOn === run.auto, real, [PLAN, ...(run.test ? [run.test] : [])]);
-    return allProblems(real, plan, exp, run.test ? [...others, ...runProblems(run.project, sim, run.test)] : others);
+    return allProblems(real, plan, exp, run.test ? [...others, ...worthSaying(runProblems(run.project, sim, run.test), run.test, outcomes?.list ?? [])] : others);
   }, [outcomes, failedOn, run, real, plan, exp, sim]);
 
   const sel = useMemo(() => visibleSel(project, sim, rawSel), [project, sim, rawSel]);

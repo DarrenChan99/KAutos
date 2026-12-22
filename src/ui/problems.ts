@@ -179,6 +179,13 @@ function setupProblems(p: Project): Problem[] {
   return out;
 }
 
+const isAssumed = (cause: Cause[]): boolean => cause.some(c => c.kind === "assumed");
+/** Of the problems of a run made with `cause`, those to say. One that rests on an assumption speaks only for the steps nothing real gets to. */
+export function worthSaying(found: Problem[], cause: Cause[], list: Outcome[]): Problem[] {
+  const real = isAssumed(cause) ? list.filter(o => !isAssumed(o.cause)) : [];
+  return found.filter(q => !q.stepId || !runsIn(real, q.stepId));
+}
+
 const runsIn = (list: Outcome[], id: string): boolean => list.some(o => startOf(o.sim, id) !== null);
 
 /** What is wrong with steps no outcome runs, where nothing in `told` says so: that they never run, and a branch with no look before it. */
@@ -217,7 +224,7 @@ const once = (list: Problem[]): Problem[] => {
 /** Works out the outcomes and what goes wrong in them, each problem in the plan or else the simplest outcome that has it. Pauses often. */
 export function* survey(p: Project): Generator<void, { list: Outcome[]; problems: Problem[] }, void> {
   const list = yield* search(p), problems: Problem[] = [];
-  for (const o of list) { problems.push(...runProblems(p, o.sim, o.cause)); yield; }
+  for (const o of list) { problems.push(...worthSaying(runProblems(p, o.sim, o.cause), o.cause, list)); yield; }
   problems.push(...yield* idleProblems(p, list, problems));
   return { list, problems: once(problems) };
 }
