@@ -114,7 +114,7 @@ const ABOUT: { [K in StepKind]: { what: string; java: string; params: { [P in ke
   },
   intake: {
     what: "Runs an intake, until another step ends or for a fixed time.", java: "`IntakeFullAction`. An `IntakeStop` made with this action isn't a step of its own: it is this step's `stopAfter`",
-    params: { side: '"both" is the whole `intake`, not one `getModule`.', stopAfter: "The one step the `IntakeStop` depends on. If it depends on more, list that. An `IntakeStop` made with the whole `intake` doesn't stop an `IntakeFullAction`, which sets the power again in every loop until its own time is over. Write no `stopAfter` for that one, and list it as not in KAutos.", timeMs: `The intake's own time. Leave it out when \`stopAfter\` ends the intake and the Java's time is only a very large number. Without both, KAutos uses ${INTAKE_MS}.` },
+    params: { side: '"both" is the whole `intake`, not one `getModule`.', stopAfter: "The one step the `IntakeStop` depends on. If it depends on more, list that. If you left that step out, write no `stopAfter`, don't pick another step, and list it. An `IntakeStop` made with the whole `intake` doesn't stop an `IntakeFullAction`, which sets the power again in every loop until its own time is over. Write no `stopAfter` for that one, and list it as not in KAutos.", timeMs: `The intake's own time. Leave it out when \`stopAfter\` ends the intake and the Java's time is only a very large number. Without both, KAutos uses ${INTAKE_MS}.` },
   },
   flower: {
     what: "Drives to a wall flower, pushes against it and takes its balls.", java: "`FullFlowerAction`",
@@ -181,10 +181,11 @@ ${FRAME}
 ## What to do
 
 1. Read the auto's class, and every class, method and constant it takes a value from. Work out each number the robot would really use, also when it comes from a constant or a sum. Read the source; don't guess from a name.
-2. Write the auto in the format below: the same steps, in the same order, waiting for the same steps.
-3. Never invent a value. When you can't find one, leave its key out and list it as missing. KAutos then uses the default given below, so I have to check it. If the key is required, KAutos won't take the file without it: ask me for the value before you write the file.
-4. When the Java leaves a value to the robot code, look up the default there and write that.
-5. When a value is outside the range given below, don't change it to fit. Leave its key out and list it. If the key is required, such as the x of a point, leave out the point or the step and list that.
+2. Look at every drive among the auto's own actions. KAutos only has the \`drive\` and \`flower\` steps below. If a drive uses any other action, such as \`FollowPathAction\` or \`MoveStraightPIDAction\`, stop: write no file, tell me which drives those are, with file and line, and wait for my answer. The drives inside \`FullFlowerAction\` don't count, because it is one step. If I tell you to go on, leave them out and list them.
+3. Write the auto in the format below: the same steps, in the same order, waiting for the same steps.
+4. Never invent a value. When you can't find one, leave its key out and list it as missing. KAutos then uses the default given below, so I have to check it. If the key is required, KAutos won't take the file without it: ask me for the value before you write the file.
+5. When the Java leaves a value to the robot code, look up the default there and write that.
+6. When a value is outside the range given below, don't change it to fit. Leave its key out and list it. If the key is required, such as the x of a point, leave out the point or the step and list that.
 
 ## What not to touch
 
@@ -199,7 +200,7 @@ KAutos refuses the whole file when it has a key that isn't described below, so n
 Then, after the code block, two lists, each entry with file and line. Write "nothing" under a list that is empty.
 
 - **Missing:** every value you left out because you couldn't find it, and every place where you weren't sure.
-- **Not in KAutos:** everything the auto does that this format can't say, such as other actions, conditions, loops, or values outside a range.
+- **Not in KAutos:** everything the auto does that this format can't say, such as other actions, conditions, loops, or values outside a range. In KAutos only the time limit makes the robot stop its steps and park, so also list anything else that does, such as the last shot being done.
 
 ## The format
 
@@ -226,6 +227,8 @@ A step is \`{ "kind", "name", "after", "params" }\`.
   - \`{ "mode": "prev" }\`: the step before it in the list. This is what a step without \`after\` does.
   - \`{ "mode": "withPrev" }\`: whatever the step before it waits for, so both start together.
   - \`{ "mode": "none" }\`: nothing. It starts when its list starts. Write this one for an action without \`setDependentActions\`, and for one that waits only for the start delay, because leaving \`after\` out means "prev".
+
+  When a step waits in the Java for an action that isn't in the file, write what that action waits for instead, and so on back to steps that are. If that leads to nothing, write "none". "prev" and "withPrev" go by the list in the file, so don't use them where an action was left out. List each step this changes, because in KAutos it may start sooner than on the robot.
 - \`params\`: the values of its kind, below. They go inside \`params\`, never beside it.
 
 A \`section\` also has \`"children": [ … ]\`, and a \`pickByHive\` or \`pickBySide\` has \`"branches": { "a": [ … ], "b": [ … ] }\`. These lists are required, also when they are empty: \`[]\`. Each is a list of steps, and its steps can wait only for steps in that same list.
