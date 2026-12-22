@@ -1,0 +1,110 @@
+import { findStep, updateStep, validateStepName } from "../model/project";
+import type { Pose, Project, Step } from "../model/types";
+import { DEFAULT_INTAKE_POSE } from "../sim/build";
+import type { SimResult } from "../sim/simulate";
+import { frameAt, poseAt } from "./fieldGeom";
+import { sideName } from "./labels";
+import { validSel, type Sel } from "./session";
+import { isBranch, shownSide, startOf, type Branching } from "./tree";
+
+type Side = "a" | "b";
+
+export const otherSide = (side: Side): Side => side === "a" ? "b" : "a";
+export const sideLabels = (s: Branching): [string, string] => [sideName(s, "a"), sideName(s, "b")];
+
+// ---- paths the run may never drive
+
+/** The planned path of each drive and flower in a list, each from where the one before it ends.
+ *  ponytail: list order, not dependencies; follow resolveDeps if drives ever run out of order. */
+const chain = (p: Project, sim: SimResult, list: Step[], from: Pose): Pose[][] => list.reduce<Pose[][]>((out, s) => {
+  const at = out.at(-1)?.at(-1) ?? from;
+  if (s.kind === "section") return [...out, ...chain(p, sim, s.children, at)];
+  if (isBranch(s)) return [...out, ...chain(p, sim, s.branches[shownSide(s, sim)], at)];
+  const to = s.kind === "drive" ? s.params.waypoints : s.kind === "flower" ? [s.params.intakePose ?? DEFAULT_INTAKE_POSE[s.params.flower]] : [];
+  return to.length ? [...out, [at, ...to]] : out;
+}, []);
+
+/** Where the robot is when a step starts: as it ran, or else where the paths before it end. */
+export function startPose(p: Project, sim: SimResult, id: string): Pose {
+  const t = startOf(sim, id);
+  if (t !== null) return sim.driveStarts.get(id) ?? poseAt(sim, t);
+  const { step, list, parent } = findStep(p, id)!, from = parent ? startPose(p, sim, parent.id) : p.start;
+  return chain(p, sim, list.slice(0, list.indexOf(step)), from).at(-1)?.at(-1) ?? from;
+}
+
+export const ghostPaths = (p: Project, sim: SimResult, branchId: string, side: Side): Pose[][] =>
+  chain(p, sim, (findStep(p, branchId)!.step as Branching).branches[side], startPose(p, sim, branchId));
+
+// ---- which side, and why
+
+/** Why the run took its side of a branch, and what is really so when that is the other way. Null if it never got there. */
+export function pickReason(p: Project, sim: SimResult, s: Branching): { why: string; clash: string | null } | null {
+  const t = startOf(sim, s.id), side = sim.chosen.get(s.id);
+  if (t === null || !side) return null;
+  if (s.kind === "pickBySide") {
+    const { y } = poseAt(sim, t), low = y < p.field.size / 2;
+    if (!s.params.force) return { why: `The robot is at y ${Math.round(y)} mm`, clash: null };
+    return { why: "Chosen by you", clash: low === (side === "a") ? null : `In this run the robot is at ${low ? "low" : "high"} y` };
+  }
+  const pick = sim.picks.get(s.id);
+  if (!pick) return null; // it was a side branch when this run was made
+  const { cell } = s.params, is = (up: boolean) => `Cell ${cell} is ${up ? "up" : "down"}`;
+  const up = pick.actual === cell, now = up ? "up" : "down";
+  const look = sim.events.filter(e => e.type === "look" && e.up && e.t <= t).at(-1);
+  return {
+    why: pick.why === "forced" ? "Chosen by you"
+      : pick.why === "reading" ? `${findStep(p, look!.stepId)?.step.name ?? "A look"} saw that ${is(side === "a")}`
+      : pick.why === "oldReading" ? "The last look saw nothing, so an earlier one decides"
+      : `No look saw the HIVE, so the robot assumes ${is(side === "a")}`,
+    clash: up === (side === "a") ? null : `In this run Cell ${cell} is ${frameAt(sim, t).tips === 0 ? `still ${now}` : `${now} by then`}`,
+  };
+}
+
+// ---- editing
+
+/** The other kind of branch with the same steps. A side that was chosen means nothing to it. */
+export function swapKind({ params: _, ...s }: Branching, kind: Branching["kind"]): Branching {
+  return kind === "pickByHive" ? { ...s, kind, params: { cell: "A" } } : { ...s, kind, params: {} };
+}
+
+/** Why a branch can't become the other kind: each kind generates its own Java names. */
+export const swapProblem = (p: Project, s: Branching, kind: Branching["kind"]): string | null =>
+  validateStepName(updateStep(p, s.id, () => swapKind(s, kind)), s.id, s.name);
+
+/** Shows a side whatever the HIVE does, or follows the sim again. Only the sim reads this, never the Java. */
+export function chooseSide(p: Project, id: string, side: Side | null): Project {
+  return updateStep(p, id, s => {
+    if (!isBranch(s)) return s;
+    const { force: _, ...params } = s.params;
+    return { ...s, params: side ? { ...params, force: side } : params } as Step;
+  });
+}
+
+// ---- selection
+
+/** The nearest branch around the selection, itself included. */
+export function focusBranch(p: Project, sel: Sel): Branching | null {
+  if (sel.kind !== "step" && sel.kind !== "waypoint") return null;
+  let hit = findStep(p, sel.id);
+  while (hit && !isBranch(hit.step)) hit = hit.parent && findStep(p, hit.parent.id);
+  return hit && hit.step as Branching;
+}
+
+/** Whose other side the field draws: the branch being worked on, or every branch in the list. */
+export function ghosted(p: Project, sim: SimResult, sel: Sel): Branching[] {
+  const all = (list: Step[]): Branching[] => list.flatMap(s =>
+    s.kind === "section" ? all(s.children) : isBranch(s) ? [s, ...all(s.branches[shownSide(s, sim)])] : []);
+  const focus = focusBranch(p, sel);
+  return focus ? [focus] : all(p.steps);
+}
+
+/** The selection, or the branch that hides it: undo can flip a branch away from the selected step. */
+export function visibleSel(p: Project, sim: SimResult, was: Sel): Sel {
+  let sel = validSel(p, was);
+  if (sel.kind !== "step" && sel.kind !== "waypoint") return sel;
+  for (let hit = findStep(p, sel.id); hit?.parent; hit = findStep(p, hit.parent.id)) {
+    const { parent, list } = hit;
+    if (isBranch(parent) && parent.branches[shownSide(parent, sim)] !== list) sel = { kind: "step", id: parent.id };
+  }
+  return sel;
+}

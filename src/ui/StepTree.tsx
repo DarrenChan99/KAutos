@@ -1,14 +1,15 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { updateStep } from "../model/project";
+import { findStep, updateStep } from "../model/project";
 import { trips } from "../model/trips";
 import type { Step, StepKind } from "../model/types";
 import { AddStepMenu } from "./AddStepMenu";
 import { endT } from "./blocks";
+import { ghosted, ghostPaths, pickReason, sideLabels } from "./branch";
 import { tripColor } from "./fieldGeom";
 import { Icon, type IconName } from "./Icon";
 import { depLabel, plural, sideCondition, sideName, stepSummary } from "./labels";
-import { buildRows, fold, landingTrip, moveTo, openKeys, sectionKey, stepBefore, stepList, type Row, type Spot, unfold } from "./tree";
-import { Button, Key } from "./ui";
+import { buildRows, fold, isBranch, landingTrip, moveTo, openKeys, sectionKey, stepBefore, stepList, type Row, type Spot, unfold } from "./tree";
+import { Button, Key, Seg } from "./ui";
 import { useSession } from "./useSession";
 
 const ICON: Record<Exclude<Step["kind"], "pivot" | "arm">, IconName> = {
@@ -21,7 +22,7 @@ const gapId = (at: Spot, inner = false) => JSON.stringify([at.owner, at.branch, 
 const spotOf = (gap: string): Spot => { const [owner, branch, index] = JSON.parse(gap); return { owner, branch, index }; };
 
 export function StepTree() {
-  const { project, sim, sel, select, setT, addStep, apply, adding, setAdding, addTarget, addAt } = useSession();
+  const { project, sim, sel, select, setT, addStep, apply, adding, setAdding, addTarget, addAt, showSide } = useSession();
   const tm = useMemo(() => trips(project), [project]);
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
   const list = useRef<HTMLDivElement>(null), addButton = useRef<HTMLButtonElement>(null);
@@ -46,6 +47,7 @@ export function StepTree() {
     cursor.current = { row: els[at]?.dataset.row ?? null, at };
     let n = -1;
     for (const e of all) e.tabIndex = e.dataset.row ? (++n === at ? 0 : -1) : n === at || n === at - 1 ? 0 : -1;
+    list.current!.querySelectorAll<HTMLElement>(".fork .seg > button").forEach(b => { b.tabIndex = b.closest(".fork")!.contains(els[at] ?? null) ? 0 : -1; });
     return els[at];
   };
   useLayoutEffect(() => { if (selId !== null) cursor.current.row = selId; }, [sel, selId]);
@@ -125,11 +127,15 @@ export function StepTree() {
       return out;
     };
 
+    const drawn = ghosted(project, sim, sel);
     const node = (row: Row, kids: Row[]): ReactNode => {
       if (row.type === "otherSide") {
+        const name = sideName(row.step, row.side), ghosts = drawn.includes(row.step) && ghostPaths(project, sim, row.step.id, row.side).length > 0;
         return (
           <Fragment key={`${row.step.id}:other`}>
-            <div className="row"><Icon name="branch" /><span className="lbl"><span className="sec">If {sideCondition(row.step, row.side)}</span></span><span className="count">{plural(row.count, "step")}</span></div>
+            <Item id={`other:${row.step.id}`} className="other" title={`Show the ${name} side`} onPress={() => showSide(row.step, row.side)}>
+              <Icon name="ghost" /><span className="lbl"><span className="sec">{name} side, {plural(row.count, "step")}{ghosts && ", as ghosts"}</span></span>
+            </Item>
             {gap({ ...row, index: row.index + 1 })}
           </Fragment>
         );
@@ -152,9 +158,25 @@ export function StepTree() {
 
       const { step, start } = row, on = step.id === selId;
       const deps = step.after.mode === "prev" ? null : depLabel(stepList(project, row), step);
-      const about = row.type === "branch" ? [deps, `if ${sideCondition(row.step, row.side)}`].filter(Boolean).join(" · ") : deps ?? stepSummary(step, project);
-      const isOpen = row.type === "branch" || row.open;
-      const inside: Spot = { owner: step.id, branch: row.type === "branch" ? row.side : null, index: 0 };
+      const onDragStart = (e: DragEvent) => { e.dataTransfer.setData("text/plain", step.name); e.dataTransfer.effectAllowed = "move"; setDrag(step.id); };
+      if (row.type === "branch") {
+        const { step, side } = row, [a, b] = sideLabels(step), clash = pickReason(project, sim, step)?.clash;
+        return (
+          <Fragment key={step.id}>
+            <div className={`fork${on ? " now" : ""}${step.id === drag ? " lifted" : ""}`}>
+              <Item id={step.id} className="" selected={on} title={[step.name, deps, `if ${sideCondition(step, side)}`].filter(Boolean).join(" · ")} onPress={() => pick(step, start)} onDragStart={onDragStart}>
+                <Icon name="branch" /><span className="lbl">{step.kind === "pickByHive" ? `If Cell ${step.params.cell} is` : "If robot is"}</span>
+              </Item>
+              <Seg label={`Side of ${step.name}`} value={side} options={[{ value: "a", label: a }, { value: "b", label: b }]} onChange={v => showSide(step, v)} />
+            </div>
+            <div className="kids">
+              {clash && <p className="why">{clash}</p>}
+              {gap({ owner: step.id, branch: side, index: 0 }, { empty: kids.length === 0 })}{nodes(kids)}
+            </div>
+          </Fragment>
+        ); // the gap after a branch comes after its other side
+      }
+      const about = deps ?? stepSummary(step, project), isOpen = row.open;
       return (
         <Fragment key={step.id}>
           <Item id={step.id} className={`${on ? "now" : ""}${step.id === drag ? " lifted" : ""}`} selected={on} expanded={step.kind === "section" ? isOpen : undefined} title={`${step.name} · ${about}`}
@@ -162,24 +184,25 @@ export function StepTree() {
               const byKey = e.type === "keydown", chevron = (e.target as Element).closest(".chev");
               if (step.kind === "section" && (chevron || (byKey && on))) toggleSection(step, isOpen); else pick(step, start);
             }}
-            onDragStart={e => { e.dataTransfer.setData("text/plain", step.name); e.dataTransfer.effectAllowed = "move"; setDrag(step.id); }}>
+            onDragStart={onDragStart}>
             {step.kind === "section" && <span className="chev"><Icon name="right" /></span>}
             <Icon name={iconOf(step)} />
             <span className="lbl"><span className="name">{step.name}</span><span className="sec">{about}</span></span><span className="num">{secs(start)}</span>
           </Item>
-          {isOpen && <div className="kids">{gap(inside, { empty: kids.length === 0 })}{nodes(kids)}</div>}
-          {row.type === "step" && gap({ ...row, index: row.index + 1 }) /* a branch ends after its other side */}
+          {isOpen && <div className="kids">{gap({ owner: step.id, branch: null, index: 0 }, { empty: kids.length === 0 })}{nodes(kids)}</div>}
+          {gap({ ...row, index: row.index + 1 })}
         </Fragment>
       );
     };
     return <>{gap({ owner: null, branch: null, index: 0 }, { empty: rows.length === 0 })}{nodes(rows)}</>;
-  }, [rows, open, project, tm, selId, onGap, drag]);
+  }, [rows, open, project, sim, tm, sel, onGap, drag]);
 
   const { x, y, deg } = project.start;
   const last = stepBefore(project, addTarget), trip = useMemo(() => landingTrip(project, addTarget), [project, addTarget]);
-  const branch = rows.find(r => r.type === "branch" && r.step.id === selId);
-  const hint = branch?.type === "branch" ? `Adds to the end of the ${sideName(branch.step, branch.side)} side`
-    : last ? `Adds after "${last.name}"${trip ? ` in trip ${trip}` : ""}` : "Adds the first step";
+  const owner = addTarget.owner === null ? undefined : findStep(project, addTarget.owner)?.step;
+  const side = owner && isBranch(owner) ? `${sideName(owner, addTarget.branch!)} side` : null;
+  const hint = side && owner!.id === selId ? `Adds to the end of the ${side}`
+    : last ? `Adds after "${last.name}"${side ? `, ${side}` : trip ? ` in trip ${trip}` : ""}` : "Adds the first step";
 
   return (
     <aside className="left">

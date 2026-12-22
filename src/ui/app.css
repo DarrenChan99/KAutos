@@ -361,3 +361,37 @@ body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }
 .node:hover rect, .node.on rect { fill: currentColor; }
 .ink-chip { gap: 8px; }
 .ink-chip .num { color: inherit; }
+
+/* Branches */
+.fork { position: relative; display: flex; align-items: center; height: 40px; margin: 4px 0 2px; padding-right: 4px; border-radius: var(--r-ctl); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.fork.now { background: var(--selected); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-sm), var(--highlight); }
+.fork.lifted { opacity: .4; }
+.fork > .row, .fork > .row[data-row]:hover { flex: 1; min-width: 0; height: 100%; background: none; }
+.fork.now svg.i { color: var(--text); }
+.fork > .seg { flex: none; }
+.fork > .seg > button { padding: 0 10px; }
+[data-theme="dark"] .fork > .seg > button.on { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.in > .fork { margin: 4px 3px 2px; }
+.in > .fork > .row { padding-left: 17px; }
+.kids > .why { padding: 4px 8px 2px; }
+.row.other .sec { color: var(--text-3); }
+
+.sides { display: grid; gap: 8px; }
+.sides ~ * { margin-top: 12px; }
+.side { display: flex; align-items: flex-start; gap: 12px; width: 100%; padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface); font: inherit; color: var(--text); text-align: left; transition: background-color var(--dur-fast) var(--ease); }
+.side:not(.on):hover { background: var(--raised); }
+.side.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.side .t { flex: 1; min-width: 0; }
+.side .t > span { display: block; font-size: var(--t-sm); color: var(--text-3); overflow-wrap: anywhere; }
+.side .t > :first-child { font-size: inherit; color: inherit; }
+.radio { flex: none; width: 16px; height: 16px; margin-top: 2px; border: 1.5px solid var(--line-strong); border-radius: 8px; }
+.side.on .radio { border: 5px solid var(--ink); }
+
+.ghostpath { fill: none; stroke: var(--text-3); stroke-opacity: .55; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+/* Centred under the field: the same box as .field > svg */
+.legend { position: absolute; z-index: 3; left: 104px; right: clamp(24px, 100% - 752px, 104px); bottom: 0; height: 24px; display: flex; justify-content: center; align-items: center; gap: 16px; font-size: var(--t-sm); white-space: nowrap; pointer-events: none; }
+.legend > div { display: flex; align-items: center; gap: 8px; }
+.legend > div::before { content: ""; width: 20px; border-top: 2px solid; }
+.legend > .other { color: var(--text-3); }
+.legend > .other::before { border-top: 1.5px dashed; }
+.legend span { color: var(--text-2); }

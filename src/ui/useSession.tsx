@@ -5,9 +5,10 @@ import type { Project, StepKind } from "../model/types";
 import type { SimOptions } from "../sim/build";
 import { simulate } from "../sim/simulate";
 import { debounce, KEYS, saveAuto, type Store } from "../store/library";
-import { freshProject, openAuto, sameAuto, THEME_KEY, validSel, type Sel, type ThemePref, type Tool } from "./session";
+import { chooseSide, visibleSel } from "./branch";
+import { freshProject, openAuto, sameAuto, THEME_KEY, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
-import { insertTarget, insertTime, shownSide, startOf, type Spot } from "./tree";
+import { insertTarget, insertTime, shownSide, startOf, type Branching, type Spot } from "./tree";
 import type { ToastMsg } from "./ui";
 
 /** Looks localStorage up on every call: with storage blocked, merely naming it throws, and library.ts handles a throwing store. */
@@ -44,7 +45,10 @@ function useSessionState(boot: Boot) {
   const [startConfirmed, setStartConfirmed] = useState(false);
   const [toast, showToast] = useState<ToastMsg | null>(boot.error === null ? null : { text: boot.error });
 
-  const sel = useMemo(() => validSel(project, rawSel), [project, rawSel]);
+  const simmed = useDeferredValue(project);
+  const sim = useMemo(() => simulate(simmed, boot.test), [simmed, boot.test]);
+
+  const sel = useMemo(() => visibleSel(project, sim, rawSel), [project, sim, rawSel]);
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
   const onDrive = selId !== null && findStep(project, selId)?.step.kind === "drive";
   if (tool === "draw" && !onDrive) setToolOnly("select"); // drawing belongs to the selected drive
@@ -118,9 +122,6 @@ function useSessionState(boot: Boot) {
   };
   const newAuto = () => { if (settled()) replace(freshProject(store)); };
 
-  const simmed = useDeferredValue(project);
-  const sim = useMemo(() => simulate(simmed, boot.test), [simmed, boot.test]);
-
   // A step just added has a start only once the sim has run with it.
   const awaited = useRef<string | null>(null);
   useEffect(() => {
@@ -152,6 +153,12 @@ function useSessionState(boot: Boot) {
     else if (tool !== "draw") { select({ kind: "step", id: selId! }); draw(); }
   };
 
+  /** Shows one side of a branch and selects the branch; null follows the sim. */
+  const showSide = (s: Branching, side: "a" | "b" | null) => {
+    if (side !== shownSide(s, sim)) apply(p => chooseSide(p, s.id, side));
+    select({ kind: "step", id: s.id });
+  };
+
   /** Playing again from the end starts over. An empty auto has nothing to play. Pausing lands on a sim tick. */
   const togglePlay = () => {
     endDraw();
@@ -174,7 +181,7 @@ function useSessionState(boot: Boot) {
   return {
     project, sim, apply, commit, discard, isLive: () => draft.isLive, undo: () => step("undo"), redo: () => step("redo"),
     canUndo: draft.canUndo, canRedo: draft.canRedo,
-    sel, select, adding, setAdding, addTarget, addAt, ghostAt, addStep,
+    sel, select, adding, setAdding, addTarget, addAt, ghostAt, addStep, showSide,
     t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, setPlaying, togglePlay,
     save, openId, newAuto, libraryVersion,
     startConfirmed, confirmStart: () => setStartConfirmed(true),

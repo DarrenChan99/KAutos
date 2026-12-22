@@ -9,11 +9,13 @@ import type { After, Pose, Project, Step, Waypoint } from "../model/types";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import { frameAt, poseAt, tripColor } from "./fieldGeom";
+import { plural, sideCondition } from "./labels";
 import { fmtMm, fmtNum, fmtS, pathLength, type Range } from "./format";
+import { pickReason, sideLabels, startPose, swapKind, swapProblem } from "./branch";
 import { Icon } from "./Icon";
 import { NumField, TextField } from "./NumField";
 import type { Sel } from "./session";
-import { placeInTrip, startOf } from "./tree";
+import { placeInTrip, shownSide, startOf, type Branching } from "./tree";
 import { Button, Disclosure, Seg } from "./ui";
 import { END_MS, useSession } from "./useSession";
 
@@ -21,15 +23,15 @@ const MS: Range = { min: 0, max: END_MS };
 const CELLS = [{ value: "A", label: "Cell A" }, { value: "B", label: "Cell B" }] as const;
 const SIDES = [{ value: "front", label: "Front" }, { value: "back", label: "Back" }] as const;
 
-interface Edit { project: Project; sim: SimResult; apply: (fn: (p: Project) => Project) => void; select: (s: Sel) => void }
+interface Edit { project: Project; sim: SimResult; apply: (fn: (p: Project) => Project) => void; select: (s: Sel) => void; showSide: (s: Branching, side: "a" | "b" | null) => void }
 type Of<K extends Step["kind"]> = Extract<Step, { kind: K }>;
 
 export function Inspector() {
-  const { project, sim, sel, save, t, apply, select, tool } = useSession();
+  const { project, sim, sel, save, t, apply, select, showSide, tool } = useSession();
   const saveError = typeof save === "object" ? save.error : null;
   // Kept as one element, so playing doesn't redraw it. `apply` and `select` work on current state.
   const panel = useMemo(() => {
-    const edit: Edit = { project, sim, apply, select };
+    const edit: Edit = { project, sim, apply, select, showSide };
     if (sel.kind === "start") return <StartPanel {...edit} />;
     const step = sel.kind === "none" ? undefined : findStep(project, sel.id)?.step;
     if (step?.kind === "drive" && sel.kind === "waypoint") return <PointPanel key={`${step.id}:${sel.index}`} {...edit} step={step} index={sel.index} />;
@@ -184,8 +186,41 @@ function KindFields({ step, ...edit }: Edit & { step: Step }) {
     case "look": return <LookFields step={step} {...edit} />;
     case "section": return <Sect><TextField label="Description" value={step.params.description ?? ""} placeholder="Shown above its Java method" onCommit={text => setter(apply, step)({ description: text.trim() || undefined })} /></Sect>;
     case "pickByHive":
-    case "pickBySide": return null;
+    case "pickBySide": return <BranchFields step={step} {...edit} />;
   }
+}
+
+function BranchFields({ step, project, sim, apply, showSide }: Edit & { step: Branching }) {
+  const { kind } = step, shown = shownSide(step, sim), reason = pickReason(project, sim, step), span = sim.spans.get(step.id);
+  const off = swapProblem(project, step, kind === "pickByHive" ? "pickBySide" : "pickByHive");
+  const card = (side: "a" | "b") => {
+    const on = side === shown, ran = reason && side === sim.chosen.get(step.id), is = sideCondition(step, side);
+    return (
+      <button type="button" className={on ? "side on" : "side"} aria-pressed={on} onClick={() => showSide(step, side)}>
+        <span className="radio" />
+        <span className="t">
+          <span>{is[0]!.toUpperCase() + is.slice(1)}</span>
+          <span>{plural(step.branches[side].length, "step")}{ran && span?.end != null && ` · ${span.cut ? "cut off" : "ends"} at ${fmtS(span.end)}`}</span>
+          {ran && <span>{reason.why}</span>}
+        </span>
+      </button>
+    );
+  };
+  return (
+    <>
+      <Sect>
+        <Fld label="Branch on"><Seg label="Branch on" value={kind} onChange={to => { if (to !== kind) apply(p => updateStep(p, step.id, s => swapKind(s as Branching, to))); }}
+          options={[{ value: "pickByHive", label: "HIVE", off: kind === "pickByHive" ? null : off }, { value: "pickBySide", label: "Side", off: kind === "pickBySide" ? null : off }]} /></Fld>
+        {step.kind === "pickByHive" && <Fld label="Cell"><Seg label="Cell" value={step.params.cell} options={[...CELLS]} onChange={cell => setter(apply, step)({ cell })} /></Fld>}
+      </Sect>
+      <Sect title="Sides">
+        <div className="sides">{card("a")}{card("b")}</div>
+        {!reason && <p className="sec">The run doesn't get to this branch</p>}
+        {reason?.clash && <p className="why">Showing {sideLabels(step)[shown === "a" ? 0 : 1]}. {reason.clash}.</p>}
+        {step.params.force && <Button className="wide" onClick={() => showSide(step, null)}>Follow the sim</Button>}
+      </Sect>
+    </>
+  );
 }
 
 function IntakeFields({ step, project, apply }: Edit & { step: Of<"intake"> }) {
@@ -225,7 +260,7 @@ function LookFields({ step, project, sim, apply }: Edit & { step: Of<"look"> }) 
 function advanced({ step, project, sim, apply }: Edit & { step: Step }): ReactNode {
   const { size } = project.field, { robot } = project;
   const planned = (s: Of<"drive" | "flower">, set: (p: { planStart: Pose | undefined }) => void) => (
-    <OptPose label="Plan path from" auto="Simulation" value={s.params.planStart} fallback={sim.driveStarts.get(s.id) ?? project.start} size={size} onChange={planStart => set({ planStart })} />
+    <OptPose label="Plan path from" auto="Simulation" value={s.params.planStart} fallback={startPose(project, sim, s.id)} size={size} onChange={planStart => set({ planStart })} />
   );
   switch (step.kind) {
     case "drive": {
@@ -296,13 +331,13 @@ function Points({ step, project, select, at }: Edit & { step: Of<"drive">; at?: 
 }
 
 function DriveEnd({ step, project, sim }: { step: Of<"drive">; project: Project; sim: SimResult }) {
-  const { waypoints } = step.params, last = waypoints.at(-1), from = sim.driveStarts.get(step.id), span = sim.spans.get(step.id);
+  const { waypoints } = step.params, last = waypoints.at(-1), span = sim.spans.get(step.id);
   if (!last) return null;
   const ms = span && !span.disabled ? (span.end ?? sim.forceParkT) - span.start : null, cut = span?.timedOut ? "timed out" : span?.cut ? "cut off" : null;
   return (
     <Sect title="End">
       <Kv label="Heading"><Num>{fmtNum(last.deg, 1)}°</Num></Kv>
-      <Kv label="Length"><Num>{from ? `${Math.round(pathLength(from, waypoints))} mm` : "—"}</Num></Kv>
+      <Kv label="Length"><Num>{Math.round(pathLength(startPose(project, sim, step.id), waypoints))} mm</Num></Kv>
       <Kv label="Drive time"><span className={cut ? "bad-ink" : undefined}><Num>{ms === null ? "—" : `≈ ${fmtS(ms)}`}</Num>{cut && `, ${cut}`}</span></Kv>
     </Sect>
   );

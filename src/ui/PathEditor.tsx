@@ -4,6 +4,7 @@ import { toDeg, toRad, type Vec } from "../field/geom";
 import { findStep, posesOf, setPoints } from "../model/project";
 import { trips } from "../model/trips";
 import type { Step, Waypoint } from "../model/types";
+import { startPose } from "./branch";
 import { useFieldSpace } from "./Field";
 import { polyD, rounded, TILES, tripColor } from "./fieldGeom";
 import { fmtMm, fmtNum } from "./format";
@@ -40,7 +41,7 @@ export function PathEditor() {
 
   const id = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
   const step = id === null ? undefined : findStep(project, id)?.step, drive = step?.kind === "drive" ? step : null;
-  const start = (id !== null && sim.driveStarts.get(id)) || project.start;
+  const start = drive ? startPose(project, sim, drive.id) : project.start;
   const plan = drive && rounded([start, ...drive.params.waypoints]);
 
   // The selected drive can be edited even if the run never got to it, so it may have no trail.
