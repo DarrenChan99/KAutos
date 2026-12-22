@@ -7,8 +7,7 @@
 
   /* Top bar */
   .top { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--bg); }
-  .logo { display: flex; align-items: center; gap: 6px; margin-top: -1px; color: var(--text); } /* the bar is 47 px inside its border: -1 puts the mark on whole pixels */
-  .logo svg + svg { margin-top: 2px; } /* onto the crumb's baseline */
+  .logo { overflow: visible; margin-top: -1px; color: var(--text); } /* round letters overshoot; -1 centres it on whole pixels in the 47 px bar */
   .crumb { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
   .crumb b { font-weight: 500; color: var(--text); }
   .top .spacer { flex: 1; }
