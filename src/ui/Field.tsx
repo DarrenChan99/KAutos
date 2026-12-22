@@ -5,7 +5,7 @@ import { walk } from "../model/project";
 import { trips } from "../model/trips";
 import type { Pose, Project } from "../model/types";
 import type { SimResult } from "../sim/simulate";
-import { aimCell, axisTicks, ballsAt, CELL, cellEdge, cellLift, chevrons, frameAt, launchAt, looksAt, polyD, poseAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
+import { aimCell, axisTicks, ballsAt, CELL, cellEdge, cellLift, chevrons, frameAt, launchAt, looksAt, otherRoutes, polyD, poseAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
 import { ghosted, ghostPaths, focusBranch, unrunPaths } from "./branch";
 import { Icon, type IconName } from "./Icon";
 import { otherSide, sideName } from "./labels";
@@ -39,7 +39,7 @@ export function useFieldSpace(): FieldSpace {
 
 /** The field in mm. `children` are extra SVG layers on top, so the robot can't cover what they offer to grab; they read `useFieldSpace`. */
 export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) {
-  const { project, sim, sel, t, setTool, ghostAt } = useSession();
+  const { project, sim, sel, t, setTool, ghostAt, tab, test, outcomes, fresh } = useSession();
   const { field } = project;
   const fit = useMemo(() => fitView(field.size), [field.size]);
   const [view, setView] = useState(fit), [fitted, setFitted] = useState(fit);
@@ -93,9 +93,11 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
   const tm = useMemo(() => trips(project), [project]);
   const selTrip = sel.kind === "step" || sel.kind === "waypoint" ? tm.get(sel.id) : undefined; // null is a trip here: the steps after the last shot
   const f = frameAt(sim, t), at = poseAt(sim, t);
-  const ghosts = useMemo(() => ghosted(project, sim, sel).flatMap(b => ghostPaths(project, sim, b.id, otherSide(shownSide(b, sim)))).map(pts => rounded(pts)), [project, sim, sel]);
-  const unrun = useMemo(() => unrunPaths(project, sim).map(({ id, pts }) => ({ id, d: rounded(pts) })), [project, sim]);
   const fork = focusBranch(project, sel), shown = fork && shownSide(fork, sim);
+  // With no branch selected, looking at outcomes shows every route they take. They are of the auto as it was when they were worked out.
+  const allRoutes = !fork && fresh && (test !== null || tab === "outcomes") ? outcomes : null;
+  const ghosts = useMemo(() => allRoutes ? otherRoutes(allRoutes.list.map(o => o.sim), sim) : ghosted(project, sim, sel).flatMap(b => ghostPaths(project, sim, b.id, otherSide(shownSide(b, sim)))).map(pts => rounded(pts)), [project, sim, sel, allRoutes]);
+  const unrun = useMemo(() => unrunPaths(project, sim).map(({ id, pts }) => ({ id, d: rounded(pts) })), [project, sim]);
 
   return (
     <>
@@ -143,6 +145,7 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
           <div className="other"><span>{sideName(fork, otherSide(shown))} side{ghosts.length === 0 && ", no paths"}</span></div>
         </div>
       )}
+      {allRoutes && ghosts.length > 0 && <div className="legend"><div className="other"><span>Other outcomes</span></div></div>}
       {cursor && <div className="readout num">{cursor} mm</div>}
     </>
   );

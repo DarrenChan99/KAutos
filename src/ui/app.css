@@ -372,7 +372,8 @@ body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }
 .fork > .seg > button { padding: 0 10px; }
 [data-theme="dark"] .fork > .seg > button.on { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .fork .lbl { flex-direction: column; gap: 0; line-height: 17px; }
-.fork .lbl .sec { flex: none; font-size: var(--t-sm); }
+.fork .lbl .sec, .fork .lbl .mark { flex: none; align-self: flex-start; font-size: var(--t-sm); }
+.fork .lbl .mark { line-height: 16px; }
 .in > .fork { margin: 4px 3px 2px; }
 .in > .fork > .row { padding-left: 17px; }
 .kids > .why { padding: 4px 8px 2px; }
@@ -397,3 +398,53 @@ body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }
 .legend > .other { color: var(--text-3); }
 .legend > .other::before { border-top: 1.5px dashed; }
 .legend span { color: var(--text-2); }
+
+/* Outcomes */
+[hidden] { display: none !important; }
+.tabs { display: flex; gap: 2px; margin-left: -8px; }
+.tabs > button { height: 28px; padding: 0 8px; display: flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: 500 var(--t-sm)/1 var(--font); transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.tabs > button:hover { color: var(--text); }
+.tabs > [aria-selected="true"] { background: var(--raised-2); color: var(--text); }
+.tabs .num { color: var(--text-3); }
+.outcomes { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 16px; display: flex; flex-direction: column; gap: 4px; }
+.outcomes, .tabs .num { transition: opacity var(--dur-fast) var(--ease); }
+.stale { opacity: .5; }
+.outcome { flex: none; border-radius: var(--r-card); }
+.outcome.on { background: var(--raised); }
+.outcome button { display: block; width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
+.outcome > .main { padding: 8px; border-radius: var(--r-card); transition: background-color var(--dur-fast) var(--ease); }
+.outcome > .main:hover { background: var(--raised); }
+.outcome > .main[aria-pressed="true"] { background: var(--selected); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-sm), var(--highlight); }
+.outcome .main > span { display: block; font-size: var(--t-sm); color: var(--text-3); }
+.outcome .main > .what { font-size: var(--t-md); color: var(--text); }
+.outcome .main > .took { display: flex; flex-wrap: wrap; column-gap: 6px; color: var(--text-2); }
+.outcome .took > .name { color: var(--text-3); }
+.outcome .main > .sum { font-variant-numeric: tabular-nums; }
+.more-ways, .also { display: block; padding: 0 8px 8px; font-size: var(--t-sm); color: var(--text-3); }
+.outcome:not(.on) > .more-ways { margin-top: -6px; }
+.outcome.on > .also, .outcome.on > .more-ways { padding-top: 8px; }
+.also > button { margin: 2px -4px 0; padding: 4px; width: calc(100% + 8px); border-radius: 6px; font-size: var(--t-sm); color: var(--text-2); }
+.also > button:hover { background: var(--raised-2); color: var(--text); }
+.also > button.on { background: var(--selected); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
+
+.testbar { position: absolute; z-index: 3; top: 8px; left: 16px; right: 16px; width: fit-content; margin: 0 auto; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 4px 0 12px;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow-sm); }
+.testbar .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.testbar b { font-weight: 500; }
+.testbar .btn { flex: none; height: 32px; color: var(--text); }
+
+.stepper { display: flex; align-items: center; gap: 4px; }
+.stepper > span { min-width: 6ch; text-align: center; font-variant-numeric: tabular-nums; }
+.stepper > button { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--line-strong); border-radius: var(--r-ctl); background: var(--surface); color: var(--text-2); transition: background-color var(--dur-fast) var(--ease); }
+.stepper > button:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.stepper > button:disabled { opacity: .45; }
+
+/* Dependencies */
+.row .mark { flex: none; padding: 0 6px; border-radius: 5px; background: var(--raised-2); color: var(--text-2); font-size: var(--t-sm); line-height: 18px; }
+.links { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: baseline; margin-top: 8px; font-size: var(--t-sm); color: var(--text-3); }
+.links + .links { margin-top: 0; }
+.links > div { display: flex; flex-wrap: wrap; min-width: 0; margin-right: -8px; }
+.links .link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.joins { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.joins line { stroke: var(--text); stroke-width: 1; stroke-opacity: .6; }
+.joins .own { stroke-width: 3; stroke-opacity: 1; }

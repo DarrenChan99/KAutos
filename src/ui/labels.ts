@@ -1,6 +1,7 @@
 import { resolveDeps } from "../model/deps";
-import { findStep } from "../model/project";
+import { findStep, isBranch, walk } from "../model/project";
 import type { Branching, Project, Step } from "../model/types";
+import type { Cause, Outcome } from "../sim/outcomes";
 
 /** What a trip is for, from the steps of its group. */
 export function tripLabel(steps: Step[]): string {
@@ -50,3 +51,24 @@ export const sideName = (s: Branching, side: "a" | "b"): string =>
 /** The condition that picks one side of a branch. */
 export const sideCondition = (s: Branching, side: "a" | "b"): string =>
   s.kind === "pickByHive" ? `Cell ${s.params.cell} is ${side === "a" ? "up" : "down"}` : `robot is at ${side === "a" ? "low" : "high"} y`;
+
+/** What is different from the plan, as one sentence. */
+export function causeText(p: Project, cause: Cause[]): string {
+  let hives = 0;
+  walk(p.steps, s => { if (s.kind === "pickByHive") hives++; });
+  return cause.map((c, i) => {
+    if (c.kind === "asPlanned") return "As planned";
+    const s = findStep(p, c.stepId)?.step, name = s?.name ?? "A deleted step";
+    if (c.kind === "miss") return `${name} misses ${plural(c.balls, "ball")}`;
+    if (c.kind === "misread") return `${name} is too far away and reads ${s?.kind === "look" ? `Cell ${s.params.cell}` : "the HIVE"} as down`;
+    if (c.kind === "blind") return `${i ? "the camera" : "Camera"} can't see the HIVE${hives > 1 ? ` before ${name}` : ""}`;
+    return `${i ? "assuming" : "Assuming"} ${s && isBranch(s) ? sideCondition(s, c.side).replace(/^robot/, "the robot") : "it goes the other way"} at ${name}`;
+  }).join(", and ");
+}
+
+/** The cause, and for misses alone what they leave the HIVE like when the next branch asks. */
+export function outcomeTitle(p: Project, { cause, picks, sim }: Outcome): string {
+  const from = Math.min(...cause.map(c => c.kind === "miss" ? sim.spans.get(c.stepId)!.start : -1));
+  const next = from < 0 ? undefined : picks.find(k => sim.picks.has(k.stepId) && sim.spans.get(k.stepId)!.start > from);
+  return causeText(p, cause) + (next ? `, Cell ${sim.picks.get(next.stepId)!.actual} stays up` : "");
+}

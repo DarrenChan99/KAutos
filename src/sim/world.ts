@@ -3,7 +3,7 @@ import { distPointSeg, obbCorners, obbOverlapsRect, toDeg, toRad, type Vec } fro
 import type { RobotPose } from "./follower";
 
 export interface Ball { id: string; x: number; y: number; source: "garden"; taken: boolean }
-export interface SimEvent { t: number; stepId: string; type: "shot" | "tip" | "collect" | "flower" | "look"; cell?: "A" | "B"; balls?: number; ballId?: string; wasted?: number; missed?: number; up?: "A" | "B" } // up: what a look saw, absent when the camera saw nothing
+export interface SimEvent { t: number; stepId: string; type: "shot" | "tip" | "collect" | "flower" | "look"; cell?: "A" | "B"; balls?: number; ballId?: string; wasted?: number; missed?: number; up?: "A" | "B"; far?: true; misread?: true } // up: what a look saw, absent when the camera saw nothing; far: from too far away to trust it
 /** One ball in the air. `ball` counts from 0 within its step; `from` is where the robot was. */
 export interface Launch { stepId: string; ball: number; leaveT: number; landT: number; cell: "A" | "B"; from: Vec; result: "in" | "miss" | "wasted" }
 
@@ -11,6 +11,8 @@ export interface Mech { front: { down: boolean; running: boolean }; back: { down
 
 const PRELOAD = 4;
 const TIP_POINTS = 20, LEAVE_POINTS = 3, PARK_POINTS = 5, WALL_TOUCH_MM = 10;
+
+export const other = (cell: "A" | "B"): "A" | "B" => cell === "A" ? "B" : "A";
 
 export class World {
   pose: RobotPose;
@@ -76,7 +78,7 @@ export class World {
       if (l.cell !== h.up) l.result = "wasted";
       else if (++h.count >= this.p.robot.tipThreshold) {
         h.count = 0; h.tips++;
-        h.up = h.up === "A" ? "B" : "A";
+        h.up = other(h.up);
         this.events.push({ t, stepId: l.stepId, type: "tip", cell: l.cell });
       }
       return false;
@@ -95,10 +97,19 @@ export class World {
     for (const [id, cell] of [...this.firing]) if (last || !this.flying.some(l => l.stepId === id)) this.endShot(t, id, cell);
   }
 
-  look(t: number, stepId: string, cell: "A" | "B", sees: boolean): void {
-    if (sees) this.known = { up: this.hive.up, why: "reading" };
+  /** The robot takes a frame without the Cell's tag as "the other Cell is up", at any range: `misread` is that happening to a far Cell that is up. */
+  look(t: number, stepId: string, cell: "A" | "B", o: { sees: boolean; misread: boolean }): void {
+    const { cellA, cellB } = this.p.field, to = cell === "A" ? cellA : cellB;
+    const far = Math.hypot(to.x - this.pose.x, to.y - this.pose.y) > this.p.robot.hiveLookMaxMm, misread = o.misread && far && this.hive.up === cell;
+    const up = misread ? other(cell) : this.hive.up;
+    if (o.sees) this.known = { up, why: "reading" };
     else if (this.known.why === "reading") this.known.why = "oldReading";
-    this.events.push({ t, stepId, type: "look", cell, ...(sees && { up: this.hive.up }) });
+    this.events.push({ t, stepId, type: "look", cell, ...(o.sees && { up, ...(far && { far }), ...(misread && { misread }) }) });
+  }
+
+  /** Another robot turned the HIVE. */
+  turn(up: "A" | "B"): void {
+    if (this.hive.up !== up) this.hive = { ...this.hive, up, count: 0 };
   }
 
   takeFlower(t: number, stepId: string, flower: 1 | 2): void {

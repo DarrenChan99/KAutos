@@ -1,4 +1,4 @@
-import { findStep, insertStep, moveStep, newStep } from "../model/project";
+import { findStep, insertStep, isBranch, moveStep, newStep } from "../model/project";
 import { trips } from "../model/trips";
 import type { Branching, Project, Step } from "../model/types";
 import type { SimResult } from "../sim/simulate";
@@ -16,8 +16,6 @@ export type Row =
   | Spot & { type: "step"; step: Step; depth: number; start: number | null; trip: number | null; open: boolean } // open: a section showing its steps
   | Spot & { type: "branch"; step: Branching; depth: number; side: Side; start: number | null; trip: number | null }
   | Spot & { type: "otherSide"; step: Branching; depth: number; side: Side; count: number };
-
-export const isBranch = (s: Step): s is Branching => s.kind === "pickByHive" || s.kind === "pickBySide";
 
 export const shownSide = (s: Branching, sim: SimResult): Side => s.params.force ?? sim.chosen.get(s.id) ?? "a";
 

@@ -1,7 +1,7 @@
 import { DEFAULT_POSES } from "../field/field";
 import { endWaits, findCycles, reach, resolveDeps } from "./deps";
 import { DEFAULT_SETTINGS, settingsFrom } from "./settings";
-import type { NamedPose, Project, Step, StepKind, Waypoint } from "./types";
+import type { Branching, NamedPose, Project, Step, StepKind, Waypoint } from "./types";
 import { TEMPLATE_CONSTANTS, TEMPLATE_IDENTIFIERS } from "../export/template";
 
 const PALETTE = ["#C7B8FF", "#5FE0CF", "#FFC94D", "#FF8FC1", "#FFAD7A", "#E4EE7A", "#F59BFF", "#D3DAE6"];
@@ -31,6 +31,8 @@ export function newProject(name = "NewAuto"): Project {
   };
 }
 
+export const isBranch = (s: Step): s is Branching => s.kind === "pickByHive" || s.kind === "pickBySide";
+
 /** A stored auto made fit for this version, with any default pose that is newer than it. */
 export function repair(p: Project): Project {
   const q = { ...clone(p), ...settingsFrom(p) };
@@ -43,7 +45,7 @@ export function walk(steps: Step[], fn: (s: Step, list: Step[], parent: Step | n
   for (const s of [...steps]) {
     fn(s, steps, parent);
     if (s.kind === "section") walk(s.children, fn, s);
-    else if (s.kind === "pickByHive" || s.kind === "pickBySide") { walk(s.branches.a, fn, s); walk(s.branches.b, fn, s); }
+    else if (isBranch(s)) { walk(s.branches.a, fn, s); walk(s.branches.b, fn, s); }
   }
 }
 
@@ -149,7 +151,7 @@ function listOf(p: Project, owner: string | null, branch: Branch): Step[] | null
   const o = findStep(p, owner)?.step;
   if (!o) return null;
   if (o.kind === "section") return o.children;
-  if (o.kind === "pickByHive" || o.kind === "pickBySide") return o.branches[branch ?? "a"];
+  if (isBranch(o)) return o.branches[branch ?? "a"];
   return null;
 }
 

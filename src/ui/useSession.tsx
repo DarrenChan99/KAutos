@@ -2,10 +2,11 @@ import { createContext, useCallback, useContext, useDeferredValue, useEffect, us
 import { Draft } from "../model/history";
 import { findStep, insertStep, newStepsAt } from "../model/project";
 import type { Branching, Project, StepKind } from "../model/types";
-import type { SimOptions } from "../sim/build";
+import { holds, optsOf, PLAN, sameCause, search, unforced, type Cause, type Outcome } from "../sim/outcomes";
 import { simulate } from "../sim/simulate";
 import { debounce, KEYS, saveAuto, type Store } from "../store/library";
 import { chooseSide, visibleSel } from "./branch";
+import { causeText } from "./labels";
 import { freshProject, openAuto, sameAuto, THEME_KEY, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
 import { insertTarget, insertTime, shownSide, startOf, type Spot } from "./tree";
@@ -24,18 +25,22 @@ export const remember = (key: string, value: string): void => { try { store.setI
 
 const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "light" || v === "dark" ? v : "system"; };
 
+export type Tab = "steps" | "outcomes";
+
 /** What the app opens with. The optional parts come from dev fixture URLs. */
-export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; adding?: boolean; tool?: Tool; settings?: boolean; theme?: ThemePref; test?: SimOptions }
+export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; adding?: boolean; tool?: Tool; settings?: boolean; theme?: ThemePref; test?: Cause[]; tab?: Tab }
 
 /** What Add step is open for: the gap that was pressed, or wherever the selection says. */
 export type Adding = "selection" | Spot & { gap: string };
 
 export const END_MS = 30000;
 export const TICK_MS = 20;
+/** Outcomes are worked out once edits have stopped for this long, in slices short enough to fit between frames. */
+const SETTLED_MS = 250, SLICE_MS = 5;
 
 function useSessionState(boot: Boot) {
   const [draft, setDraft] = useState(() => new Draft(boot.project, sameAuto));
-  const [project, setProject] = useState(boot.project);
+  const [auto, setProject] = useState(boot.project), [live, setLive] = useState(false); // live: a drag or a drawing is under way
   const [rawSel, setSel] = useState<Sel>(boot.sel ?? { kind: "none" });
   const [t, setTime] = useState(boot.t ?? 0);
   const [playing, setPlaying] = useState(false);
@@ -45,8 +50,40 @@ function useSessionState(boot: Boot) {
   const [startConfirmed, setStartConfirmed] = useState(false);
   const [toast, showToast] = useState<ToastMsg | null>(boot.error === null ? null : { text: boot.error });
 
-  const simmed = useDeferredValue(project);
-  const sim = useMemo(() => simulate(simmed, boot.test), [simmed, boot.test]);
+  // ---- testing. It never changes the auto; a side chosen for viewing has no say in it, so everything is shown as if none were.
+  const [tab, setTab] = useState<Tab>(boot.tab ?? "steps");
+  const [test, setTest] = useState<Cause[] | null>(boot.test ?? null); // null: the plan
+  const [tour, setTour] = useState<{ list: Outcome[]; at: number } | null>(null); // Play all
+  const project = useMemo(() => test ? unforced(auto) : auto, [auto, test]);
+  const run = useDeferredValue(useMemo(() => ({ auto, project, test }), [auto, project, test]));
+  const simmed = run.project;
+  const sim = useMemo(() => simulate(simmed, run.test ? optsOf(run.test) : {}), [simmed, run.test]);
+
+  const testName = useRef(""); // from when its steps were still there
+  useEffect(() => {
+    if (!test || live || run.auto !== auto || run.test !== test) return;
+    if (holds(run.project, sim, test)) { testName.current = causeText(run.project, test); return; }
+    setTest(null); setTour(null);
+    showToast(was => was?.onUndo ? { ...was, text: `${was.text}. Back to the plan` } : { text: `Back to the plan: "${testName.current || causeText(run.project, test)}" can't happen any more`, brief: true });
+  }, [run, sim, live, auto, test]);
+
+  const [found, setFound] = useState<{ auto: Project; list: Outcome[] } | null>(null);
+  useEffect(() => {
+    if (live || found?.auto === auto) return;
+    const s = search(auto);
+    const work = () => {
+      for (const until = performance.now() + SLICE_MS; performance.now() < until;) {
+        const r = s.next();
+        if (r.done) return setFound({ auto, list: r.value });
+      }
+      id = setTimeout(work);
+    };
+    let id = setTimeout(work, SETTLED_MS);
+    return () => clearTimeout(id);
+  }, [auto, live]);
+  const fresh = found?.auto === auto;
+  const outcomes = found?.auto.id === auto.id ? found : null; // of this auto, perhaps from before the last edit
+
 
   const sel = useMemo(() => visibleSel(project, sim, rawSel), [project, sim, rawSel]);
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
@@ -73,7 +110,7 @@ function useSessionState(boot: Boot) {
 
   // ---- project
   const edit = (p: Project) => {
-    setProject(p); setSave("saving"); autosave(p);
+    setProject(p); setTour(null); setSave("saving"); autosave(p);
     showToast(was => was?.onUndo ? null : was); // its Undo would now undo something else
   };
   /** Runs a change to the draft and shows the result. */
@@ -81,6 +118,7 @@ function useSessionState(boot: Boot) {
     const was = draft.shown;
     change();
     if (draft.shown !== was) edit(draft.shown);
+    setLive(draft.isLive);
   };
   /** "live" shows a change without an entry to undo (a drag, a path being drawn); see `Draft`. */
   const apply = (fn: (p: Project) => Project, mode: "push" | "live" = "push") => act(() => draft[mode](fn));
@@ -97,7 +135,7 @@ function useSessionState(boot: Boot) {
   };
   const select = useCallback((next: Sel) => { endDraw(); setSel(next); setSettingsOnly(false); }, [draft]); // stable while playing
   const setSettings = (open: boolean) => { endDraw(); setSettingsOnly(open); };
-  const setAdding = (at: Adding | null) => { if (at !== null) endDraw(); setAddingOnly(at); };
+  const setAdding = (at: Adding | null) => { if (at !== null) { endDraw(); setTab("steps"); } setAddingOnly(at); };
 
   const step = (dir: "undo" | "redo") => {
     endDraw(); // also an unfinished drag, so undo returns to where it began
@@ -106,7 +144,8 @@ function useSessionState(boot: Boot) {
 
   const replace = (p: Project) => {
     remember(KEYS.open, p.id);
-    setProject(p); setDraft(new Draft(p, sameAuto)); setSel({ kind: "none" }); setSettingsOnly(false); setTime(0); setPlaying(false); setToolOnly("select"); setAdding(null); showToast(null); setStartConfirmed(false);
+    setProject(p); setDraft(new Draft(p, sameAuto)); setSel({ kind: "none" }); setSettingsOnly(false); setTime(0); setPlaying(false); setToolOnly("select"); setAdding(null); setStartConfirmed(false); setLive(false); setTour(null);
+    setTest(null); showToast(test && { text: "Back to the plan: the test was of another auto", brief: true });
   };
   /** Leaving a project drops it from memory, so its edits must be stored first. */
   const settled = () => {
@@ -153,9 +192,20 @@ function useSessionState(boot: Boot) {
     else if (tool !== "draw") { select({ kind: "step", id: selId! }); draw(); }
   };
 
-  /** Shows one side of a branch and selects the branch; null follows the sim. */
+  // ---- what is being tested
+  const isForced = useMemo(() => unforced(auto) !== auto, [auto]);
+  /** Runs a cause everywhere. The plan needs no test, unless a chosen side is in its way. */
+  const show = (cause: Cause[]) => { testName.current = ""; setTest(sameCause(cause, PLAN) && !isForced ? null : cause); };
+  const startTest = (cause: Cause[] | null) => { endDraw(); if (tour) { setTour(null); setPlaying(false); } if (cause) show(cause); else setTest(null); };
+  const visit = (list: Outcome[], at: number) => { setTour({ list, at }); show(list[at]!.cause); setTime(0); setPlaying(true); };
+  const playAll = () => { endDraw(); if (fresh) visit(found.list, 0); };
+  /** The run on show has played to its end. */
+  const played = () => { if (tour && tour.at + 1 < tour.list.length) visit(tour.list, tour.at + 1); else { setTour(null); setPlaying(false); } };
+
+  /** Shows one side of a branch and selects the branch; null follows the sim. Choosing a side is about the plan, so it ends a test. */
   const showSide = (s: Branching, side: "a" | "b" | null) => {
-    if (side !== shownSide(s, sim)) apply(p => chooseSide(p, s.id, side));
+    const planned = test && fresh ? found.list[0]!.picks.find(k => k.stepId === s.id)?.side : null;
+    if (side !== shownSide(s, sim)) { startTest(null); apply(p => chooseSide(p, s.id, side === planned ? null : side)); }
     select({ kind: "step", id: s.id });
   };
 
@@ -182,7 +232,8 @@ function useSessionState(boot: Boot) {
     project, sim, apply, commit, discard, isLive: () => draft.isLive, undo: () => step("undo"), redo: () => step("redo"),
     canUndo: draft.canUndo, canRedo: draft.canRedo,
     sel, select, adding, setAdding, addTarget, addAt, ghostAt, addStep, showSide,
-    t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, setPlaying, togglePlay,
+    t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, togglePlay, played,
+    tab, setTab, test, shown: test ?? (isForced ? null : PLAN), startTest, tour, playAll, outcomes, fresh,
     save, openId, newAuto, libraryVersion,
     startConfirmed, confirmStart: () => setStartConfirmed(true),
     theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },

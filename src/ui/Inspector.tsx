@@ -3,10 +3,11 @@ import { driveTimeoutMs } from "../export/java";
 import { samePose } from "../export/fmt";
 import { wrapDeg } from "../field/geom";
 import { addsLoop, INTAKE_MS, LOOK_TIMEOUT_MS, overBefore, posesOf, updateStep, findStep, validateProjectName, validateStepName } from "../model/project";
-import { resolveDeps } from "../model/deps";
+import { neighbours, resolveDeps } from "../model/deps";
+import { withCause, withMiss, without, PLAN, type Cause } from "../sim/outcomes";
 import { trips } from "../model/trips";
 import type { After, Branching, Pose, Project, Step, Waypoint } from "../model/types";
-import { DEFAULT_INTAKE_POSE } from "../sim/build";
+import { DEFAULT_INTAKE_POSE, looksBefore } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import { frameAt, poseAt, tripColor } from "./fieldGeom";
 import { plural, sideCondition, sideName } from "./labels";
@@ -16,22 +17,22 @@ import { Icon } from "./Icon";
 import { NumField, TextField } from "./NumField";
 import type { Sel } from "./session";
 import { placeInTrip, shownSide, startOf } from "./tree";
-import { Button, Disclosure, Seg } from "./ui";
+import { Button, Disclosure, Seg, Stepper } from "./ui";
 import { END_MS, useSession } from "./useSession";
 
 const MS: Range = { min: 0, max: END_MS };
 const CELLS = [{ value: "A", label: "Cell A" }, { value: "B", label: "Cell B" }] as const;
 const SIDES = [{ value: "front", label: "Front" }, { value: "back", label: "Back" }] as const;
 
-interface Edit { project: Project; sim: SimResult; apply: (fn: (p: Project) => Project) => void; select: (s: Sel) => void; showSide: (s: Branching, side: "a" | "b" | null) => void }
+interface Edit { project: Project; sim: SimResult; apply: (fn: (p: Project) => Project) => void; select: (s: Sel) => void; showSide: (s: Branching, side: "a" | "b" | null) => void; test: Cause[] | null; startTest: (cause: Cause[]) => void }
 type Of<K extends Step["kind"]> = Extract<Step, { kind: K }>;
 
 export function Inspector() {
-  const { project, sim, sel, save, t, apply, select, showSide, tool } = useSession();
+  const { project, sim, sel, save, t, apply, select, showSide, tool, test, startTest } = useSession();
   const saveError = typeof save === "object" ? save.error : null;
   // Kept as one element, so playing doesn't redraw it. `apply` and `select` work on current state.
   const panel = useMemo(() => {
-    const edit: Edit = { project, sim, apply, select, showSide };
+    const edit: Edit = { project, sim, apply, select, showSide, test, startTest };
     if (sel.kind === "start") return <StartPanel {...edit} />;
     const step = sel.kind === "none" ? undefined : findStep(project, sel.id)?.step;
     if (step?.kind === "drive" && sel.kind === "waypoint") return <PointPanel key={`${step.id}:${sel.index}`} {...edit} step={step} index={sel.index} />;
@@ -42,7 +43,7 @@ export function Inspector() {
         <Sect><TextField key={project.id} label="Name" value={project.name} check={validateProjectName} error={saveError} onCommit={name => apply(p => ({ ...p, name }))} /></Sect>
       </>
     );
-  }, [project, sim, sel, saveError, tool]);
+  }, [project, sim, sel, saveError, tool, test]);
   return (
     <aside className="right" aria-label="Inspector">
       <div className="scroll">{panel}<Readouts project={project} sim={sim} t={t} /></div>
@@ -113,6 +114,7 @@ function StepPanel({ step, drawing, ...edit }: Edit & { step: Step; drawing: boo
               options={[{ value: "prev", label: "After previous", off: loops({ mode: "prev" }) }, { value: "withPrev", label: "With previous", off: loops({ mode: "withPrev" }) }, ...(custom ? [{ value: "custom" as const, label: "Custom" }] : [])]} />
           </Fld>
         )}
+        <Links list={list} step={step} parent={parent} select={edit.select} />
       </Sect>
       <KindFields step={step} {...edit} />
       {(more || list.length > 1) && (
@@ -125,6 +127,15 @@ function StepPanel({ step, drawing, ...edit }: Edit & { step: Step; drawing: boo
       )}
     </>
   );
+}
+
+/** What this step waits for and what waits for it, each a way there. The first steps inside another wait for that one. */
+function Links({ list, step, parent, select }: { list: Step[]; step: Step; parent: Step | null; select: Edit["select"] }) {
+  const { waits, starts } = neighbours(list, step.id);
+  const row = (label: string, to: Step[]) => to.length > 0 && (
+    <div className="links"><span>{label}</span><div>{to.map(s => <button key={s.id} type="button" className="link" title={s.name} onClick={() => select({ kind: "step", id: s.id })}>{s.name}</button>)}</div></div>
+  );
+  return <>{row("Waits for", waits.length || !parent ? waits : [parent])}{row("Then starts", starts)}</>;
 }
 
 /** Any siblings this step waits for. Ticking one turns the start into a custom one. */
@@ -149,17 +160,24 @@ function WaitsFor({ list, step, onChange }: { list: Step[]; step: Step; onChange
 }
 
 function KindFields({ step, ...edit }: Edit & { step: Step }) {
-  const { project, sim, apply } = edit;
+  const { project, sim, apply, test, startTest } = edit;
   switch (step.kind) {
     case "drive": return <><Points step={step} {...edit} /><DriveEnd step={step} project={project} sim={sim} />
       <Sect><Fld label="Follower"><Seg label="Follower" value={step.params.follower} options={[{ value: "adaptive", label: "Adaptive" }, { value: "legacy", label: "Legacy" }]} onChange={follower => setter(apply, step)({ follower })} /></Fld></Sect></>;
     case "shoot": {
       const { target } = step.params, shot = target === "auto" && sim.events.find(e => e.type === "shot" && e.stepId === step.id);
+      const fired = sim.launches.filter(l => l.stepId === step.id).length, missed = test?.find(c => c.kind === "miss" && c.stepId === step.id), n = missed?.kind === "miss" ? missed.balls : 0;
       return (
-        <Sect>
-          <Fld label="Target"><Seg label="Target" value={target} options={[{ value: "auto", label: "Auto" }, ...CELLS]} onChange={v => setter(apply, step)({ target: v })} /></Fld>
-          {shot && <Kv label="Auto picks"><span>Cell {shot.cell}</span></Kv>}
-        </Sect>
+        <>
+          <Sect>
+            <Fld label="Target"><Seg label="Target" value={target} options={[{ value: "auto", label: "Auto" }, ...CELLS]} onChange={v => setter(apply, step)({ target: v })} /></Fld>
+            {shot && <Kv label="Auto picks"><span>Cell {shot.cell}</span></Kv>}
+          </Sect>
+          <Sect title="Test">
+            {fired > 0 ? <Kv label="If it misses"><Stepper label="Balls that miss" value={n} max={fired} of={n === 1 ? "ball" : "balls"} onChange={to => startTest(withMiss(test ?? PLAN, step.id, to))} /></Kv>
+              : <p className="sec">{startOf(sim, step.id) === null ? "The run doesn't get to this shot" : "It has no balls to miss"}</p>}
+          </Sect>
+        </>
       );
     }
     case "intake": return <IntakeFields step={step} {...edit} />;
@@ -190,9 +208,10 @@ function KindFields({ step, ...edit }: Edit & { step: Step }) {
   }
 }
 
-function BranchFields({ step, project, sim, apply, showSide }: Edit & { step: Branching }) {
+function BranchFields({ step, project, sim, apply, showSide, test, startTest }: Edit & { step: Branching }) {
   const { kind } = step, shown = shownSide(step, sim), reason = pickReason(project, sim, step), span = sim.spans.get(step.id);
   const off = swapProblem(project, step, kind === "pickByHive" ? "pickBySide" : "pickByHive");
+  const blind = !!test?.some(c => c.kind === "blind" && c.stepId === step.id), looks = looksBefore(project.steps).get(step.id) ?? [];
   const card = (side: "a" | "b") => {
     const on = side === shown, ran = reason && side === sim.chosen.get(step.id), is = sideCondition(step, side);
     return (
@@ -219,6 +238,11 @@ function BranchFields({ step, project, sim, apply, showSide }: Edit & { step: Br
         {reason?.clash && <p className="why">Showing {sideName(step, shown)}. {reason.clash}.</p>}
         {step.params.force && <Button className="wide" onClick={() => showSide(step, null)}>Follow the sim</Button>}
       </Sect>
+      {looks.length > 0 && reason && (
+        <Sect title="Test">
+          <label className="check"><input type="checkbox" checked={blind} onChange={() => startTest(blind ? without(test!, "blind", step.id) : withCause(test ?? PLAN, { kind: "blind", stepId: step.id }))} /><span className="lbl">Camera can't see</span></label>
+        </Sect>
+      )}
     </>
   );
 }

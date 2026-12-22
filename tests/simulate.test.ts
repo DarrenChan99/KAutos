@@ -287,6 +287,14 @@ describe("looking at the HIVE", () => {
     p = insertStep(insertStep(p, null, null, 99, late), null, null, 99, pick);
     expect(simulate(p).picks.get(pick.id)).toMatchObject({ side: "b", why: "oldReading" });
   });
+  it("misread: from too far away, a Cell that is up reads as down", () => {
+    const p = branchAfterTip(), look = idOf(p, "look1"), miss = { misses: { [idOf(p, "shoot2")]: 1 } }, near = { ...p, robot: { ...p.robot, hiveLookMaxMm: 5000 } };
+    const r = simulate(p, { ...miss, misread: [look] });
+    expect(r.events.find(e => e.type === "look")).toMatchObject({ cell: "A", up: "B", far: true, misread: true });
+    expect(r.picks.get(pickOf(p))).toEqual({ side: "b", why: "reading", actual: "A" });
+    expect(simulate(p, { misread: [look] }).events).toEqual(simulate(p).events); // A is down, and reads as down
+    expect(simulate(near, { ...miss, misread: [look] }).picks.get(pickOf(p))!.side).toBe("a");
+  });
   it("forced sides say so", () => {
     const p = branchAfterTip();
     expect(simulate(p, { force: { [pickOf(p)]: "a" } }).picks.get(pickOf(p))).toEqual({ side: "a", why: "forced", actual: "B" });

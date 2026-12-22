@@ -39,3 +39,9 @@ export function reach(deps: Map<string, string[]>, ids: string[]): Set<string> {
 export function findCycles(list: Step[], deps = resolveDeps(list)): Set<string> {
   return new Set(list.map(s => s.id).filter(id => reach(deps, deps.get(id)!).has(id)));
 }
+
+/** The steps in its list that a step waits for, and the ones that wait for it. */
+export function neighbours(list: Step[], id: string): { waits: Step[]; starts: Step[] } {
+  const deps = resolveDeps(list);
+  return { waits: list.filter(s => deps.get(id)!.includes(s.id)), starts: list.filter(s => deps.get(s.id)!.includes(id)) };
+}

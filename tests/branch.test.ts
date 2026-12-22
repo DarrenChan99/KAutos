@@ -1,10 +1,9 @@
-import { findStep, insertStep, moveStep, newProject, newStep, removeStep, updateStep, validateStepName } from "../src/model/project";
+import { findStep, insertStep, isBranch, moveStep, newProject, newStep, removeStep, updateStep, validateStepName } from "../src/model/project";
 import type { Branching, Project, Step, StepKind } from "../src/model/types";
 import type { SimOptions } from "../src/sim/build";
 import { simulate } from "../src/sim/simulate";
 import { chooseSide, focusBranch, ghosted, ghostPaths, pickReason, sideLabels, startPose, swapKind, swapProblem, unrunPaths, visibleSel } from "../src/ui/branch";
 import { frameAt } from "../src/ui/fieldGeom";
-import { isBranch } from "../src/ui/tree";
 import { branchAfterTip, nested } from "./fixtures/projects";
 
 type Side = "a" | "b" | null;
@@ -129,9 +128,14 @@ describe("pickReason", () => {
     const q = removeStep(p, p.steps.find(s => s.kind === "look")!.id);
     expect(of(updateStep(q, pick, s => ({ ...s, params: { cell: "B" } }) as Step))).toEqual({ why: "No look saw the HIVE, so the robot assumes Cell B is down", clash: "In this run Cell B is up by then" });
   });
+  it("a look that reads it wrong says why", () => {
+    const look1 = p.steps.find(s => s.kind === "look")!.id;
+    expect(untipped(p, { misread: [look1] })).toEqual({ why: "look1 is too far away and reads Cell A as down", clash: "In this run Cell A is still up" });
+  });
   it("a side branch goes by where the robot is", () => {
     const [q, id] = add(newProject("T"), "pickBySide"), side = (r: Project) => pickReason(r, simulate(r), branch(r, id));
     expect(side(q)).toEqual({ why: `The robot is at y ${Math.round(q.start.y)} mm`, clash: null });
+    expect(pickReason(q, simulate(q, { assume: { [id]: "a" } }), branch(q, id))).toEqual({ why: "Assumed for this test", clash: "In this run the robot is at high y" });
     expect(side(force(q, id, "a"))).toEqual({ why: "Chosen by you", clash: "In this run the robot is at high y" });
   });
   it("has nothing to say about a branch the run never reaches", () => {

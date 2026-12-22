@@ -1,8 +1,9 @@
 import { DEFAULT_FIELD } from "../src/field/field";
-import { newProject, updateStep } from "../src/model/project";
+import { insertStep, newProject, newStep, updateStep } from "../src/model/project";
 import { trips } from "../src/model/trips";
+import type { Step } from "../src/model/types";
 import { simulate, type Frame } from "../src/sim/simulate";
-import { CELL, SETTLE_MS, aimCell, axisTicks, ballsAt, chevrons, cellLift, frameAt, launchAt, looksAt, poseAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "../src/ui/fieldGeom";
+import { CELL, SETTLE_MS, aimCell, axisTicks, ballsAt, chevrons, cellLift, frameAt, launchAt, looksAt, otherRoutes, poseAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "../src/ui/fieldGeom";
 import { branchAfterTip, flowerTrip, shootOnly, tipOnce } from "./fixtures/projects";
 
 const v = (x: number, y: number) => ({ x, y });
@@ -149,4 +150,11 @@ it("poseAt moves between ticks and turns the short way", () => {
   expect(poseAt(sim, 5)).toEqual({ x: 2.5, y: 0, deg: 175 });
   expect(poseAt(sim, 15)).toEqual({ x: 7.5, y: 0, deg: -175 });
   expect(poseAt(sim, 99)).toEqual({ x: 10, y: 0, deg: -170 });
+});
+
+it("otherRoutes are the paths only other runs drive, once each", () => {
+  const base = branchAfterTip(), pick = base.steps.at(-1)!.id, drive = { ...newStep(base, "drive"), params: { waypoints: [{ x: 800, y: 2000, deg: 0 }], follower: "adaptive", finalRadiusMm: 50, angleLockDeg: 5 } } as Step;
+  const p = insertStep(base, pick, "a", 0, drive), down = simulate(p), up = simulate(p, { force: { [pick]: "a" } });
+  expect(otherRoutes([down, up, up], down)).toEqual([expect.stringMatching(/^M/)]);
+  expect(otherRoutes([down, up], up)).toEqual([]);
 });

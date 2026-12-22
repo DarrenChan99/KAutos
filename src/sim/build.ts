@@ -1,16 +1,18 @@
 import type { Pose, Project, Step } from "../model/types";
 import { findCycles, resolveDeps } from "../model/deps";
-import { LOOK_TIMEOUT_MS } from "../model/project";
+import { isBranch, LOOK_TIMEOUT_MS, walk } from "../model/project";
 import { obbCorners, toDeg, toRad, type Vec } from "../field/geom";
 import { PickAction, SimAction, SimSet, WaitSim, type SimCtx } from "./scheduler";
 import { DriveFollower } from "./follower";
-import type { World } from "./world";
+import { other, type World } from "./world";
 
 /** Test settings. None of them changes the auto or the exported Java. */
 export interface SimOptions {
   force?: Record<string, "a" | "b">; // branch id → side
   misses?: Record<string, number>;   // shoot id → how many of its balls miss, the last ones first
   blind?: string[];                  // HIVE branch ids where the camera saw nothing
+  misread?: string[];                // look ids that read a Cell that is up as down, where they are too far away to tell
+  assume?: Record<string, "a" | "b">; // branch id → side it is made to take: a HIVE branch by turning the HIVE before its look
 }
 
 /** `actual` is the Cell really up when the branch chose. "oldReading": the last look saw nothing, so an earlier one decided. */
@@ -28,14 +30,14 @@ function feed(n: number, from: number, end: number, dt: number): { leaveT: numbe
   });
 }
 
-/** The looks the blind branches go by: the last one before each, in list order along its own path. */
-function blindLooks(steps: Step[], blind: string[]): Set<string> {
-  const out = new Set<string>();
+/** The looks each HIVE branch goes by: the last one before it, in list order along each path to it. None: it goes by what the robot assumes. */
+export function looksBefore(steps: Step[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
   const visit = (list: Step[], before: string[]): string[] => list.reduce((last, s) => {
     if (s.kind === "look") return [s.id];
     if (s.kind === "section") return visit(s.children, last);
-    if (s.kind !== "pickByHive" && s.kind !== "pickBySide") return last;
-    if (blind.includes(s.id)) last.forEach(id => out.add(id));
+    if (!isBranch(s)) return last;
+    if (s.kind === "pickByHive") out.set(s.id, last);
     return [...new Set([...visit(s.branches.a, last), ...visit(s.branches.b, last)])];
   }, before);
   visit(steps, []);
@@ -105,10 +107,12 @@ export interface Built {
   intakeId: () => string;         // ponytail: last-started intake owns collect events; per-side owners if two intakes overlap
 }
 
-export function build(p: Project, world: World, { force = {}, misses = {}, blind = [] }: SimOptions = {}): Built {
+export function build(p: Project, world: World, { force = {}, misses = {}, blind = [], misread = [], assume = {} }: SimOptions = {}): Built {
   const { robot, field } = p;
   const actions: SimAction[] = [], picks: PickAction[] = [];
-  const hivePicks = new Map<string, HivePick>(), unseen = blindLooks(p.steps, blind);
+  const hivePicks = new Map<string, HivePick>(), looks = looksBefore(p.steps), unseen = new Set(blind.flatMap(id => looks.get(id) ?? []));
+  const turned = new Map<string, "A" | "B">(); // look id → the Cell an assumption puts up before it
+  walk(p.steps, s => { const side = assume[s.id]; if (side && s.kind === "pickByHive") looks.get(s.id)!.forEach(id => turned.set(id, side === "a" ? s.params.cell : other(s.params.cell))); });
   const driveStarts = new Map<string, Pose>(), trails = new Map<string, Vec[]>(), timedOut = new Set<string>();
   let intakeId = "";
   const reg = <T extends SimAction>(a: T): T => { actions.push(a); return a; };
@@ -225,7 +229,12 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
         const { cell, timeoutMs = LOOK_TIMEOUT_MS } = s.params, sees = !unseen.has(s.id) && robot.hiveLookMs <= timeoutMs;
         return reg(new Seq(s.id, [
           wait(sees ? robot.hiveLookMs : timeoutMs),
-          ctx => { world.look(ctx.t, s.id, cell, sees); return true; },
+          ctx => {
+            const up = turned.get(s.id);
+            if (up && sees) world.turn(up);
+            world.look(ctx.t, s.id, cell, { sees, misread: misread.includes(s.id) });
+            return true;
+          },
         ]));
       }
       case "arm": return reg(new Seq(s.id, [
@@ -251,7 +260,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
       case "pickBySide": {
         const pick = reg(new PickAction(s.id, () => {
           const forced = force[s.id] ?? s.params.force;
-          if (s.kind === "pickBySide") return forced ?? (world.pose.y < field.size / 2 ? "a" : "b");
+          if (s.kind === "pickBySide") return forced ?? assume[s.id] ?? (world.pose.y < field.size / 2 ? "a" : "b");
           const { up, why } = world.known, side = forced ?? (up === s.params.cell ? "a" : "b");
           hivePicks.set(s.id, { side, why: forced ? "forced" : why === "reading" && blind.includes(s.id) ? "oldReading" : why, actual: world.hive.up });
           return side;

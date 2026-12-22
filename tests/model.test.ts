@@ -1,5 +1,5 @@
 import { addsLoop, INTAKE_MS, repair, newProject, newStep, newStepAt, newStepsAt, updateStep, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
-import { resolveDeps, findCycles } from "../src/model/deps";
+import { neighbours, resolveDeps, findCycles } from "../src/model/deps";
 import { Draft, History } from "../src/model/history";
 import type { Project, Step, StepKind } from "../src/model/types";
 import { simulate } from "../src/sim/simulate";
@@ -316,4 +316,11 @@ test("a HIVE branch from the menu brings a Look, unless one at that Cell is just
   expect(kinds(look("A"), 1)).toEqual(["pickByHive"]);
   expect(kinds(look("A"), 0)).toEqual(["look", "pickByHive"]);
   expect(kinds(look("B"), 1)).toEqual(["look", "pickByHive"]);
+});
+
+it("neighbours are what a step waits for and what waits for it", () => {
+  const step = (id: string, after: Step["after"]): Step => ({ ...newStep(newProject(), "wait"), id, after });
+  const list = [step("a", { mode: "prev" }), step("b", { mode: "prev" }), step("c", { mode: "withPrev" }), step("d", { mode: "custom", ids: ["a", "c"] })];
+  const of = (id: string) => { const { waits, starts } = neighbours(list, id); return [waits, starts].map(l => l.map(s => s.id).join("")); };
+  expect([of("a"), of("c"), of("d")]).toEqual([["", "bcd"], ["a", "d"], ["ac", ""]]);
 });

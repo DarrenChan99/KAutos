@@ -1,6 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { neighbours } from "../model/deps";
+import { findStep } from "../model/project";
 import { trips } from "../model/trips";
-import type { Project } from "../model/types";
+import type { Project, Step } from "../model/types";
 import type { SimResult } from "../sim/simulate";
 import { tripColor } from "./fieldGeom";
 import { Icon } from "./Icon";
@@ -9,11 +11,12 @@ import { endT, nextStart, stepStarts, stopT, timelineBlocks } from "./blocks";
 import { Button, Key } from "./ui";
 import { END_MS, TICK_MS, useSession } from "./useSession";
 
+const BEAT_MS = 700; // between the runs of Play all, to see how each one ended
 const pct = (ms: number, of = END_MS) => `${(ms / of) * 100}%`;
 const sec = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 export function Timeline() {
-  const { project, sim, sel, select, t, setT, playing, setPlaying, togglePlay, tool } = useSession();
+  const { project, sim, sel, select, t, setT, playing, played, togglePlay, tour, tool } = useSession();
   const [scrubbing, setScrubbing] = useState(false);
   const press = useRef<{ x: number; dragged: boolean } | null>(null);
   const end = endT(sim), stop = useMemo(() => stopT(sim), [sim]);
@@ -22,21 +25,21 @@ export function Timeline() {
   if (ended && (ended.t !== t || ended.sim !== sim)) setEnded(null);
 
   // The loop adds to whatever time is showing, so a scrub, a jump or an arrow key just moves where it carries on from.
-  const now = useRef({ t, setT });
-  useEffect(() => { now.current = { t, setT }; });
-  const running = playing && !scrubbing;
+  const now = useRef({ t, setT, played });
+  useEffect(() => { now.current = { t, setT, played }; });
+  const running = playing && !scrubbing, beat = tour && tour.at + 1 < tour.list.length ? BEAT_MS : 0;
   useEffect(() => {
     if (!running) return;
-    let last: number | null = null, id = requestAnimationFrame(function tick(at) {
-      const { t, setT } = now.current, next = t + (last === null ? 0 : Math.min(100, at - last)); // a hidden tab gets no frames: resume, don't leap
+    let last: number | null = null, stayed = 0, id = requestAnimationFrame(function tick(at) {
+      const { t, setT, played } = now.current, dt = last === null ? 0 : Math.min(100, at - last), next = t + dt; // a hidden tab gets no frames: resume, don't leap
       last = at;
       if (next < stop) { setT(next); id = requestAnimationFrame(tick); return; }
-      if (t < stop) setT(stop);
-      setEnded({ t: stop, sim });
-      setPlaying(false);
+      if (t < stop) { setT(stop); setEnded({ t: stop, sim }); }
+      stayed += dt;
+      if (stayed < beat) id = requestAnimationFrame(tick); else played();
     });
     return () => cancelAnimationFrame(id);
-  }, [running, stop, sim, setPlaying]);
+  }, [running, stop, sim, beat]);
 
   const jump = (dir: 1 | -1) => {
     const from = dir < 0 && playing ? t - 500 : t; // or a playing robot leaves a start faster than you can press again
@@ -116,8 +119,33 @@ const Lane = memo(function Lane({ project, sim, sel, select }: { project: Projec
             </button>
           );
         })}
+        {selId !== null && <Joins project={project} sim={sim} id={selId} />}
       </div>
       {sim.events.filter(e => e.type === "tip").map((e, i) => <div key={i} className="tip" style={{ left: pct(e.t) }}>Cell {e.cell} tips</div>)}
     </>
   );
 });
+
+/** The selected step as a bar in the lane, with thin lines from what it waits for and to what waits for it. */
+function Joins({ project, sim, id }: { project: Project; sim: SimResult; id: string }) {
+  const hit = findStep(project, id), spanOf = (of: string) => { const s = sim.spans.get(of); return s && !s.disabled ? { a: s.start, b: s.end ?? sim.forceParkT } : null; };
+  const own = spanOf(id);
+  if (!hit || !own) return null;
+  const { waits, starts } = neighbours(hit.list, id), base = 36, x = (ms: number) => pct(ms);
+  const join = (to: Step[], at: number) => to.flatMap(s => spanOf(s.id) ?? []).map(({ a, b }, i) => {
+    const y = base - 4 * (i % 3); // at most three deep, clear of the names
+    return (
+      <g key={i}>
+        <line x1={x(Math.min(a, at))} x2={x(Math.max(b, at))} y1={y} y2={y} />
+        {[a, b].map(t => <line key={t} x1={x(t)} x2={x(t)} y1={y - 2} y2={y + 2} />)}
+        {y !== base && <line x1={x(at)} x2={x(at)} y1={y} y2={base} />}
+      </g>
+    );
+  });
+  return (
+    <svg className="joins" aria-hidden="true">
+      {join(waits, own.a)}{join(starts, own.b)}
+      <line className="own" x1={x(own.a)} x2={x(own.b)} y1={base} y2={base} />
+    </svg>
+  );
+}

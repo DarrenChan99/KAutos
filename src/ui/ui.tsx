@@ -16,6 +16,17 @@ export function Seg<T extends string | number>({ options, value, onChange, label
   );
 }
 
+/** A small whole number, one step at a time. */
+export function Stepper({ label, value, max, of, onChange }: { label: string; value: number; max: number; of: ReactNode; onChange: (n: number) => void }) {
+  return (
+    <span className="stepper" role="group" aria-label={label}>
+      <button type="button" aria-label="Fewer" disabled={value <= 0} onClick={() => onChange(value - 1)}><Icon name="minus" size={14} /></button>
+      <span aria-live="polite">{value} {of}</span>
+      <button type="button" aria-label="More" disabled={value >= max} onClick={() => onChange(value + 1)}><Icon name="plus" size={14} /></button>
+    </span>
+  );
+}
+
 export const Key = ({ children }: { children: ReactNode }) => <kbd className="key">{children}</kbd>;
 
 export function Disclosure({ label, children }: { label: string; children: ReactNode }) {
@@ -47,14 +58,14 @@ export function Popover({ onClose, anchor, className = "", style, onMouseDown, c
   return <div ref={ref} className={`pop ${className}`} style={style} onMouseDown={onMouseDown} data-overlay>{children}</div>;
 }
 
-export interface ToastMsg { text: string; onUndo?: () => void }
+export interface ToastMsg { text: string; onUndo?: () => void; brief?: boolean }
 
-/** An Undo toast leaves after 6 s; an error stays until it is dismissed. */
+/** An Undo or `brief` toast leaves after 6 s; an error stays until it is dismissed. */
 export function Toast({ msg, onClose }: { msg: ToastMsg | null; onClose: () => void }) {
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
   useEffect(() => {
-    if (!msg?.onUndo) return;
+    if (!msg?.onUndo && !msg?.brief) return;
     const id = setTimeout(() => close.current(), 6000);
     return () => clearTimeout(id);
   }, [msg]);

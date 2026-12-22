@@ -1,11 +1,12 @@
-import { findStep, updateStep, validateStepName } from "../model/project";
+import { findStep, isBranch, updateStep, validateStepName } from "../model/project";
 import type { Branching, Pose, Project, Step } from "../model/types";
 import { flowerPoses } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
+import type { SimEvent } from "../sim/world";
 import { frameAt, poseAt } from "./fieldGeom";
 import { sideName } from "./labels";
 import { validSel, type Sel } from "./session";
-import { isBranch, shownSide, startOf } from "./tree";
+import { shownSide, startOf } from "./tree";
 
 type Side = "a" | "b";
 
@@ -54,18 +55,22 @@ export function pickReason(p: Project, sim: SimResult, s: Branching): { why: str
   const t = startOf(sim, s.id), side = sim.chosen.get(s.id);
   if (t === null || !side) return null;
   if (s.kind === "pickBySide") {
-    const { y } = poseAt(sim, t), low = y < p.field.size / 2;
-    if (!s.params.force) return { why: `The robot is at y ${Math.round(y)} mm`, clash: null };
-    return { why: "Chosen by you", clash: low === (side === "a") ? null : `In this run the robot is at ${low ? "low" : "high"} y` };
+    const { y } = poseAt(sim, t), low = y < p.field.size / 2, right = low === (side === "a");
+    if (!s.params.force && right) return { why: `The robot is at y ${Math.round(y)} mm`, clash: null };
+    return { why: s.params.force ? "Chosen by you" : "Assumed for this test", clash: right ? null : `In this run the robot is at ${low ? "low" : "high"} y` };
   }
   const pick = sim.picks.get(s.id);
   if (!pick) return null; // it was a side branch when this run was made
   const { cell } = s.params, is = (up: boolean) => `Cell ${cell} is ${up ? "up" : "down"}`;
   const up = pick.actual === cell, now = up ? "up" : "down";
+  const saw = (e: SimEvent) => {
+    const name = findStep(p, e.stepId)?.step.name ?? "A look";
+    return e.misread ? `${name} is too far away and reads Cell ${e.cell} as down` : `${name} saw that ${is(side === "a")}`;
+  };
   const look = sim.events.filter(e => e.type === "look" && e.up && e.t <= t).at(-1);
   return {
     why: pick.why === "forced" ? "Chosen by you"
-      : pick.why === "reading" ? `${findStep(p, look!.stepId)?.step.name ?? "A look"} saw that ${is(side === "a")}`
+      : pick.why === "reading" ? saw(look!)
       : pick.why === "oldReading" ? "The last look saw nothing, so an earlier one decides"
       : `No look saw the HIVE, so the robot assumes ${is(side === "a")}`,
     clash: up === (side === "a") ? null : `In this run Cell ${cell} is ${frameAt(sim, t).tips === 0 ? `still ${now}` : `${now} by then`}`,

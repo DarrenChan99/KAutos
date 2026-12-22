@@ -166,6 +166,12 @@ export function tripPaths(p: Project, sim: SimResult, tm: TripMap): { stepId: st
   return out;
 }
 
+/** What the other runs drive and this one doesn't, each path once. */
+export function otherRoutes(others: SimResult[], shown: SimResult): string[] {
+  const paths = (sim: SimResult) => [...sim.trails].filter(([id]) => id !== "forcePark").map(([, pts]) => polyD(pts)), own = new Set(paths(shown));
+  return [...new Set(others.flatMap(paths))].filter(d => !own.has(d));
+}
+
 export const shotMarks = (_p: Project, sim: SimResult, tm: TripMap): { stepId: string; trip: number | null; at: Vec; cell: "A" | "B" }[] =>
   sim.events.filter(e => e.type === "shot").map(e => {
     const { x, y } = sim.launches.filter(l => l.stepId === e.stepId).at(-1)?.from ?? frameAt(sim, e.t); // a cut shot's totals come after the robot has left

@@ -1,4 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { neighbours } from "../model/deps";
 import { findStep, updateStep } from "../model/project";
 import { trips } from "../model/trips";
 import type { Step, StepKind } from "../model/types";
@@ -8,7 +9,8 @@ import { ghosted, ghostPaths, pickReason, sideLabels } from "./branch";
 import { tripColor } from "./fieldGeom";
 import { Icon, type IconName } from "./Icon";
 import { depLabel, plural, sideCondition, sideName, stepSummary } from "./labels";
-import { buildRows, fold, isBranch, landingTrip, moveTo, openKeys, sectionKey, sideAt, stepBefore, stepList, type Row, type Spot, unfold } from "./tree";
+import { buildRows, fold, landingTrip, moveTo, openKeys, sectionKey, sideAt, stepBefore, stepList, type Row, type Spot, unfold } from "./tree";
+import { Outcomes } from "./Outcomes";
 import { Button, Key, Seg } from "./ui";
 import { useSession } from "./useSession";
 
@@ -22,7 +24,7 @@ const gapId = (at: Spot, inner = false) => JSON.stringify([at.owner, at.branch, 
 const spotOf = (gap: string): Spot => { const [owner, branch, index] = JSON.parse(gap); return { owner, branch, index }; };
 
 export function StepTree() {
-  const { project, sim, sel, select, setT, addStep, apply, adding, setAdding, addTarget, addAt, showSide } = useSession();
+  const { project, sim, sel, select, setT, addStep, apply, adding, setAdding, addTarget, addAt, showSide, tab, setTab, outcomes, fresh } = useSession();
   const tm = useMemo(() => trips(project), [project]);
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
   const list = useRef<HTMLDivElement>(null), addButton = useRef<HTMLButtonElement>(null);
@@ -129,6 +131,12 @@ export function StepTree() {
     };
 
     const drawn = ghosted(project, sim, sel);
+    const by = selId === null ? null : findStep(project, selId), { waits, starts } = by ? neighbours(by.list, selId!) : { waits: [], starts: [] };
+    /** Says that one of these is waited for by the selected step, or waits for it. */
+    const mark = (ids: string[]) => {
+      const before = waits.some(s => ids.includes(s.id)), next = starts.some(s => ids.includes(s.id));
+      return (before || next) && <span className="mark" title={before ? `${by!.step.name} waits for this` : `Waits for ${by!.step.name}`}>{before ? "before" : "next"}</span>;
+    };
     const node = (row: Row, kids: Row[]): ReactNode => {
       if (row.type === "otherSide") {
         const name = sideName(row.step, row.side), ghosts = drawn.includes(row.step) && ghostPaths(project, sim, row.step.id, row.side).length > 0;
@@ -148,7 +156,7 @@ export function StepTree() {
             <div className={isOpen ? "group" : undefined} style={{ "--c": tripColor(project, row.trip) } as CSSProperties}>
               <Item id={`trip:${row.stepIds[0]}`} className="trip" expanded={isOpen} title={`Trip ${row.trip} · ${row.label}`} onPress={() => setOpened(was => isOpen ? fold(was, row.stepIds) : [...was, ...row.stepIds])}>
                 <span className="chev"><Icon name="right" /></span><span className="swatch" />
-                <span className="lbl"><b>Trip {row.trip}</b><span className="sec">{row.label}</span></span><span className="num">{secs(row.start)}</span>
+                <span className="lbl"><b>Trip {row.trip}</b><span className="sec">{row.label}</span></span>{!isOpen && mark(row.stepIds)}<span className="num">{secs(row.start)}</span>
               </Item>
               {isOpen && <div className="in">{gap(row, { inner: true })}{nodes(kids)}</div>}
             </div>
@@ -166,7 +174,7 @@ export function StepTree() {
           <Fragment key={step.id}>
             <div className={`fork${on ? " now" : ""}${step.id === drag ? " lifted" : ""}`}>
               <Item id={step.id} className="" selected={on} title={[step.name, deps, `if ${sideCondition(step, side)}`].filter(Boolean).join(" · ")} onPress={() => pick(step, start)} onDragStart={onDragStart}>
-                <Icon name="branch" /><span className="lbl"><span>{step.kind === "pickByHive" ? `If Cell ${step.params.cell} is` : "If robot is"}</span>{deps && <span className="sec">{deps}</span>}</span>
+                <Icon name="branch" /><span className="lbl"><span>{step.kind === "pickByHive" ? `If Cell ${step.params.cell} is` : "If robot is"}</span>{mark([step.id]) || (deps && <span className="sec">{deps}</span>)}</span>
               </Item>
               <Seg label={`Side of ${step.name}`} value={side} options={[{ value: "a", label: a }, { value: "b", label: b }]} onChange={v => showSide(step, v)} />
             </div>
@@ -188,7 +196,7 @@ export function StepTree() {
             onDragStart={onDragStart}>
             {step.kind === "section" && <span className="chev"><Icon name="right" /></span>}
             <Icon name={iconOf(step)} />
-            <span className="lbl"><span className="name">{step.name}</span><span className="sec">{about}</span></span><span className="num">{secs(start)}</span>
+            <span className="lbl"><span className="name">{step.name}</span><span className="sec">{about}</span></span>{mark([step.id])}<span className="num">{secs(start)}</span>
           </Item>
           {isOpen && <div className="kids">{gap({ owner: step.id, branch: null, index: 0 }, { empty: kids.length === 0 })}{nodes(kids)}</div>}
           {gap({ ...row, index: row.index + 1 })}
@@ -213,14 +221,21 @@ export function StepTree() {
           <span className="edit">Edit</span>
         </button>
       </div>
-      <div className="h"><span>Steps</span><span className="num">{(endT(sim) / 1000).toFixed(1)} s</span></div>
-      <div ref={list} className={adding ? "steps held" : "steps"} role="group" aria-label="Steps" onKeyDown={onArrow}
+      <div className="h">
+        <div className="tabs" role="tablist" aria-label="Steps or outcomes">
+          <button type="button" role="tab" aria-selected={tab === "steps"} onClick={() => setTab("steps")}>Steps</button>
+          <button type="button" role="tab" aria-selected={tab === "outcomes"} onClick={() => setTab("outcomes")}>Outcomes{outcomes && <span className={fresh ? "num" : "num stale"}>{outcomes.list.length}</span>}</button>
+        </div>
+        <span className="num">{(endT(sim) / 1000).toFixed(1)} s</span>
+      </div>
+      {tab === "outcomes" && <Outcomes />}
+      <div ref={list} hidden={tab !== "steps"} className={adding ? "steps held" : "steps"} role="group" aria-label="Steps" onKeyDown={onArrow}
         onFocus={e => { focused.current = true; const row = (e.target as HTMLElement).dataset.row; if (row) { cursor.current.row = row; rove(); } }}
         onBlur={() => { focused.current = false; }}
         onDragOver={onDragOver} onDrop={onDrop} onDragEnd={endDrag} onDragLeave={e => { if (!list.current!.contains(e.relatedTarget as Node | null)) setDrop(null); }}>
         {tree}
       </div>
-      <div className="addbar">
+      <div className="addbar" hidden={tab !== "steps"}>
         <Button ref={addButton} className="lg" aria-expanded={adding !== null} onClick={() => setAdding(adding ? null : "selection")}><Icon name="plus" />Add step<Key>A</Key></Button>
         <div className="hint" title={hint}>{hint}</div>
       </div>

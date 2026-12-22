@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { findStep, removeStep, setPoints, walk } from "../model/project";
 import type { Project } from "../model/types";
+import type { Cause } from "../sim/outcomes";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
 import { Field } from "./Field";
 import { Inspector } from "./Inspector";
+import { TestBar } from "./Outcomes";
 import { PathEditor } from "./PathEditor";
 import { keyAction, openAuto, type KeyCmd } from "./session";
 import { Settings } from "./Settings";
@@ -22,7 +24,7 @@ const TEXT = "input:not([type=range], [type=checkbox])";
 /** Commands a held key gives only once. */
 const ONCE: KeyCmd[] = ["play", "deleteStep", "deleteNode"];
 
-/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add|settings&tool=draw&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
+/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add|settings&tab=outcomes&tool=draw&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
 async function bootFixture(name: string): Promise<Boot> {
   const makers: Record<string, () => Project> = await import("../../tests/fixtures/projects");
   const stored = (make: () => Project): Project => {
@@ -44,13 +46,15 @@ async function bootFixture(name: string): Promise<Boot> {
   boot.settings = params.get("open") === "settings";
   if (params.get("tool") === "draw") boot.tool = "draw";
   boot.t = Number(params.get("t")) || 0;
-  const [missName, misses] = (params.get("miss") ?? "").split(":");
+  if (params.get("tab") === "outcomes") boot.tab = "outcomes";
+  const cause: Cause[] = [], [missName, misses] = (params.get("miss") ?? "").split(":");
   if (params.get("select") === "start") boot.sel = { kind: "start" };
   walk(boot.project.steps, s => {
     if (s.name === params.get("select")) boot.sel = params.has("point") ? { kind: "waypoint", id: s.id, index: Number(params.get("point")) - 1 } : { kind: "step", id: s.id };
-    if (s.name === missName) boot.test = { ...boot.test, misses: { [s.id]: Number(misses) } };
-    if (s.name === params.get("blind")) boot.test = { ...boot.test, blind: [s.id] };
+    if (s.name === missName && Number(misses) > 0) cause.push({ kind: "miss", stepId: s.id, balls: Number(misses) });
+    if (s.name === params.get("blind")) cause.push({ kind: "blind", stepId: s.id });
   });
+  if (cause.length) boot.test = cause;
   return boot;
 }
 
@@ -125,7 +129,7 @@ function Shell() {
       <TopBar />
       <StepTree />
       <main>
-        <div className="canvas"><Field tool={tool}><PathEditor /></Field></div>
+        <div className="canvas"><Field tool={tool}><PathEditor /></Field><TestBar /></div>
         <Timeline />
       </main>
       {settings ? <Settings /> : <Inspector />}
