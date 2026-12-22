@@ -1,4 +1,4 @@
-import { findStep, newProject } from "../model/project";
+import { findStep, newProject, repair } from "../model/project";
 import type { Project } from "../model/types";
 import { simulate } from "../sim/simulate";
 import { listAutos, loadAuto, type Store } from "../store/library";
@@ -17,15 +17,16 @@ export function freshProject(st: Store, alliance: "RED" | "BLUE" = "RED"): Proje
   return { ...newProject(name), alliance };
 }
 
-/** Never writes. A stored auto the sim can't run comes back as a fresh project plus the reason. */
+/** Never writes, though an old auto may come back repaired. A stored auto the sim can't run comes back as a fresh project plus the reason. */
 export function openAuto(st: Store, id: string | null): { project: Project; error: string | null } {
-  const project = id === null ? null : loadAuto(st, id);
-  if (!project) return { project: freshProject(st), error: null };
+  const stored = id === null ? null : loadAuto(st, id);
+  if (!stored) return { project: freshProject(st), error: null };
   try {
+    const project = repair(stored);
     simulate(project);
     return { project, error: null };
   } catch (e) {
-    return { project: freshProject(st), error: `Couldn't open "${project.name}": ${e instanceof Error ? e.message : String(e)}` };
+    return { project: freshProject(st), error: `Couldn't open "${stored.name}": ${e instanceof Error ? e.message : String(e)}` };
   }
 }
 

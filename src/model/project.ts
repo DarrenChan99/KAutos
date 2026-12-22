@@ -1,6 +1,6 @@
 import { DEFAULT_FIELD, DEFAULT_POSES } from "../field/field";
 import { DEFAULT_ROBOT } from "../field/robot";
-import { resolveDeps } from "./deps";
+import { endWaits, findCycles, reach } from "./deps";
 import type { Project, Step, StepKind } from "./types";
 import { TEMPLATE_CONSTANTS, TEMPLATE_IDENTIFIERS } from "../export/template";
 
@@ -31,6 +31,22 @@ export function newProject(name = "NewAuto"): Project {
   };
 }
 
+/** `v` where it has the shape of `base`, else `base`: numbers a newer version added, or that were damaged, get their default. */
+export function fill<T>(base: T, v: unknown): T {
+  if (typeof base === "number") return Number.isFinite(v) ? v as T : base;
+  if (typeof base !== "object" || base === null) return typeof v === typeof base ? v as T : base;
+  const from = (typeof v === "object" && v !== null ? v : {}) as Record<string, unknown>;
+  const out = Object.entries(base).map(([k, b]) => [k, fill(b, from[k])] as const);
+  return (Array.isArray(base) ? out.map(([, x]) => x) : Object.fromEntries(out)) as T;
+}
+
+/** A stored auto made fit for this version. */
+export function repair(p: Project): Project {
+  const q = { ...clone(p), robot: fill(DEFAULT_ROBOT, p.robot), field: fill(DEFAULT_FIELD, p.field) };
+  endIntakes(q);
+  return q;
+}
+
 export function walk(steps: Step[], fn: (s: Step, list: Step[], parent: Step | null) => void, parent: Step | null = null): void {
   for (const s of [...steps]) {
     fn(s, steps, parent);
@@ -53,9 +69,8 @@ function allSteps(p: Project): Step[] {
 
 export function newStep(p: Project, kind: StepKind): Step {
   const all = allSteps(p);
-  const used = new Set(all.map(s => s.name));
   let n = 1;
-  while (used.has(`${kind}${n}`)) n++;
+  while (nameClash(all, { kind, name: `${kind}${n}` })) n++;
   const base = { id: crypto.randomUUID(), name: `${kind}${n}`, after: { mode: "prev" } as const };
   const color = PALETTE[all.filter(s => s.kind === "drive" || s.kind === "flower").length % PALETTE.length];
   switch (kind) {
@@ -91,26 +106,33 @@ export function newStepsAt(p: Project, owner: string | null, branch: Branch, ind
   return prev?.kind === "look" && prev.params.cell === cell ? [s] : [{ ...newStep(p, "look"), kind: "look", params: { cell } }, s];
 }
 
-/** Java identifiers the exporter declares for a step besides its own name (each set var also names a build<Cap> method). */
-export function generatedNames(s: Step): string[] {
-  if (s.kind === "intake" && s.params.stopAfter) return [`${s.name}Stop`];
+type Named = Pick<Step, "kind" | "name">;
+
+/** Java identifiers the exporter may declare for a step besides its own name (each set var also names a build<Cap> method). An intake's counts even while nothing stops it. */
+function generatedNames(s: Named): string[] {
+  if (s.kind === "intake") return [`${s.name}Stop`];
   if (s.kind === "pickByHive") return [`${s.name}Up`, `${s.name}Down`];
   if (s.kind === "pickBySide") return [`${s.name}Low`, `${s.name}High`];
   return [];
+}
+
+/** Why `s` can't have its name beside `others`. */
+function nameClash(others: Step[], s: Named): string | null {
+  const { name } = s;
+  if (others.some(o => o.name === name)) return `"${name}" is already used`;
+  // build<Cap(x)> is injective on lowerCamel x, so unique identifiers also mean unique builder methods.
+  const maker = others.find(o => generatedNames(o).includes(name));
+  if (maker) return `"${name}" is the generated name of step "${maker.name}"`;
+  const names = new Set(others.flatMap(o => [o.name, ...generatedNames(o)]));
+  const hit = generatedNames(s).find(g => names.has(g) || RESERVED.has(g));
+  return hit ? `"${name}" would generate "${hit}", which is already used` : null;
 }
 
 export function validateStepName(p: Project, id: string, name: string): string | null {
   if (!/^[a-z][A-Za-z0-9]*$/.test(name)) return "Use lowerCamel letters and digits, starting with a lowercase letter";
   if (RESERVED.has(name)) return `"${name}" is reserved`;
   const all = allSteps(p), self = all.find(s => s.id === id);
-  if (all.some(s => s.id !== id && s.name === name)) return `"${name}" is already used`;
-  // build<Cap(x)> is injective on lowerCamel x, so unique identifiers also mean unique builder methods.
-  const taken = new Map(all.filter(s => s.id !== id).flatMap(s => generatedNames(s).map(g => [g, s.name] as const)));
-  if (taken.has(name)) return `"${name}" is the generated name of step "${taken.get(name)}"`;
-  const mine = self ? generatedNames({ ...self, name }) : [];
-  const names = new Set(all.filter(s => s.id !== id).flatMap(s => [s.name, ...generatedNames(s)]));
-  const hit = mine.find(g => names.has(g) || RESERVED.has(g));
-  return hit ? `"${name}" would generate "${hit}", which is already used` : null;
+  return nameClash(all.filter(s => s !== self), { kind: self?.kind ?? "wait", name });
 }
 
 export function validatePoseName(name: string): string | null {
@@ -138,7 +160,7 @@ export function insertStep(p: Project, owner: string | null, branch: Branch, ind
   const list = listOf(q, owner, branch);
   if (!list) return p;
   list.splice(index, 0, clone(s));
-  breakIntakeWaits(q);
+  endIntakes(q);
   return stamp(q);
 }
 
@@ -150,21 +172,20 @@ function endByTime(s: Intake): void {
   s.params.timeMs ??= INTAKE_MS;
 }
 
-/** An intake can't end with a step that is itself waiting for that intake: neither would ever finish. */
-function breakIntakeWaits(p: Project): void {
+/** An intake must end: with a sibling that does end and isn't waiting for this intake, or else by the clock. */
+function endIntakes(p: Project): void {
   walk(p.steps, (s, list) => {
-    if (s.kind !== "intake" || !s.params.stopAfter || s.params.timeMs !== undefined) return;
-    const deps = resolveDeps(list), seen = new Set<string>(), stack = [s.params.stopAfter];
-    while (stack.length) {
-      const id = stack.pop()!;
-      if (id === s.id) return endByTime(s);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      stack.push(...deps.get(id) ?? []);
-      const at = list.find(x => x.id === id);
-      if (at?.kind === "intake" && at.params.stopAfter && at.params.timeMs === undefined) stack.push(at.params.stopAfter);
-    }
+    if (s.kind !== "intake" || s.params.timeMs !== undefined) return;
+    const deps = endWaits(list), stuck = findCycles(list, deps), { stopAfter } = s.params;
+    if (!stopAfter || !deps.has(stopAfter) || [...reach(deps, [stopAfter])].some(id => stuck.has(id))) endByTime(s);
   });
+}
+
+/** Would `next`, in place of the step with its id, wait for itself or make another step do so? */
+export function addsLoop(list: Step[], next: Step): boolean {
+  const loops = (s: Step) => { const l = list.map(o => o.id === s.id ? s : o); return findCycles(l, endWaits(l)).size; };
+  const free: Step = { ...next, after: { mode: "none" }, ...(next.kind === "intake" && { params: { ...next.params, timeMs: 0 } }) } as Step;
+  return loops(next) > loops(free);
 }
 
 /** Drop custom-dep ids and intake stopAfter that `bad` rejects, project-wide. */
@@ -187,7 +208,7 @@ export function removeStep(p: Project, id: string): Project {
   walk([hit.step], s => gone.add(s.id));
   hit.list.splice(hit.list.indexOf(hit.step), 1);
   dropRefs(q, s => gone.has(s));
-  breakIntakeWaits(q);
+  endIntakes(q);
   return stamp(q);
 }
 
@@ -196,6 +217,7 @@ export function updateStep(p: Project, id: string, patch: (s: Step) => Step): Pr
   const hit = findStep(q, id);
   if (!hit) return p;
   hit.list[hit.list.indexOf(hit.step)] = patch(hit.step);
+  endIntakes(q);
   return stamp(q);
 }
 
@@ -219,6 +241,6 @@ export function moveStep(p: Project, id: string, owner: string | null, branch: B
     dropRefs(q, x => x === id, undefined); // (c) others referencing the moved step
     dropRefs(q, x => !sib.has(x), id);     // (a),(b) its own refs must be new siblings
   }
-  breakIntakeWaits(q);
+  endIntakes(q);
   return stamp(q);
 }

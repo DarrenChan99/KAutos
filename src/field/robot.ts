@@ -3,7 +3,7 @@ export interface RobotParams {
   mouthOffset: number; mouthWidth: number; captureReach: number;
   capacity: number; vMax: number; aMax: number; omegaMax: number; lookahead: number;
   servoMs: number; pivotMs: number; shotGateMs: number; shotFeedMs: number;
-  hiveLookMs: number; tipThreshold: number;
+  hiveLookMs: number; hiveLookMaxMm: number; tipThreshold: number;
 }
 
 /** Shown on the robot's number plates. */
@@ -14,5 +14,5 @@ export const DEFAULT_ROBOT: RobotParams = {
   mouthOffset: 212, mouthWidth: 300, captureReach: 60,
   capacity: 4, vMax: 2100, aMax: 4500, omegaMax: 9.53, lookahead: 150,
   servoMs: 300, pivotMs: 400, shotGateMs: 800, shotFeedMs: 1200,
-  hiveLookMs: 300, tipThreshold: 8,
+  hiveLookMs: 300, hiveLookMaxMm: 1350, tipThreshold: 8,
 };

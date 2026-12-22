@@ -3,6 +3,7 @@ import { findStep, removeStep, walk } from "../model/project";
 import type { Project } from "../model/types";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
 import { Field } from "./Field";
+import { Inspector } from "./Inspector";
 import { keyAction, openAuto, type KeyCmd } from "./session";
 import { StepTree } from "./StepTree";
 import { Timeline } from "./Timeline";
@@ -13,7 +14,10 @@ import { recall, remember, SessionProvider, store, useSession, type Boot } from 
 const params = new URLSearchParams(location.search);
 const fixture = import.meta.env.DEV ? params.get("fixture") : null;
 
-/** Dev only: `?fixture=<name>|all&select=<stepName>&t=<ms>&theme=light|dark&open=add&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
+/** Has its own undo. The other controls only need the plain keys. */
+const TEXT = "input:not([type=range], [type=checkbox])";
+
+/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
 async function bootFixture(name: string): Promise<Boot> {
   const makers: Record<string, () => Project> = await import("../../tests/fixtures/projects");
   const stored = (make: () => Project): Project => {
@@ -34,8 +38,9 @@ async function bootFixture(name: string): Promise<Boot> {
   boot.adding = params.get("open") === "add";
   boot.t = Number(params.get("t")) || 0;
   const [missName, misses] = (params.get("miss") ?? "").split(":");
+  if (params.get("select") === "start") boot.sel = { kind: "start" };
   walk(boot.project.steps, s => {
-    if (s.name === params.get("select")) boot.sel = { kind: "step", id: s.id };
+    if (s.name === params.get("select")) boot.sel = params.has("point") ? { kind: "waypoint", id: s.id, index: Number(params.get("point")) - 1 } : { kind: "step", id: s.id };
     if (s.name === missName) boot.test = { ...boot.test, misses: { [s.id]: Number(misses) } };
     if (s.name === params.get("blind")) boot.test = { ...boot.test, blind: [s.id] };
   });
@@ -81,10 +86,10 @@ function Shell() {
       drawCancel: () => setTool("select"),
     };
     const onKey = (e: KeyboardEvent) => {
-      const at = document.activeElement;
+      const at = document.activeElement, combo = e.metaKey || e.ctrlKey;
       if (e.altKey || (e.key === " " && tabbed.current)) return;
       const cmd = keyAction(
-        { key: e.key, meta: e.metaKey || e.ctrlKey, shift: e.shiftKey, typing: !!at?.matches("input, textarea, select") },
+        { key: e.key, meta: combo, shift: e.shiftKey, typing: !!at?.matches(combo ? TEXT : `${TEXT}, input, select`) },
         { tool, sel, overlay: document.querySelector("[data-overlay]") !== null },
       );
       const fn = cmd && run[cmd];
@@ -105,7 +110,7 @@ function Shell() {
         <div className="canvas"><Field tool={tool} /></div>
         <Timeline />
       </main>
-      <aside className="right" />
+      <Inspector />
       <Toast msg={toast} onClose={() => showToast(null)} />
     </>
   );

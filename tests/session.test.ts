@@ -1,6 +1,6 @@
 import { freshProject, keyAction, openAuto, validSel, type Sel } from "../src/ui/session";
 import { KEYS, saveAuto, type Store } from "../src/store/library";
-import { newProject } from "../src/model/project";
+import { INTAKE_MS, newProject } from "../src/model/project";
 import { tipOnce } from "./fixtures/projects";
 
 const mem = (): Store => {
@@ -63,6 +63,13 @@ describe("openAuto", () => {
     expect(r.error).toMatch(/^Couldn't open "Broken": ./);
     expect(r.project.id).not.toBe(bad.id);
     expect(r.project.steps).toEqual([]);
+    expect(st.getItem(KEYS.autos)).toBe(before);
+  });
+  it("repairs an endless intake without writing", () => {
+    const st = mem(), p = tipOnce(), old = { ...p, steps: p.steps.map(s => s.kind === "intake" ? { ...s, params: { side: "back" } } : s) };
+    st.setItem(KEYS.autos, JSON.stringify({ [p.id]: old }));
+    const before = st.getItem(KEYS.autos);
+    expect(openAuto(st, p.id).project.steps.find(s => s.kind === "intake")!.params).toEqual({ side: "back", timeMs: INTAKE_MS });
     expect(st.getItem(KEYS.autos)).toBe(before);
   });
   it("opens a stored auto, and a fresh one when the id is missing", () => {

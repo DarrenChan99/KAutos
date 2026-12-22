@@ -1,4 +1,4 @@
-import { INTAKE_MS, newProject, newStep, newStepAt, newStepsAt, updateStep, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
+import { addsLoop, INTAKE_MS, repair, newProject, newStep, newStepAt, newStepsAt, updateStep, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
 import { resolveDeps, findCycles } from "../src/model/deps";
 import { History } from "../src/model/history";
 import type { Project, Step, StepKind } from "../src/model/types";
@@ -154,6 +154,61 @@ describe("intakes always end", () => {
     expect(p.steps.map(s => s.kind)).toEqual(["intake", "drive", "shoot"]);
     expect(simulate(p).mainDoneT).not.toBeNull();
   });
+  const set = (p: Project, params: Partial<Intake["params"]>) => updateStep(p, intakeOf(p).id, s => ({ ...s, params: { side: "back", ...params } } as Step));
+  test("when an edit takes its ending away, or names a step that never ends before it", () => {
+    const start = driven(), [, intake, shoot] = start.steps;
+    const waiting = updateStep(start, shoot!.id, s => ({ ...s, after: { mode: "custom", ids: [intake!.id] } }));
+    const inLoop: Step[] = [wait("x", { mode: "custom", ids: ["y"] }), wait("y", { mode: "custom", ids: ["x"] })];
+    for (const p of [set(start, {}), set(start, { stopAfter: "gone" }), set(start, { stopAfter: intake!.id }), set(waiting, { stopAfter: shoot!.id }),
+      set({ ...start, steps: [...start.steps, ...inLoop] }, { stopAfter: "x" })]) {
+      expect(intakeOf(p).params).toEqual({ side: "back", timeMs: INTAKE_MS });
+    }
+    expect(intakeOf(set(start, { timeMs: 700 })).params).toEqual({ side: "back", timeMs: 700 });
+    const other = updateStep(start, shoot!.id, s => ({ ...s, after: { mode: "none" } }));
+    expect(intakeOf(set(other, { stopAfter: shoot!.id })).params).toEqual({ side: "back", stopAfter: shoot!.id });
+  });
+  test("when a saved auto with an endless one is opened", () => {
+    const p = driven(), endless = { ...p, steps: p.steps.map(s => s.kind === "intake" ? { ...s, params: { side: "back" as const } } : s) };
+    expect(simulate(endless).mainDoneT).toBeNull();
+    expect(simulate(repair(endless)).mainDoneT).not.toBeNull();
+  });
+});
+
+describe("addsLoop", () => {
+  const custom = (...ids: string[]) => ({ mode: "custom" as const, ids });
+  const grab: Step = { id: "g", name: "g", kind: "intake", after: { mode: "none" }, params: { side: "back", stopAfter: "a" } };
+  const list = [wait("a", { mode: "none" }), wait("b", { mode: "prev" }), wait("c", { mode: "withPrev" }), grab];
+  const after = (id: string, a: Step["after"]) => ({ ...list.find(s => s.id === id)!, after: a });
+  test("waiting for a step that waits for this one, straight or through others", () => {
+    expect(addsLoop(list, after("a", custom("b")))).toBe(true);
+    expect(addsLoop(list, after("a", custom("c")))).toBe(true);
+    expect(addsLoop(list, after("b", custom("a")))).toBe(false);
+  });
+  test("a follower that starts with this step would wait for itself", () => {
+    expect(addsLoop(list, after("b", custom("c")))).toBe(true);
+  });
+  test("waiting for an intake that runs until this step", () => {
+    expect(addsLoop(list, after("a", custom("g")))).toBe(true);
+    expect(addsLoop(list, after("b", custom("g")))).toBe(false);
+  });
+});
+
+test("repair fills in numbers an older auto lacks and keeps the rest", () => {
+  const p = newProject(), { hiveLookMaxMm: _, ...old } = p.robot;
+  const q = repair({ ...p, robot: { ...old, vMax: 1800, aMax: null } as unknown as Project["robot"], field: { ...p.field, size: 3500 } });
+  expect(q.robot).toEqual({ ...p.robot, vMax: 1800 });
+  expect(q.robot.hiveLookMaxMm).toBe(1350);
+  expect(q.field).toEqual({ ...p.field, size: 3500 });
+});
+
+test("a name a step could generate is taken, whichever comes first", () => {
+  let p = newProject();
+  p = insertStep(p, null, null, 0, { ...newStep(p, "intake"), name: "grab" });
+  const w = newStep(p, "wait");
+  p = insertStep(p, null, null, 1, w);
+  expect(validateStepName(p, w.id, "grabStop")).not.toBeNull(); // grab may be given a step to stop with later
+  p = updateStep(p, w.id, s => ({ ...s, name: "intake1Stop" }));
+  expect(newStep(p, "intake").name).toBe("intake2");
 });
 
 test("validateStepName rejects names that clash with generated Java names", () => {

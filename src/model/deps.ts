@@ -14,20 +14,28 @@ export function resolveDeps(list: Step[]): Map<string, string[]> {
   return out;
 }
 
-/** Ids that can reach themselves through the dependency graph. */
-export function findCycles(list: Step[]): Set<string> {
-  const deps = resolveDeps(list);
-  const cyc = new Set<string>();
-  for (const id of deps.keys()) {
-    const seen = new Set<string>();
-    const stack = [...deps.get(id)!];
-    while (stack.length) {
-      const n = stack.pop()!;
-      if (n === id) { cyc.add(id); break; }
-      if (seen.has(n)) continue;
-      seen.add(n);
-      stack.push(...(deps.get(n) ?? []));
-    }
+/** What must be over before each step can end: its dependencies, and for an intake with no time of its own the step it stops with. */
+export function endWaits(list: Step[]): Map<string, string[]> {
+  const out = resolveDeps(list);
+  for (const s of list) {
+    if (s.kind === "intake" && s.params.timeMs === undefined && out.has(s.params.stopAfter!)) out.set(s.id, [...out.get(s.id)!, s.params.stopAfter!]);
   }
-  return cyc;
+  return out;
+}
+
+/** `ids` and everything they wait for. */
+export function reach(deps: Map<string, string[]>, ids: string[]): Set<string> {
+  const seen = new Set<string>(), stack = [...ids];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...deps.get(id) ?? []);
+  }
+  return seen;
+}
+
+/** Ids that can reach themselves through the dependency graph. */
+export function findCycles(list: Step[], deps = resolveDeps(list)): Set<string> {
+  return new Set(list.map(s => s.id).filter(id => reach(deps, deps.get(id)!).has(id)));
 }

@@ -49,6 +49,9 @@ function simMs(ctx: Ctx, id: string): number | null {
   return sp && sp.start >= 0 && sp.end !== null ? sp.end - sp.start : null;
 }
 
+/** The time limit a drive gets when the step has none: half as long again as the sim took. */
+export const driveTimeoutMs = (simMs: number): number => Math.max(1000, Math.ceil(simMs * 1.5 / 100) * 100);
+
 /** Where a drive or flower path plans from: the user's planStart, else the sim, else the previous drive's end. */
 function planStart(ctx: Ctx, s: Step & { params: { planStart?: Pose } }, lastEnd: Pose | null): { start: Pose; note: string } {
   const st = s.params.planStart ?? ctx.sim.driveStarts.get(s.id);
@@ -63,7 +66,7 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
     case "drive": {
       const q = s.params, { start, note } = planStart(ctx, s, lastEnd), ms = simMs(ctx, s.id);
       const timeout = q.timeoutMs !== undefined ? `${num(q.timeoutMs)});`
-        : ms !== null ? `${Math.max(1000, Math.ceil(ms * 1.5 / 100) * 100)});` : "15000); // not reached in the sim";
+        : ms !== null ? `${driveTimeoutMs(ms)});` : "15000); // not reached in the sim";
       const lines = [
         `IPurePursuitAction ${v} = new ${q.follower === "legacy" ? "PurePursuitAction" : "AdaptivePurePursuitAction"}(driveTrain);`,
         named,

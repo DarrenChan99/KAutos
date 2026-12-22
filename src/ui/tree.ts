@@ -82,6 +82,12 @@ const placeOf = ({ step, list, parent }: NonNullable<ReturnType<typeof findStep>
   return { owner: parent?.id ?? null, branch, group: groups(list, tm).find(g => g.steps.includes(step))! };
 };
 
+/** Which step of its trip's group a step is, counting from 1. */
+export function placeInTrip(p: Project, tm: TripMap, id: string): { at: number; of: number } {
+  const hit = findStep(p, id)!, { steps } = placeOf(hit, tm).group;
+  return { at: steps.indexOf(hit.step) + 1, of: steps.length };
+}
+
 /*
  * What is open is remembered as the ids of every step in an open trip, plus the keys of collapsed sections being shown.
  * A trip is open while any of its steps is in there, so it outlives deletes, moves and renumbering, a visible step never vanishes

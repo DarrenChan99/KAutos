@@ -5,11 +5,12 @@ export function Button({ className = "", ...rest }: ComponentProps<"button">) {
   return <button type="button" className={`btn ${className}`} {...rest} />;
 }
 
-export function Seg<T extends string | number>({ options, value, onChange, label }: { options: { value: T; label: ReactNode }[]; value: T; onChange: (v: T) => void; label?: string }) {
+/** `off` disables an option and says why. */
+export function Seg<T extends string | number>({ options, value, onChange, label }: { options: { value: T; label: ReactNode; off?: string | null }[]; value: T | undefined; onChange: (v: T) => void; label?: string }) {
   return (
-    <div className="seg" role="group" aria-label={label}>
+    <div className="seg full" role="group" aria-label={label}>
       {options.map(o => (
-        <button key={o.value} type="button" className={o.value === value ? "on" : ""} aria-pressed={o.value === value} onClick={() => onChange(o.value)}>{o.label}</button>
+        <button key={o.value} type="button" className={o.value === value ? "on" : ""} aria-pressed={o.value === value} disabled={!!o.off} title={o.off ?? undefined} onClick={() => onChange(o.value)}>{o.label}</button>
       ))}
     </div>
   );
