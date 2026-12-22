@@ -167,4 +167,21 @@ describe("debounce", () => {
     expect(fn).toHaveBeenCalledTimes(1); expect(fn).toHaveBeenCalledWith(3);
     vi.useRealTimers();
   });
+  it("flush runs a pending call at once, and only once", () => {
+    vi.useFakeTimers();
+    const fn = vi.fn(), d = debounce(fn, 500);
+    d.flush(); expect(fn).not.toHaveBeenCalled();
+    d(1); d(2); d.flush();
+    expect(fn.mock.calls).toEqual([[2]]);
+    d.flush(); vi.advanceTimersByTime(500);
+    expect(fn).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+  it("cancel drops a pending call", () => {
+    vi.useFakeTimers();
+    const fn = vi.fn(), d = debounce(fn, 500);
+    d(1); d.cancel(); d.flush(); vi.advanceTimersByTime(500);
+    expect(fn).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
 });

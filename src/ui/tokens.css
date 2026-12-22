@@ -1,0 +1,191 @@
+/* KAutos v4 design system. Direction B (Linear), light and dark on one semantic token set.
+   Names are B's v3 names plus additions, so screens built on B pick this up unchanged.
+   Theme: <html data-theme="light|dark">. Any element can also carry data-theme to scope a theme (used by the robot sheet).
+   No attribute → light. The app sets data-theme from the user's setting or matchMedia('(prefers-color-scheme: dark)'). */
+
+/* ---------- Theme-independent ---------- */
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+
+  /* Type scale: size / line height. 13 is the floor. Weights 400 and 500 (600 only for the wordmark). */
+  --t-sm: 13px; --lh-sm: 20px;   /* meta, labels, keycaps, mono readouts */
+  --t-md: 14px; --lh-md: 20px;   /* body, rows */
+  --t-lg: 16px; --lh-lg: 24px;   /* inspector title, clock */
+  --t-xl: 20px; --lh-xl: 28px;   /* figures (Cell state) */
+
+  /* Spacing: 8 px grid, 4 px nudges inside controls */
+  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px;
+  --row: 32px; --row-trip: 36px; --ctl: 32px; --ctl-lg: 36px;
+
+  /* Radius, nested: keycap ⊂ control ⊂ card ⊂ panel */
+  --r-key: 4px; --r-ctl: 8px; --r-card: 12px; --r-panel: 16px;
+
+  /* Motion: one curve, three durations. Keyboard-driven actions do not animate. */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;   /* hover, press, toggles */
+  --dur-menu: 180ms;   /* Add step menu, popovers (fade + 4 px rise from the trigger) */
+  --dur-move: 320ms;   /* panel and timeline layout changes, playhead seek */
+}
+
+/* ---------- Light (default) ---------- */
+:root, [data-theme="light"] {
+  color-scheme: light;
+  /* Chrome: one graphite ramp */
+  --bg: #fcfcfc;          /* sidebars, top bar, timeline */
+  --canvas: #f4f4f5;      /* editor canvas behind the field */
+  --surface: #ffffff;     /* cards, inputs, popovers, selected row */
+  --raised: #f1f1f2;      /* hover, open trip group */
+  --raised-2: #e8e8ea;    /* pressed, active tool */
+  --selected: #ffffff;    /* selected row: one step above its group */
+  --line: rgba(20, 21, 24, 0.08);
+  --line-strong: rgba(20, 21, 24, 0.14);
+  --text: #1c1d20;        /* primary */
+  --text-2: #5a5e66;      /* secondary */
+  --text-3: #6d7179;      /* muted: meta and icons (B had #737780, 4.37:1 on --bg) */
+  --ink: #1c1d20;         /* the one chrome accent: primary button, playhead, focus */
+  --ink-hover: #33353a;
+  --on-ink: #ffffff;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-field: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.06));
+  --highlight: 0 0 #0000; /* top highlight on raised controls (dark only). Shadow tokens use 0 0 #0000, never none, so they compose in lists */
+
+  /* Field */
+  --field: #e9eaec;
+  --field-seam: #dcdde0;
+  --field-wall: #c4c6ca;
+  --hive-leg: #c9cbcf;
+  --hive-fill: rgba(255, 255, 255, 0.35);
+  --cell-up: #ffffff;
+  --cell-down: #dfe0e3;
+  --mark-fill: #ffffff;   /* waypoint nodes, shot rings, flower fill */
+  --tape-red: #c25b45;
+  --tape-blue: #5b7bae;
+
+  /* Trips: the only hues on screen */
+  --trip-1: #6e546b;      /* mauve */
+  --trip-2: #6a7f37;      /* moss  */
+  --trip-3: #2e7d76;      /* teal  */
+  --trip-4: #a65a88;      /* berry */
+  --park:   #7c7f86;      /* not a trip */
+  --on-trip: #ffffff;     /* text and chevrons on a trip colour */
+  --trip-quiet: 0.55;     /* opacity of unselected trips */
+  --trip-band: 0.09;      /* opacity of the swept band */
+  --trip-tint: 14%;       /* timeline block fill: trip mixed into --surface */
+  --trip-tint-sel: 24%;
+
+  /* Problem: the only semantic colour */
+  --problem: #b4690e;
+  --problem-ink: #8a4f06;
+  --problem-text-2: #6f5a3d;
+  --problem-bg: #fbf4e8;
+  --problem-line: rgba(180, 105, 14, 0.28);
+
+  /* Robot */
+  --robot-chassis: #2b2e33;   /* dark anodised aluminium */
+  --robot-plate: #363a40;     /* top plate, one step up */
+  --robot-rim: rgba(255, 255, 255, 0.10);
+  --robot-housing: #1f2226;   /* intake housings, turret base */
+  --robot-metal: #d4d8dd;     /* bare aluminium: turret cap and barrel, rollers, flower arm, heading notch */
+  --robot-metal-2: #9aa0a8;   /* shaded aluminium: raised intake outline, arm link */
+  --robot-ball: #f2efe8;
+  --robot-slot: rgba(255, 255, 255, 0.30);
+  --robot-shadow: rgba(16, 17, 20, 0.22);
+}
+
+/* ---------- Dark ---------- */
+[data-theme="dark"] {
+  color-scheme: dark;
+  /* Deep neutral greys, not black. Depth = surface steps + hairlines; no drop shadows on chrome. */
+  --bg: #17181a;
+  --canvas: #101113;
+  --surface: #1d1e21;
+  --raised: #222326;
+  --raised-2: #2b2c30;
+  --selected: #2f3034;
+  --line: rgba(255, 255, 255, 0.07);
+  --line-strong: rgba(255, 255, 255, 0.12);
+  --text: #ededef;
+  --text-2: #a3a6ad;
+  --text-3: #868991;
+  --ink: #e6e7e9;             /* off-white primary, dark text on it */
+  --ink-hover: #ffffff;
+  --on-ink: #141517;
+  --shadow-sm: 0 0 #0000;
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);   /* floating menus only */
+  --shadow-field: none;
+  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+
+  --field: #202124;
+  --field-seam: #292a2e;
+  --field-wall: #3a3c41;
+  --hive-leg: #35373c;
+  --hive-fill: rgba(255, 255, 255, 0.025);
+  --cell-up: #2a2c30;
+  --cell-down: #1a1b1e;
+  --mark-fill: #202124;
+  --tape-red: #b66757;
+  --tape-blue: #6785ad;
+
+  --trip-1: #9a7192;
+  --trip-2: #9dad6c;
+  --trip-3: #58a39f;
+  --trip-4: #d591a9;
+  --park:   #6f7176;
+  --on-trip: #141517;
+  --trip-quiet: 0.5;
+  --trip-band: 0.10;
+  --trip-tint: 16%;
+  --trip-tint-sel: 26%;
+
+  --problem: #e3a757;
+  --problem-ink: #edb96f;
+  --problem-text-2: #c6a37a;
+  --problem-bg: #2a2219;
+  --problem-line: rgba(227, 167, 87, 0.30);
+
+  --robot-chassis: #3a3d44;
+  --robot-plate: #454951;
+  --robot-rim: rgba(255, 255, 255, 0.16);
+  --robot-housing: #26282d;
+  --robot-metal: #d7dbe0;
+  --robot-metal-2: #a3a9b1;
+  --robot-ball: #f2efe8;
+  --robot-slot: rgba(255, 255, 255, 0.34);
+  --robot-shadow: rgba(0, 0, 0, 0.50);
+}
+/* Alliance is data, not theme */
+/* Declared after both themes so it recomputes inside every theme scope */
+:root, [data-theme] { --robot-alliance: color-mix(in srgb, var(--tape-red) 78%, var(--robot-chassis)); }
+[data-alliance="blue"] { --robot-alliance: color-mix(in srgb, var(--tape-blue) 78%, var(--robot-chassis)); }
+
+/* ---------- Base ---------- */
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[data-theme] { color: var(--text); }
+html, body { background: var(--bg); color: var(--text); font: 400 var(--t-md)/var(--lh-md) var(--font); -webkit-font-smoothing: antialiased; }
+.num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: var(--t-sm); }
+.muted { color: var(--text-3); }
+.sec { color: var(--text-2); }
+
+svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+.btn { height: var(--ctl); padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; border-radius: var(--r-ctl);
+  font: 500 var(--t-sm)/1 var(--font); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text);
+  box-shadow: var(--shadow-sm), var(--highlight); cursor: default;
+  transition: background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
+.btn:hover { background: var(--raised); }
+.btn:active { transform: scale(0.98); }
+.btn.primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+.btn.primary:hover { background: var(--ink-hover); }
+.btn.lg { height: var(--ctl-lg); padding: 0 16px; font-size: var(--t-md); }
+.btn.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-2); }
+.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.key { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 4px;
+  border-radius: var(--r-key); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text-3);
+  font: 400 var(--t-sm)/1 var(--mono); }
+
+.swatch { width: 12px; height: 12px; border-radius: 4px; flex: none; }
+
+@media (prefers-reduced-motion: reduce) { * { transition-duration: 0ms !important; } }

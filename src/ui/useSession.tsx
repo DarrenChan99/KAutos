@@ -1,0 +1,126 @@
+import { createContext, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { History } from "../model/history";
+import type { Project } from "../model/types";
+import { simulate } from "../sim/simulate";
+import { debounce, KEYS, saveAuto, type Store } from "../store/library";
+import { freshProject, openAuto, THEME_KEY, validSel, type Sel, type ThemePref, type Tool } from "./session";
+import type { ToastMsg } from "./ui";
+
+/** Looks localStorage up on every call: with storage blocked, merely naming it throws, and library.ts handles a throwing store. */
+export const store: Store = {
+  getItem: k => localStorage.getItem(k),
+  setItem: (k, v) => localStorage.setItem(k, v),
+  removeItem: k => localStorage.removeItem(k),
+};
+
+/** For small preferences, where blocked or full storage only means "not remembered". */
+export const recall = (key: string): string | null => { try { return store.getItem(key); } catch { return null; } };
+export const remember = (key: string, value: string): void => { try { store.setItem(key, value); } catch { /* not remembered */ } };
+
+const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "light" || v === "dark" ? v : "system"; };
+
+/** What the app opens with. The optional parts come from dev fixture URLs. */
+export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; theme?: ThemePref }
+
+const END_MS = 30000;
+
+function useSessionState(boot: Boot) {
+  const [hist, setHist] = useState(() => new History(boot.project));
+  const [project, setProject] = useState(boot.project);
+  const shown = useRef(project); // same as `project`, but current between renders
+  const [rawSel, select] = useState<Sel>(boot.sel ?? { kind: "none" });
+  const [t, setTime] = useState(boot.t ?? 0);
+  const [playing, setPlaying] = useState(false);
+  const [tool, setTool] = useState<Tool>("select");
+  const [startConfirmed, setStartConfirmed] = useState(false);
+  const [toast, showToast] = useState<ToastMsg | null>(boot.error === null ? null : { text: boot.error });
+
+  // ---- storage
+  const [save, setSave] = useState<"saved" | "saving" | { error: string }>("saved");
+  const [libraryVersion, setLibraryVersion] = useState(0);
+  const failed = useRef(false);
+  const [autosave] = useState(() => debounce((p: Project) => {
+    const r = saveAuto(store, p);
+    failed.current = !r.ok;
+    if (r.ok) remember(KEYS.open, p.id);
+    setSave(r.ok ? "saved" : { error: r.reason });
+    setLibraryVersion(v => v + 1);
+  }, 500));
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === "hidden") autosave.flush(); };
+    addEventListener("pagehide", autosave.flush);
+    document.addEventListener("visibilitychange", onHide);
+    return () => { removeEventListener("pagehide", autosave.flush); document.removeEventListener("visibilitychange", onHide); };
+  }, [autosave]);
+
+  // ---- project
+  const show = (p: Project) => { shown.current = p; setProject(p); };
+  const edit = (p: Project) => { show(p); setSave("saving"); autosave(p); };
+  /** "live" shows an uncommitted project (drags); the next "push" commits it as one entry. */
+  const apply = (fn: (p: Project) => Project, mode: "push" | "live" = "push") => {
+    const next = fn(shown.current);
+    if (mode === "push" && next !== hist.current) hist.push(next);
+    if (next !== shown.current) edit(next);
+  };
+  const step = (dir: "undo" | "redo") => {
+    apply(p => p); // commit an unfinished drag first, so undo returns to where it began
+    const next = hist[dir]();
+    if (next !== shown.current) edit(next);
+  };
+
+  const replace = (p: Project) => {
+    remember(KEYS.open, p.id);
+    show(p); setHist(new History(p)); select({ kind: "none" }); setTime(0); setPlaying(false); setTool("select"); setStartConfirmed(false);
+  };
+  /** Leaving a project drops it from memory, so its edits must be stored first. */
+  const settled = () => {
+    if (failed.current) autosave(shown.current);
+    autosave.flush();
+    if (failed.current) showToast({ text: `"${shown.current.name}" isn't saved, so it stays open` });
+    return !failed.current;
+  };
+  const openId = (id: string) => {
+    if (!settled()) return;
+    const { project: next, error } = openAuto(store, id);
+    if (error === null) replace(next); else showToast({ text: error });
+  };
+  const newAuto = () => { if (settled()) replace(freshProject(store)); };
+
+  const simmed = useDeferredValue(project);
+  const sim = useMemo(() => simulate(simmed), [simmed]);
+
+  // ---- theme
+  const [theme, setPref] = useState<ThemePref>(() => boot.theme ?? readTheme());
+  useLayoutEffect(() => {
+    const os = matchMedia("(prefers-color-scheme: dark)");
+    const paint = () => { document.documentElement.dataset.theme = theme === "system" ? (os.matches ? "dark" : "light") : theme; };
+    paint();
+    os.addEventListener("change", paint);
+    return () => os.removeEventListener("change", paint);
+  }, [theme]);
+  useLayoutEffect(() => { document.documentElement.dataset.alliance = project.alliance.toLowerCase(); }, [project.alliance]);
+
+  const dragging = project !== hist.current;
+  return {
+    project, sim, apply, undo: () => step("undo"), redo: () => step("redo"),
+    canUndo: hist.canUndo || dragging, canRedo: hist.canRedo && !dragging,
+    sel: validSel(project, rawSel), select,
+    t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, setPlaying,
+    save, openId, newAuto, libraryVersion,
+    startConfirmed, confirmStart: () => setStartConfirmed(true),
+    theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },
+    tool, setTool, toast, showToast,
+  };
+}
+
+const Ctx = createContext<ReturnType<typeof useSessionState> | null>(null);
+
+export function SessionProvider({ boot, children }: { boot: Boot; children: ReactNode }) {
+  return <Ctx value={useSessionState(boot)}>{children}</Ctx>;
+}
+
+export function useSession() {
+  const s = useContext(Ctx);
+  if (!s) throw new Error("useSession outside SessionProvider");
+  return s;
+}

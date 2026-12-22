@@ -90,7 +90,9 @@ export function renameAuto(st: Store, id: string, name: string): string | null {
   return r.ok ? null : r.reason;
 }
 
-export function debounce<T extends unknown[]>(fn: (...a: T) => void, ms: number): (...a: T) => void {
-  let t: ReturnType<typeof setTimeout> | undefined;
-  return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+export function debounce<T extends unknown[]>(fn: (...a: T) => void, ms: number): ((...a: T) => void) & { flush(): void; cancel(): void } {
+  let t: ReturnType<typeof setTimeout> | undefined, pending: T | null = null;
+  const cancel = () => { clearTimeout(t); pending = null; };
+  const flush = () => { const a = pending; cancel(); if (a) fn(...a); };
+  return Object.assign((...a: T) => { clearTimeout(t); pending = a; t = setTimeout(flush, ms); }, { flush, cancel });
 }
