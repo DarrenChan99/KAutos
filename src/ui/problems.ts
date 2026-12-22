@@ -4,7 +4,7 @@ import { findCycles, resolveDeps } from "../model/deps";
 import { findStep, isBranch, walk } from "../model/project";
 import type { Branching, Project, Step } from "../model/types";
 import { picksWithoutLook, PLAN, sameCause, search, unreached, type Cause, type Outcome } from "../sim/outcomes";
-import { looksBefore } from "../sim/build";
+import { looksBefore, type HivePick } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import type { SimEvent } from "../sim/world";
 import { frameAt } from "./fieldGeom";
@@ -44,44 +44,67 @@ function skipped(sim: SimResult, s: Step): { mm: number; near: number } | null {
   return mm > LONG_MM ? { mm, near: Math.hypot(last.x - from.x, last.y - from.y) } : null;
 }
 
-const NO_LOOK = "picks without looking at the HIVE";
 const assumes = (s: Branching) => `The robot assumes Cell A is up, so it takes the ${sideName(s, s.kind === "pickByHive" && s.params.cell === "A" ? "a" : "b")} side`;
 
-/** Why a HIVE branch had no reading to go by, or null when it had one, or when the camera is what is being tested. */
-function unseen(p: Project, sim: SimResult, cause: Cause[], s: Branching): Pick<Problem, "detail" | "fix"> | null {
-  if (sim.picks.get(s.id)?.why !== "noReading") return null;
-  const at = sim.spans.get(s.id)!.start, nameOf = (id: string) => findStep(p, id)!.step.name;
-  const gaveUp = sim.events.filter(e => e.type === "look" && !e.up && e.t <= at).map(e => e.stepId);
-  if (cause.some(c => c.kind === "blind" && gaveUp.includes(c.look))) return null;
-  const late = looksBefore(p.steps).get(s.id)!.filter(id => sim.spans.has(id) && !gaveUp.includes(id)).at(-1);
-  if (late) {
-    const { list } = findStep(p, s.id)!, beside = list[list.indexOf(s) - 1]?.id === late;
-    return { detail: `It starts before ${nameOf(late)} is done. ${beside ? "Set" : `Move ${nameOf(late)} just before it, and set`} Starts to After previous` };
-  }
-  if (gaveUp.length) return { detail: `${nameOf(gaveUp.at(-1)!)} gives up before it can read. Set its Give up after to ${num(p.robot.hiveLookMs)} ms or more` };
-  return { detail: assumes(s), fix: "look" };
+type HiveBranch = Extract<Step, { kind: "pickByHive" }>;
+const namer = (p: Project) => (id: string): string => findStep(p, id)!.step.name;
+/** Did it take the side of the Cell really up? */
+const wasRight = (s: HiveBranch, pick: HivePick): boolean => (pick.side === "a") === (pick.actual === s.params.cell);
+/** The looks that saw nothing before `t`, and which of them the camera is made to miss in this run. */
+function blanks(sim: SimResult, cause: Cause[], t: number): { all: string[]; tested: string[] } {
+  const all = sim.events.filter(e => e.type === "look" && !e.up && e.t <= t).map(e => e.stepId);
+  return { all, tested: all.filter(id => cause.some(c => c.kind === "blind" && c.look === id)) };
 }
 
-/** The HIVE branch a step is in that took the wrong side for the Cell really up, or null. */
-function wrongPick(p: Project, sim: SimResult, id: string): Branching | null {
-  for (let s = findStep(p, id)!.parent; s; s = findStep(p, s.id)!.parent) {
-    const pick = s.kind === "pickByHive" && sim.picks.get(s.id);
-    if (s.kind === "pickByHive" && pick) return (pick.side === "a") === (pick.actual === s.params.cell) ? null : s;
-  }
-  return null;
+/** Another step needs this look where it is: a branch goes by it, or something waits for it. */
+function isNeeded(p: Project, look: string, pick: string): boolean {
+  let needed = [...looksBefore(p.steps)].some(([id, looks]) => id !== pick && looks.includes(look));
+  walk(p.steps, s => { needed ||= s.id !== pick && (s.after.mode === "custom" && s.after.ids.includes(look) || s.kind === "intake" && s.params.stopAfter === look); });
+  return needed;
+}
+
+/** What is wrong with what a HIVE branch went by: no reading, or one from before the HIVE tipped that led it to the wrong side. Null when it is fine, or when the camera being tested, or a look from too far away, is why. */
+function lookProblem(p: Project, sim: SimResult, cause: Cause[], s: Step): Pick<Problem, "title" | "detail" | "fix"> | null {
+  const pick = sim.picks.get(s.id);
+  if (s.kind !== "pickByHive" || !pick || pick.why === "forced") return null;
+  const at = sim.spans.get(s.id)!.start, past = sim.events.filter(e => e.t <= at), nameOf = namer(p), blank = blanks(sim, cause, at);
+  const tipAt = past.findLastIndex(e => e.type === "tip"), readAt = past.findLastIndex(e => e.type === "look" && e.stepId === pick.look);
+  const none = pick.why === "noReading", since = blank.all.filter(id => past.findLastIndex(e => e.type === "look" && e.stepId === id) > tipAt); // looks that saw nothing since the HIVE last tipped
+  if (none ? blank.tested.length : wasRight(s, pick) || readAt < 0 || readAt > tipAt || past[readAt]!.misread || since.some(id => blank.tested.includes(id))) return null;
+  const say = (detail: string, fix?: "look") => ({ title: none ? "picks without looking at the HIVE" : "goes by an old look at the HIVE", detail, ...(fix && { fix }) });
+
+  const { list } = findStep(p, s.id)!, before = list[list.indexOf(s) - 1];
+  const late = looksBefore(p.steps).get(s.id)!.filter(id => { const span = sim.spans.get(id); return span && id !== pick.look && !blank.all.includes(id) && (span.end === null || span.end >= at); }).at(-1);
+  if (late) return say(`It starts before ${nameOf(late)} is done. ${before?.id === late ? "Set" : `Move ${nameOf(late)} just before it, and set`} Starts to After previous`);
+
+  const ms = `Give up after to ${Math.ceil(p.robot.hiveLookMs)} ms or more`, weak = since.at(-1);
+  if (weak) return say(none ? `${nameOf(weak)} gives up before it can read. Set its ${ms}` : `${nameOf(weak)} gives up before it can read, so it goes by ${nameOf(pick.look!)}, from before the tip. Set ${nameOf(weak)}'s ${ms}`);
+
+  const add = "Add a look just before this branch";
+  if (none) return blank.all.length ? say(`${nameOf(blank.all.at(-1)!)} gives up before it can read, and before ${nameOf(past[tipAt]!.stepId)} tips the HIVE. ${add}`, "look") : say(assumes(s), "look");
+  const look = findStep(p, pick.look!)!.step, shot = nameOf(past[tipAt]!.stepId), old = `${shot} tips the HIVE after ${look.name} has looked`;
+  const movable = pick.why === "reading" && s.after.mode === "prev" && look.after.mode === "prev" && !isNeeded(p, look.id, s.id);
+  return movable ? say(`${old}. Move ${look.name} to after ${shot}, just before this branch`) : say(`${old}. ${add}`, "look");
 }
 
 /** What to do about a shot into the down Cell, or null when that is said of the branch that chose wrongly. */
 function wastedFix(p: Project, sim: SimResult, cause: Cause[], e: SimEvent, told: Problem[]): string | null {
   if (e.wasted! + (e.missed ?? 0) < e.balls!) return "The HIVE tips first, so shoot with fewer balls"; // some went in
-  const wrong = wrongPick(p, sim, e.stepId), nameOf = (id: string) => findStep(p, id)!.step.name;
-  if (wrong) {
-    if (told.some(q => q.key === `${wrong.id}:blind`)) return null;
-    const { look } = sim.picks.get(wrong.id)!, unseen = cause.filter(c => c.kind === "blind" && c.stepId === wrong.id).at(-1);
-    if (unseen?.kind === "blind") return `Check on the robot that ${nameOf(unseen.look)} can see the HIVE`;
-    if (look && sim.events.some(x => x.stepId === look && x.misread)) return `Drive within ${num(p.robot.hiveLookMaxMm)} mm before ${nameOf(look)}`;
+  const nameOf = namer(p);
+  let by = findStep(p, e.stepId)!.parent; // the HIVE branch that decided this shot
+  while (by && by.kind !== "pickByHive") by = findStep(p, by.id)!.parent;
+  const pick = by && sim.picks.get(by.id), from = by && pick ? sim.spans.get(by.id)!.start : -1;
+  if (by && pick && !wasRight(by, pick)) {
+    if (told.some(q => q.key === `${by.id}:blind`)) return null;
+    const unseen = blanks(sim, cause, from).tested.at(-1);
+    if (unseen) return `Check on the robot that ${nameOf(unseen)} can see the HIVE`;
+    if (sim.events.some(x => x.stepId === pick.look && x.misread)) return `Drive within ${num(p.robot.hiveLookMaxMm)} mm before ${nameOf(pick.look!)}`;
   }
-  return sameCause(cause, PLAN) ? `Set its target to Cell ${e.cell === "A" ? "B" : "A"}` : "Add a look and a HIVE branch just before it";
+  // Which Cell is up here can differ between outcomes: in the plan once the HIVE has tipped, in another one once something was shot or looked at. Misses are only listed for autos with a HIVE branch.
+  let hive = false;
+  walk(p.steps, s => { hive ||= s.kind === "pickByHive"; });
+  const sorts = !sameCause(cause, PLAN) ? ["tip", "shot", "look"] : hive ? ["tip"] : [], varies = sim.events.some(x => x.t > from && x.t <= e.t && x.stepId !== e.stepId && sorts.includes(x.type));
+  return varies ? "Add a look and a HIVE branch just before it" : `Set its target to Cell ${e.cell === "A" ? "B" : "A"}`;
 }
 
 /** What goes wrong in one run. A step that only suffers from another's problem is left out. */
@@ -104,8 +127,8 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
       if (skip.near <= SAME_MM) add("skip", s, span!.start, "ends where it starts, so it doesn't move", `It ${path}. Split it into two drives`);
       else add("skip", s, span!.start, "doesn't move", `It starts ${near} mm from its last point and Close enough is ${num(s.params.finalRadiusMm)} mm, so it ${path}. Set Close enough below ${near} mm`);
     }
-    const blind = isBranch(s) && unseen(p, sim, cause, s);
-    if (blind) add("blind", s, span!.start, NO_LOOK, blind.detail, blind);
+    const blind = lookProblem(p, sim, cause, s);
+    if (blind) add("blind", s, span!.start, blind.title, blind.detail, blind);
 
     if (s.kind !== "intake") continue;
     const stopT = stop && startOf(sim, `${s.id}:stop`), failed = stop && (skipped(sim, stop) !== null || sim.spans.get(stop.id)?.timedOut !== undefined);
@@ -174,7 +197,7 @@ function* idleProblems(p: Project, list: Outcome[], told: Problem[]): Generator<
     const side = shut(s);
     return side ? !side.listed : !late;
   });
-  const unread = blind.map((s): Problem => ({ key: `${s.id}:blind`, severity: "warning", title: `"${s.name}" ${NO_LOOK}`, detail: assumes(s), stepId: s.id, fix: "look" }));
+  const unread = blind.map((s): Problem => ({ key: `${s.id}:blind`, severity: "warning", title: `"${s.name}" picks without looking at the HIVE`, detail: assumes(s), stepId: s.id, fix: "look" }));
   return unread.concat(steps.map(s => {
     const side = shut(s);
     return {

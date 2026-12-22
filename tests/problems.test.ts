@@ -370,6 +370,128 @@ describe("advice for a shot into the down Cell removes the warning in the run it
   });
 });
 
+describe("what a HIVE branch went by × right or wrong × plan or another outcome", () => {
+  type Item = "look" | "short" | "tip" | "back" | "side" | "pick" | "beside";
+  /** Each shot tips the HIVE with its four balls. "short": a look that gives up too soon; "back": a trip that tips it back; "side": what follows is on the side the plan doesn't take; "beside": a branch that starts with the step before. Both sides fetch four balls and shoot at the Cell that is up there. */
+  const auto = (...items: Item[]): Project => {
+    let p = robot(clear(newProject("T")), { tipThreshold: 4 }), owner: string | null = null, side: Side = null;
+    const put = (kind: StepKind, params: object = {}, more: Partial<Step> = {}) => { let made: string; [p, made] = add(p, kind, params, owner, side, more); return made; };
+    for (const item of items) {
+      if (item === "look") put("look");
+      else if (item === "short") put("look", { timeoutMs: 200 });
+      else if (item === "tip") put("shoot", { target: "A" });
+      else if (item === "back") { put("flower", { flower: 2 }); put("shoot", { target: "B" }); }
+      else if (item === "side") { owner = put("pickBySide"); side = simulate(p).chosen.get(owner) === "a" ? "b" : "a"; }
+      else {
+        const pick = put("pickByHive", {}, item === "beside" ? { after: { mode: "withPrev" } } : {});
+        for (const [s, target] of [["a", "A"], ["b", "B"]] as const) { [p] = add(p, "flower", {}, pick, s); [p] = add(p, "shoot", { target }, pick, s); }
+      }
+    }
+    return p;
+  };
+  const OLD = "goes by an old look at the HIVE", NONE = "picks without looking at the HIVE", ADD = "The robot assumes Cell A is up, so it takes the Up side";
+  const longer = (name: string) => (p: Project) => params(p, name, { timeoutMs: 300 }), added = (p: Project) => addLook(p, id(p, "pickByHive1"));
+  const move = (p: Project) => { const look = findStep(p, id(p, "look1"))!.step, rest = p.steps.filter(s => s !== look); return { ...p, steps: rest.toSpliced(-1, 0, look) }; };
+  const after = (p: Project) => updateStep(p, id(p, "pickByHive1"), s => ({ ...s, after: { mode: "prev" } }) as Step);
+  type Row = [what: string, p: Project, why: string, right: boolean, planned: boolean, says: string | null, follow?: (p: Project) => Project];
+  const rows: Row[] = [
+    ["a true reading", auto("tip", "look", "pick"), "reading", true, true, null],
+    ["a true reading", auto("tip", "look", "pick"), "reading", true, false, null],
+    ["a reading from before the tip", auto("look", "tip", "pick"), "reading", false, true, `${OLD}. shoot1 tips the HIVE after look1 has looked. Move look1 to after shoot1, just before this branch`, move],
+    ["a reading from before the tip", auto("look", "tip", "back", "pick"), "reading", false, false, `${OLD}. When shoot2 misses 1 ball: shoot1 tips the HIVE after look1 has looked. Move look1 to after shoot1, just before this branch`, move],
+    ["the same, with a new look not waited for", auto("look", "tip", "look", "beside"), "reading", false, true, `${OLD}. It starts before look2 is done. Set Starts to After previous`, after],
+    ["an older reading, still true", auto("look", "short", "pick"), "oldReading", true, true, null],
+    ["an older reading, still true", auto("look", "tip", "short", "pick"), "oldReading", true, false, null],
+    ["an older reading from before the tip", auto("look", "tip", "short", "pick"), "oldReading", false, true, `${OLD}. look2 gives up before it can read, so it goes by look1, from before the tip. Set look2's Give up after to 300 ms or more`, longer("look2")],
+    ["an older reading from before the tip", auto("look", "tip", "back", "short", "pick"), "oldReading", false, false, `${OLD}. When shoot2 misses 1 ball: look2 gives up before it can read, so it goes by look1, from before the tip. Set look2's Give up after to 300 ms or more`, longer("look2")],
+    ["both looks before the tip", auto("look", "short", "tip", "pick"), "oldReading", false, true, `${OLD}. shoot1 tips the HIVE after look1 has looked. Add a look just before this branch`, added],
+    ["no look", auto("pick"), "noReading", true, true, `${NONE}. ${ADD}`, added],
+    ["no look", auto("tip", "pick"), "noReading", false, true, `${NONE}. ${ADD}`, added],
+    ["no look", auto("side", "pick"), "noReading", true, false, `${NONE}. Assuming the robot is at low y at pickBySide1: the robot assumes Cell A is up, so it takes the Up side`, added],
+    ["no look", auto("tip", "side", "pick"), "noReading", false, false, `${NONE}. Assuming the robot is at low y at pickBySide1: the robot assumes Cell A is up, so it takes the Up side`, added],
+    ["a look not waited for", auto("tip", "look", "beside"), "noReading", false, true, `${NONE}. It starts before look1 is done. Set Starts to After previous`, after],
+    ["a look that gives up", auto("tip", "short", "pick"), "noReading", false, true, `${NONE}. look1 gives up before it can read. Set its Give up after to 300 ms or more`, longer("look1")],
+    ["a look that gives up before the tip", auto("short", "tip", "pick"), "noReading", false, true, `${NONE}. look1 gives up before it can read, and before shoot1 tips the HIVE. Add a look just before this branch`, added],
+  ];
+  it.each(rows)("%s", (_, p, why, right, planned, says, follow) => {
+    const pick = id(p, "pickByHive1"), { list, problems: every } = found(p), step = findStep(p, pick)!.step as Extract<Step, { kind: "pickByHive" }>;
+    const rowsOf = list.filter(o => o.sim.picks.get(pick)?.why === why && (o.sim.chosen.get(pick) === (o.sim.picks.get(pick)!.actual === step.params.cell ? "a" : "b")) === right && (o.cause === PLAN || o.cause[0]!.kind === "asPlanned") === planned);
+    expect(rowsOf.length).toBeGreaterThan(0);
+    const own = every.filter(q => q.stepId === pick);
+    if (says) expect(say(own)).toEqual([`warning: "pickByHive1" ${says}`]);
+    if (!says) for (const o of rowsOf) expect(runProblems(p, o.sim, o.cause).filter(q => q.stepId === pick)).toEqual([]);
+    if (says && !right) for (const o of rowsOf) expect(runProblems(p, o.sim, o.cause).filter(q => q.key.endsWith(":wasted") && step.branches.a.concat(step.branches.b).some(s => s.id === q.stepId))).toEqual([]); // the branch says it
+    if (follow) expect(found(follow(p)).problems.filter(q => q.stepId === pick)).toEqual([]);
+  });
+  it("a look that another branch goes by stays where it is", () => {
+    let p = auto("look", "pick", "tip"), pick: string;
+    p = { ...p, steps: p.steps.map(s => s.kind === "pickByHive" ? { ...s, branches: { a: [], b: [] } } : s) };
+    [p, pick] = add(p, "pickByHive");
+    [p] = add(p, "shoot", { target: "B" }, pick, "b");
+    const [q] = found(p).problems.filter(x => x.stepId === pick);
+    expect(q).toMatchObject({ detail: "shoot3 tips the HIVE after look1 has looked. Add a look just before this branch", fix: "look" });
+    expect(found(addLook(p, pick)).problems.filter(x => x.stepId === pick)).toEqual([]);
+  });
+  it("a tip after an unwaited look right before the branch asks for another look", () => {
+    const p = auto("tip", "look", "pick"), beside = updateStep(p, id(p, "look1"), s => ({ ...s, after: { mode: "withPrev" } }) as Step), pick = id(p, "pickByHive1");
+    const waits = updateStep(beside, pick, s => ({ ...s, after: { mode: "custom", ids: [id(p, "shoot1"), id(p, "look1")] } }) as Step);
+    const [q] = found(waits).problems.filter(x => x.stepId === pick);
+    expect(q!.detail).toMatch(/Add a look just before this branch$/);
+    expect(found(addLook(waits, pick)).problems.filter(x => x.stepId === pick)).toEqual([]);
+  });
+
+  it("a look that misread, and then two tips: the distance is why, not the tips", () => {
+    const p = robot(auto("look", "tip", "back", "pick"), { hiveLookMaxMm: 300 }), cause: Cause[] = [{ kind: "misread", stepId: id(p, "look1") }], sim = simulate(p, optsOf(cause)), pick = id(p, "pickByHive1");
+    expect(sim.picks.get(pick)).toMatchObject({ why: "reading", side: "b", actual: "A" });
+    const list = runProblems(p, sim, cause);
+    expect(list.filter(q => q.stepId === pick)).toEqual([]);
+    expect(list.find(q => q.key === `${id(p, "shoot4")}:wasted`)!.detail).toMatch(/Drive within 300 mm before look1$/);
+  });
+  it.each([["noReading", true, auto("look", "pick")], ["noReading", false, auto("tip", "look", "pick")], ["oldReading", true, auto("look", "look", "pick")], ["oldReading", false, auto("look", "tip", "look", "pick")]])("the camera being tested, %s, right %s: only a wasted shot is said, with the camera", (why, right, p) => {
+    const pick = id(p, "pickByHive1"), looks = p.steps.filter(s => s.kind === "look").map(s => s.id), cause: Cause[] = [{ kind: "blind", stepId: pick, look: looks.at(-1)! }], sim = simulate(p, optsOf(cause));
+    expect(sim.picks.get(pick)).toMatchObject({ why, side: "a", actual: right ? "A" : "B" });
+    const list = runProblems(p, sim, cause);
+    expect(list.filter(q => q.key.endsWith(":blind"))).toEqual([]);
+    expect(list.filter(q => q.key.endsWith(":wasted")).map(q => q.detail.replace(/.*\. /, ""))).toEqual(right ? [] : [`Check on the robot that look${looks.length} can see the HIVE`]);
+  });
+  it("another look that was done before the one it goes by isn't called late", () => {
+    const p = auto("look", "look", "tip", "pick"), swapped = updateStep(updateStep(p, id(p, "look2"), s => ({ ...s, after: { mode: "none" } }) as Step), id(p, "look1"), s => ({ ...s, after: { mode: "custom", ids: [id(p, "look2")] } }) as Step);
+    const waits = updateStep(swapped, id(p, "shoot1"), s => ({ ...s, after: { mode: "custom", ids: [id(p, "look1")] } }) as Step);
+    expect(problems(waits).find(q => q.stepId === id(p, "pickByHive1"))!.detail).toBe("shoot1 tips the HIVE after look1 has looked. Add a look just before this branch");
+  });
+
+  /** A shot wasted whole, by what decided it. The camera and distance rows are above, with the partial ones. */
+  const shotIn = (p: Project, side: "a" | "b", ...targets: ("A" | "B")[]) => {
+    const pick = id(p, "pickByHive1");
+    p = updateStep(p, pick, s => ({ ...s, branches: { a: [], b: [] } }) as Step);
+    for (const [i, target] of targets.entries()) { [p] = add(p, "flower", { flower: i + 1 }, pick, side); [p] = add(p, "shoot", { target }, pick, side); }
+    return p;
+  };
+  const wastes = (p: Project, name: string) => found(p).problems.filter(q => q.key === `${id(p, name)}:wasted`);
+  it("a branch that was right, and a shot at the other Cell", () => {
+    const p = shotIn(auto("tip", "look", "pick"), "b", "A");
+    expect(wastes(p, "shoot2")).toMatchObject([{ cause: PLAN, detail: expect.stringMatching(/Set its target to Cell B$/) }]);
+    expect(wastes(params(p, "shoot2", { target: "B" }), "shoot2")).toEqual([]);
+    const kids = findStep(p, id(p, "pickByHive1"))!.step as Branching, group = { ...newStep(p, "section"), children: kids.branches.b } as Step;
+    expect(wastes(updateStep(p, kids.id, s => ({ ...s, branches: { a: [], b: [group] } }) as Step), "shoot2")[0]!.detail).toMatch(/Set its target to Cell B$/); // also from inside a group
+    const miss = shotIn(auto("tip", "look", "pick"), "a", "B"); // Up only after a miss
+    expect(wastes(miss, "shoot2")[0]!.detail).toMatch(/^When shoot1 misses 1 ball: .* Set its target to Cell A$/);
+  });
+  it("a branch that was right, and a shot before this one that tipped the HIVE", () => {
+    const p = shotIn(auto("tip", "look", "pick"), "b", "B", "B");
+    expect(wastes(p, "shoot3")[0]!.detail).toMatch(/Add a look and a HIVE branch just before it$/);
+  });
+  it("no branch decides it: the other Cell, unless a miss that is listed too would make that wrong", () => {
+    const [p] = add(add(auto("tip"), "flower")[0], "shoot", { target: "A" }), aim = (q: Project) => params(q, "shoot2", { target: "B" });
+    expect(wastes(p, "shoot2")).toMatchObject([{ cause: PLAN, detail: expect.stringMatching(/Set its target to Cell B$/) }]);
+    expect(wastes(aim(p), "shoot2")).toEqual([]);
+    const later = add(add(shotIn(auto("tip", "look", "pick"), "b"), "flower")[0], "shoot", { target: "A" })[0]; // its branch lists the miss
+    expect(wastes(later, "shoot2")).toMatchObject([{ cause: PLAN, detail: expect.stringMatching(/Add a look and a HIVE branch just before it$/) }]);
+    expect(wastes(aim(later), "shoot2")).toHaveLength(1);
+    expect(wastes(shotIn(auto("tip", "look", "pick"), "b", "B"), "shoot2")).toEqual([]);
+  });
+});
+
 describe("addLook", () => {
   const bare = () => { const p = branchAfterTip(); return removeStep(p, id(p, "look1")); };
   const starts = (p: Project) => { const sim = simulate(p), t = (n: string) => sim.spans.get(id(p, n))!; return [t("look1").end, t("pickByHive1").start]; };
@@ -389,6 +511,6 @@ describe("addLook", () => {
 it("a problem of a run being tested names it", () => {
   const p = params(shootOnly(), "shoot1", { target: "B" }), cause: Cause[] = [{ kind: "assumed", stepId: "x", side: "a" }];
   const miss = withMiss(PLAN, id(p, "shoot1"), 1);
-  expect(runProblems(p, simulate(p, optsOf(miss)), miss)[0]!.detail).toBe("When shoot1 misses 1 ball: 3 balls wasted at 2.0 s. Add a look and a HIVE branch just before it");
+  expect(runProblems(p, simulate(p, optsOf(miss)), miss)[0]!.detail).toBe("When shoot1 misses 1 ball: 3 balls wasted at 2.0 s. Set its target to Cell A");
   expect(runProblems(p, simulate(p), cause)[0]!.detail).toMatch(/^Assuming /);
 });
