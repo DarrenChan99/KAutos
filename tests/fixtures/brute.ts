@@ -56,3 +56,24 @@ export function reachable(p: Project): Map<string, number> {
   visit(0, {});
   return out;
 }
+
+export const stepsRun = (sims: SimResult[]): Set<string> => new Set(sims.flatMap(s => [...s.spans.values()].filter(x => !x.disabled).map(x => x.stepId)));
+
+/** Every step that runs with any mix of assumed sides. A HIVE branch can be turned only by a look that no branch before it went by. */
+export function assumable(p: Project): Set<string> {
+  const seen = new Set<string>(), sims: SimResult[] = [];
+  const visit = (assume: NonNullable<SimOptions["assume"]>): void => {
+    const sim = simulate(p, { assume }), key = way(sim);
+    if (seen.has(key)) return;
+    seen.add(key);
+    sims.push(sim);
+    const looks = [...sim.picks.values()].map(k => k.look);
+    for (const [id, side] of sim.chosen) {
+      const pick = sim.picks.get(id);
+      if (id in assume || (pick && (!pick.look || looks.filter(l => l === pick.look).length > 1))) continue;
+      visit({ ...assume, [id]: { side: side === "a" ? "b" : "a", ...(pick?.look && { look: pick.look }) } });
+    }
+  };
+  visit({});
+  return stepsRun(sims);
+}

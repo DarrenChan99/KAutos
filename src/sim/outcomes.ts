@@ -5,7 +5,7 @@ import { simulate, type SimResult } from "./simulate";
 import { other as otherCell } from "./world";
 
 type Side = "a" | "b";
-/** One thing that makes a run differ from the plan. "assumed": nothing here was found that leads there, so the branch is made to go that way. */
+/** One thing that makes a run differ from the plan. "assumed": nothing here was found that gets to some step, so the branch is made to go that way. */
 export type Cause =
   | { kind: "asPlanned" }
   | { kind: "miss"; stepId: string; balls: number }
@@ -62,15 +62,18 @@ export function unforced(p: Project): Project {
 type Run = Pick<Outcome, "picks" | "cause" | "sim">;
 type Search<T> = Generator<void, T, void>;
 
-/** How far-fetched a cause is: an assumption is worse than any number of real faults. */
-const cost = (cause: Cause[]): number => cause.reduce((n, c) => n + (c.kind === "assumed" ? 100 : c.kind === "asPlanned" ? 0 : 1), 0);
+/** How many things go wrong. */
+const cost = (cause: Cause[]): number => cause.filter(c => c.kind !== "asPlanned").length;
+const guesses = (cause: Cause[]): number => cause.filter(c => c.kind === "assumed").length;
+const runs = (sim: SimResult, id: string): boolean => { const span = sim.spans.get(id); return !!span && !span.disabled; };
 const byCamera = (cause: Cause[]): boolean => cause.some(c => c.kind === "blind" || c.kind === "misread");
 /** What a branch did: the side it took, and for a HIVE branch the Cell really up. */
 const sig = (sim: SimResult, id: string): string => `${id}:${sim.chosen.get(id)}${sim.picks.get(id)?.actual ?? ""}`;
 
 /**
  * Finds the outcomes, pausing after every simulated run. From each one found, starting with the plan, it looks at each branch for what would turn it,
- * or leave its side and turn the HIVE under it: misses, then the camera, then an assumption. The rows with the fewest causes come first.
+ * or leave its side and turn the HIVE under it: misses, then the camera. Only then, for steps that nothing real gets to, it assumes a side.
+ * The rows with the fewest causes come first.
  */
 export function* search(auto: Project): Search<Outcome[]> {
   const p = unforced(auto), steps = new Map<string, Step>();
@@ -89,25 +92,28 @@ export function* search(auto: Project): Search<Outcome[]> {
     return r;
   }
 
-  const found = new Map<string, Outcome>(), todo = new Set<Run>();
+  const found = new Map<string, Outcome>(), todo = new Set<Run>(), left = new Set(steps.keys()); // left: the steps no row runs yet
   const begun = new Map<string, number>(); // every way a found outcome starts out → the least cost of getting there
   const keyOf = (sim: SimResult) => order.filter(id => sim.chosen.has(id)).map(id => sig(sim, id)).join();
+  const reached = (rows: Outcome[]) => { for (const id of left) if (rows.some(o => runs(o.sim, id))) left.delete(id); };
   function add({ cause, sim, picks }: Run): void {
     if (!holds(p, sim, cause)) return; // a new fault can leave an older one with nothing to do
     const key = keyOf(sim), was = found.get(key), now = { picks, cause, opts: optsOf(cause), sim };
-    const ways = was ? [was.cause, ...was.also] : [], real = cost(cause) < 100;
-    if (ways.some(c => within(c, cause)) || (!was && found.size >= LIMIT)) return;
-    const also = ways.filter(c => real && cost(c) < 100 && !within(cause, c));
+    if (!was && found.size >= LIMIT) return;
+    if (guesses(cause) && (was || ![...left].some(id => runs(sim, id)))) return; // an assumption is worth a row only for a step no other row runs
+    const ways = was ? [was.cause, ...was.also] : [];
+    if (ways.some(c => within(c, cause))) return;
+    const also = ways.filter(c => !within(cause, c));
     const better = !was || cost(cause) < cost(was.cause) || within(cause, was.cause);
     const [lead, second] = better ? [now, was && { ...was }] : [was, now];
-    if (real && second && byCamera(lead.cause) && !byCamera(second.cause)) todo.add(second); // its looks can still go wrong, so more can follow from it
+    if (second && byCamera(lead.cause) && !byCamera(second.cause)) todo.add(second); // its looks can still go wrong, so more can follow from it
     if (!better) {
-      if (real) was.also = [...also.slice(1), cause];
+      was.also = [...also.slice(1), cause];
       return;
     }
     const o = Object.assign(was ?? { key }, now, { also });
-    found.set(key, o);
-    todo.add(o); // again if it was there: what follows from it now has a better cause too
+    if (!was) { found.set(key, o); todo.add(o); }
+    if (guesses(cause)) reached([o]);
     picks.forEach((_, i) => {
       const way = picks.slice(0, i + 1).map(k => sig(sim, k.stepId)).join();
       begun.set(way, Math.min(begun.get(way) ?? Infinity, cost(cause)));
@@ -151,52 +157,64 @@ export function* search(auto: Project): Search<Outcome[]> {
     return [];
   }
 
+  /** For the branch at `i` in a run: would another run take its other side, with all before it the same? */
+  const turns = (from: Run, i: number) => {
+    const kept = (r: Run) => from.picks.slice(0, i).every(k => sig(r.sim, k.stepId) === sig(from.sim, k.stepId)), { stepId, side } = from.picks[i]!;
+    return { kept, turned: (r: Run) => r.sim.chosen.get(stepId) === otherSide(side) && kept(r) };
+  };
+  /** It only knows what a look saw. No look, or one that a branch before it went by too, settles which side it takes. */
+  const settled = (from: Run, i: number, look: string | undefined) => !look || from.picks.slice(0, i).some(k => from.sim.picks.get(k.stepId)?.look === look);
+
   function* expand(from: Run): Search<void> {
     for (const [i, { stepId, side }] of from.picks.entries()) {
       if (found.size >= LIMIT) return;
-      const step = steps.get(stepId) as Branching, before = from.picks.slice(0, i), other = otherSide(side);
-      const kept = (r: Run) => before.every(k => sig(r.sim, k.stepId) === sig(from.sim, k.stepId));
-      const turned = (r: Run) => r.sim.chosen.get(stepId) === other && kept(r);
-      /** Would a cause costing this much more be the best way found to have the branch do this? */
-      const isNew = (does: string, more: number) => cost(from.cause) + more < (begun.get([...before.map(k => sig(from.sim, k.stepId)), `${stepId}:${does}`].join()) ?? Infinity);
-      let does: string = other, look: string | undefined;
-      if (step.kind === "pickByHive") {
-        const { cell } = step.params, pick = from.sim.picks.get(stepId)!, lookT = (r: Run, id: string) => r.sim.events.find(e => e.type === "look" && e.stepId === id)!;
-        const under = otherCell(pick.actual), moved = (r: Run) => r.sim.chosen.get(stepId) === side && r.sim.picks.get(stepId)?.actual === under && kept(r);
-        if (isNew(side + under, 1)) for (const r of yield* misses(from, from.sim.spans.get(stepId)!.start, moved)) add(r);
-        // It only knows what a look saw. A branch before it that went by the same look settles this one too.
-        const settled = (id: string | undefined) => !id || before.some(k => from.sim.picks.get(k.stepId)?.look === id);
-        look = pick.look;
-        if (settled(look)) continue;
-        does += other === "a" ? cell : otherCell(cell);
-        if (isNew(does, 1)) for (const r of yield* misses(from, lookT(from, look!).t, turned)) add(r);
-        // Without its look the robot goes by the one before, which can be wrong or blind too.
-        for (let at = from, id = look; !settled(id);) {
-          const e = lookT(at, id!);
-          if (e.far && e.up === e.cell) {
-            const r = yield* run(withCause(at.cause, { kind: "misread", stepId: id! }));
-            if (turned(r)) add(r);
-          }
-          at = yield* run(withCause(at.cause, { kind: "blind", stepId, look: id! }));
-          if (turned(at)) { add(at); break; }
-          if (!found.has(keyOf(at.sim))) add(at); // a blind look takes longer, so the time can run out before a later branch
-          id = at.sim.picks.get(stepId)?.look;
-          if (!settled(id)) for (const r of yield* misses(at, lookT(at, id!).t, turned)) add(r);
+      const step = steps.get(stepId) as Branching, before = from.picks.slice(0, i), other = otherSide(side), { kept, turned } = turns(from, i);
+      if (step.kind !== "pickByHive") continue; // nothing found so far moves the robot to the other half
+      /** Would a cause with one more part be the best way found to have the branch do this? */
+      const isNew = (does: string) => cost(from.cause) + 1 < (begun.get([...before.map(k => sig(from.sim, k.stepId)), `${stepId}:${does}`].join()) ?? Infinity);
+      const { cell } = step.params, pick = from.sim.picks.get(stepId)!, { look } = pick, lookT = (r: Run, id: string) => r.sim.events.find(e => e.type === "look" && e.stepId === id)!;
+      const under = otherCell(pick.actual), moved = (r: Run) => r.sim.chosen.get(stepId) === side && r.sim.picks.get(stepId)?.actual === under && kept(r);
+      if (isNew(side + under)) for (const r of yield* misses(from, from.sim.spans.get(stepId)!.start, moved)) add(r);
+      if (settled(from, i, look)) continue;
+      if (isNew(other + (other === "a" ? cell : otherCell(cell)))) for (const r of yield* misses(from, lookT(from, look!).t, turned)) add(r);
+      // Without its look the robot goes by the one before, which can be wrong or blind too.
+      for (let at = from, id = look; !settled(from, i, id);) {
+        const e = lookT(at, id!);
+        if (e.far && e.up === e.cell) {
+          const r = yield* run(withCause(at.cause, { kind: "misread", stepId: id! }));
+          if (turned(r)) add(r);
         }
-      }
-      if (isNew(does, 100)) {
-        const r = yield* run(withCause(from.cause, { kind: "assumed", stepId, side: other, ...(look && { look }) }));
-        if (turned(r)) add(r);
+        at = yield* run(withCause(at.cause, { kind: "blind", stepId, look: id! }));
+        if (turned(at)) { add(at); break; }
+        if (!found.has(keyOf(at.sim))) add(at); // a blind look takes longer, so the time can run out before a later branch
+        id = at.sim.picks.get(stepId)?.look;
+        if (!settled(from, i, id)) for (const r of yield* misses(at, lookT(at, id!).t, turned)) add(r);
       }
     }
   }
 
+  function* assume(from: Run): Search<void> {
+    for (const [i, { stepId, side }] of from.picks.entries()) {
+      if (!left.size || found.size >= LIMIT) return;
+      const pick = from.sim.picks.get(stepId), look = pick?.look, { turned } = turns(from, i);
+      if (pick && settled(from, i, look)) continue;
+      const r = yield* run(withCause(from.cause, { kind: "assumed", stepId, side: otherSide(side), ...(look && { look }) }));
+      if (turned(r)) add(r);
+    }
+  }
+
   add(yield* run(PLAN));
-  for (const o of todo) { todo.delete(o); ran.clear(); yield* expand({ ...o }); } // also goes through what is added on the way
+  for (let n = 0; ; n++) { // n: how many assumptions the rows being taken up make
+    for (const o of todo) { todo.delete(o); ran.clear(); if (n === 0 || left.size) yield* expand({ ...o }); } // also goes through what is added on the way
+    if (n === 0) reached([...found.values()]); // only now, as a row's run changes with its cause
+    const from = [...found.values()].filter(o => guesses(o.cause) === n).sort((a, b) => cost(a.cause) - cost(b.cause));
+    if (!left.size || !from.length) break;
+    for (const o of from) { ran.clear(); yield* assume(o); }
+  }
   return [...found.values()].sort((a, b) => a.cause.length - b.cause.length); // the plan was found first, and stays first
 }
 
-/** Every way the auto can go, the plan first. At most LIMIT. */
+/** Every way something real can make the auto go, the plan first, and what must be assumed to get to the other steps. At most LIMIT. */
 export function outcomes(p: Project): Outcome[] {
   const s = search(p);
   for (;;) { const r = s.next(); if (r.done) return r.value; }
@@ -217,7 +235,7 @@ export const holds = (p: Project, sim: SimResult, cause: Cause[]): boolean => ca
 export function neverRuns(p: Project, list: Outcome[]): Step[] {
   const out: Step[] = [], gone = new Set<string>();
   if (list.length > 0 && list.length < LIMIT) walk(p.steps, (s, _, parent) => {
-    if (list.some(o => { const span = o.sim.spans.get(s.id); return span && !span.disabled; })) return;
+    if (list.some(o => runs(o.sim, s.id))) return;
     gone.add(s.id);
     if (!parent || !gone.has(parent.id)) out.push(s);
   });

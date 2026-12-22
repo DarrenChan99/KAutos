@@ -4,7 +4,7 @@ import { holds, LIMIT, neverRuns, optsOf, outcomes, picksWithoutLook, withMiss, 
 import { simulate } from "../src/sim/simulate";
 import { against } from "../src/ui/branch";
 import { causeText, outcomeTitle } from "../src/ui/labels";
-import { randomAuto, reachable, seeded, way } from "./fixtures/brute";
+import { assumable, randomAuto, reachable, seeded, stepsRun, way } from "./fixtures/brute";
 import { branchAfterTip, nested, shootOnly } from "./fixtures/projects";
 
 type Side = "a" | "b" | null;
@@ -33,6 +33,21 @@ const early = () => { let p = newProject("Early"); [p] = add(p, "look"); [p] = a
 
 /** Steps in a row, with every shot at Cell A. */
 const line = (...kinds: StepKind[]) => kinds.reduce((p, kind) => add(p, kind, s => { if (kind === "shoot") s.params.target = "A"; })[0], newProject("Line"));
+/** 4 + 4 balls, then four times a look and a branch with drives and shots on both sides. */
+const fourBranches = () => {
+  let p = branchAfterTip();
+  for (const name of ["look1", "pickByHive1"]) p = removeStep(p, id(p, name));
+  const to = (x: number, y: number) => (s: any) => { s.params.waypoints = [{ x, y, deg: 0 }]; }, at = (cell: string) => (s: any) => { s.params.target = cell; };
+  for (let i = 0, pick: string; i < 4; i++) {
+    [p] = add(p, "look");
+    [p, pick] = add(p, "pickByHive");
+    [p] = add(p, "drive", to(800, 2600), pick, "a");
+    [p] = add(p, "shoot", at("A"), pick, "a");
+    [p] = add(p, "drive", to(600, 2600), pick, "b");
+    if (i < 3) [p] = add(p, "shoot", at("B"), pick, "b");
+  }
+  return p;
+};
 const SEEDS = [78, 295, 808, 1847, 253, 318, 602, 1263];
 
 describe("outcomes", () => {
@@ -46,12 +61,11 @@ describe("outcomes", () => {
   });
   it("a look from too far away can hide the miss", () => {
     expect(table(branchAfterTip())).toEqual({ b: ["plan"], a: ["miss shoot2 1", "miss shoot1 1"], "a!": ["blind pickByHive1"], "b!": ["miss shoot2 1 + misread look1"] });
-    expect(table(robot(early(), { hiveLookMaxMm: 200 }))).toEqual({ a: ["plan"], "b!": ["misread look1"], b: ["assumed pickByHive1 b"] });
+    expect(table(robot(early(), { hiveLookMaxMm: 200 }))).toEqual({ a: ["plan"], "b!": ["misread look1"] });
   });
   it("two branches in a row, each with its look", () => {
     expect(table(clear(twice()))).toEqual({
       bb: ["plan"], aa: ["miss shoot2 1", "miss shoot1 1"], "a!b": ["blind pickByHive1"], "a!a!": ["blind pickByHive1 + blind pickByHive2"],
-      ba: ["assumed pickByHive2 a"], ab: ["miss shoot2 1 + assumed pickByHive2 b"], "a!a": ["blind pickByHive1 + assumed pickByHive2 a"],
     });
   });
   it("branches that share a look can't disagree", () => {
@@ -61,24 +75,36 @@ describe("outcomes", () => {
   });
   it("a nested branch counts only where the run gets to it", () => {
     let p = clear(branchAfterTip());
-    [p] = add(p, "pickBySide", undefined, id(p, "pickByHive1"), "a");
+    let side: string;
+    [p, side] = add(p, "pickBySide", undefined, id(p, "pickByHive1"), "a");
+    [p] = add(p, "wait", undefined, side, "a");
     const got = table(p);
-    expect(Object.keys(got).sort()).toEqual(["a!a", "a!b", "aa", "ab", "b"]);
+    expect(Object.keys(got).sort()).toEqual(["a!b", "aa", "ab", "b"]);
     expect(got.aa).toEqual(["miss shoot2 1 + assumed pickBySide1 a"]); // the robot is at high y
   });
   it("needs misses in several shots when one shot's aren't enough, from the last one back", () => {
     const p = robot(clear(branchAfterTip()), { tipThreshold: 4 }); // shoot1 tips it, and shoot2 could still do so alone
     expect(table(p).a![0]).toBe("miss shoot2 4 + miss shoot1 1");
   });
-  it("a side branch, or a HIVE no shot can turn, is an assumption, and the HIVE agrees with it", () => {
-    const [q, side] = add(newProject("T"), "pickBySide");
-    expect(table(q)).toEqual({ b: ["plan"], a: ["assumed pickBySide1 a"] });
-    expect(outcomes(q)[1]!.picks).toEqual([{ stepId: side, side: "a" }]);
+  it("assumes a side only for a step nothing real gets to, and the HIVE agrees with it", () => {
+    const [q, side] = add(newProject("T"), "pickBySide"), [low] = add(q, "wait", undefined, side, "a");
+    expect(table(q)).toEqual({ b: ["plan"] });
+    expect(table(low)).toEqual({ b: ["plan"], a: ["assumed pickBySide1 a"] });
 
-    const p = clear(early()), pick = id(p, "pickByHive1"), [, down] = outcomes(p);
-    expect(table(p)).toEqual({ a: ["plan"], b: ["assumed pickByHive1 b"] });
-    expect(down!.sim.picks.get(pick)).toEqual({ side: "b", why: "reading", actual: "B", look: id(p, "look1") });
-    expect(down!.sim.frames.at(-1)!.up).toBe("B");
+    const p = clear(early()), pick = id(p, "pickByHive1"), [down] = add(p, "wait", undefined, pick, "b"), [, o] = outcomes(down);
+    expect(table(p)).toEqual({ a: ["plan"] });
+    expect(table(down)).toEqual({ a: ["plan"], b: ["assumed pickByHive1 b"] });
+    expect(o!.sim.picks.get(pick)).toEqual({ side: "b", why: "reading", actual: "B", look: id(p, "look1") });
+    expect(o!.sim.frames.at(-1)!.up).toBe("B");
+  });
+  it("goes on from an assumption, by a real cause before a second one", () => {
+    let p = clear(line("pickBySide")), pick: string;
+    const side = id(p, "pickBySide1");
+    [p] = add(p, "look", undefined, side, "a");
+    [p, pick] = add(p, "pickByHive", undefined, side, "a");
+    [p] = add(p, "wait", undefined, pick, "b");
+    expect(table(p)).toEqual({ b: ["plan"], aa: ["assumed pickBySide1 a"], ab: ["assumed pickBySide1 a + assumed pickByHive1 b"] });
+    expect(table(robot(p, { hiveLookMaxMm: 200 }))).toEqual({ b: ["plan"], aa: ["assumed pickBySide1 a"], "ab!": ["assumed pickBySide1 a + misread look1"] });
   });
   it("never assumes what the robot can't see: with no look it only ever takes one side, right or wrong", () => {
     const p = branchAfterTip();
@@ -108,9 +134,9 @@ describe("outcomes", () => {
     expect(table(p).a).toEqual(["miss shoot2 4 + miss shoot1 1 + miss shoot3 4"]);
     expect(table(robot(p, { hiveLookMaxMm: 200 }))["b!"]).toEqual(["miss shoot2 4 + miss shoot1 1 + miss shoot3 4 + misread look1"]);
   });
-  it("assumes no more than it has to: a row first found by two assumptions takes a cause with one", () => {
-    const p = randomAuto(seeded(210)), causes = outcomes(p).map(o => say(p, o.cause)); // look1, 4 + 4 balls, pickBySide1 { | look2, 4 balls, pickByHive1 }, tips at 8
-    expect(causes).toContain("assumed pickBySide1 b + miss shoot2 1 + miss shoot3 4");
+  it("or when it only turns up from a row taken up later", () => {
+    const p = randomAuto(seeded(486)), causes = outcomes(p).map(o => say(p, o.cause)); // three shots around two looks in a row, tips at 4
+    expect(causes).toContain("miss shoot1 1 + miss shoot3 4"); // not miss shoot3 1 + two blind looks
   });
   it("what goes wrong at one branch leaves the look before an earlier one alone", () => {
     let p = clear(line("look", "pickByHive"));
@@ -120,10 +146,10 @@ describe("outcomes", () => {
     [p] = add(p, "look", undefined, side, "b");
     [p, inner] = add(p, "pickByHive", undefined, pick, "a");
     [p] = add(p, "wait", undefined, inner, "b");
-    expect(table(p)).toEqual({ aba: ["plan"], abb: ["assumed pickByHive2 b"], aaa: ["assumed pickBySide1 a"], b: ["assumed pickByHive1 b"] });
+    expect(table(p)).toEqual({ aba: ["plan"], abb: ["assumed pickByHive2 b"] });
     expect(neverRuns(p, outcomes(p))).toEqual([]);
   });
-  it("finds every way that misses and up to two bad looks can lead, each by the fewest of them", () => {
+  it("finds every way that misses and up to two bad looks can lead, each by the fewest of them, and runs every step that can run", () => {
     let ways = 0;
     for (const seed of SEEDS) {
       const p = randomAuto(seeded(seed)), rows = new Map(outcomes(p).map(o => [way(o.sim), o.cause]));
@@ -134,15 +160,21 @@ describe("outcomes", () => {
         expect(cause!.filter(c => c.kind !== "asPlanned").length, `seed ${seed}: ${say(p, cause!)}`).toBeLessThanOrEqual(least);
         ways++;
       }
+      const ran = stepsRun(outcomes(p).map(o => o.sim));
+      expect([...assumable(p)].filter(id => !ran.has(id)), `seed ${seed}: steps no row runs`).toEqual([]);
     }
     expect(ways).toBeGreaterThan(30);
   });
-  it("stops at the limit", () => {
-    let p = newProject("Many");
-    for (let i = 0; i < 6; i++) [p] = add(p, "pickBySide");
-    const list = outcomes(p);
-    expect(list).toHaveLength(LIMIT);
-    expect(new Set(list.map(o => o.key)).size).toBe(LIMIT);
+  it("at the limit, nothing real is left out for an assumption", () => {
+    const sided = (p: Project, n: number) => { for (let i = 0; i < n; i++) { let side: string; [p, side] = add(p, "pickBySide"); [p] = add(p, "wait", undefined, side, "a"); } return p; };
+    const causes = (p: Project) => outcomes(p).map(o => say(p, o.cause)), few = sided(branchAfterTip(), 30), got = causes(few);
+    expect(got).toHaveLength(LIMIT);
+    expect(got.filter(c => !c.includes("assumed"))).toEqual(causes(branchAfterTip()));
+
+    const far = robot(sided(line("look", "pickByHive", "look", "pickByHive", "look", "pickByHive", "look", "pickByHive", "look", "pickByHive", "look", "pickByHive"), 1), { hiveLookMaxMm: 200 }), list = outcomes(far);
+    expect(list).toHaveLength(LIMIT); // of the 64 ways to misread six looks
+    expect(list.some(o => say(far, o.cause).includes("assumed"))).toBe(false);
+    expect(neverRuns(far, list)).toEqual([]);
   });
   it.each([["branchAfterTip", branchAfterTip], ["nested", nested], ["twice", twice]])("%s: every cause leads where its row says, and still holds", (_, make) => {
     const p = make(), before = structuredClone(p), list = outcomes(p);
@@ -191,6 +223,9 @@ describe("dependencies the outcomes show", () => {
     [late] = add(late, "wait", undefined, group);
     expect(names(late)).toEqual(["section1"]);
     expect(names(branchAfterTip())).toEqual([]);
+    expect(names(fourBranches())).toEqual([]);
+    const blindPick = newStep(fourBranches(), "pickByHive"), four = insertStep(fourBranches(), null, null, 0, blindPick); // before any look
+    expect(names(add(four, "wait", s => { s.name = "unreached"; }, blindPick.id, "b")[0])).toEqual(["unreached"]);
     expect(names(nested())).toEqual(["hiveDownWait", "cycA", "cycB"]); // no look before its branch, and a loop
   });
   it("picksWithoutLook gives HIVE branches with no look before them, in their list or above", () => {
