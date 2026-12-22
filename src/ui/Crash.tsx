@@ -2,17 +2,21 @@ import { Component, type ReactNode } from "react";
 import { KEYS } from "../store/library";
 
 /** In place of the app when drawing it fails. What failed may be anything the app uses, so this uses none of it but the storage keys and the styles. */
-export class Crash extends Component<{ children: ReactNode }, { crashed: boolean }> {
-  state = { crashed: false };
-  static getDerivedStateFromError() { return { crashed: true }; }
+export class Crash extends Component<{ children: ReactNode }, { crashed: boolean; unsaved: boolean; nothing: boolean }> {
+  state = { crashed: false, unsaved: false, nothing: false };
+  /** What the app said of its last save is still on the page here. */
+  static getDerivedStateFromError() { return { crashed: true, unsaved: (document.querySelector(".save")?.textContent ?? "Saved") !== "Saved" }; }
 
   render() {
-    if (!this.state.crashed) return this.props.children;
-    let text: string | null = null;
-    try { text = localStorage.getItem(KEYS.autos); } catch { /* storage is blocked: there is nothing to save */ }
+    const { crashed, unsaved, nothing } = this.state;
+    if (!crashed) return this.props.children;
     const copy = () => {
+      let text: string | null = null;
+      try { text = localStorage.getItem(KEYS.autos); } catch { /* storage is blocked */ }
+      this.setState({ nothing: text === null });
+      if (text === null) return;
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([text!]));
+      a.href = URL.createObjectURL(new Blob([text]));
       a.download = "saved-autos.json";
       a.click();
     };
@@ -20,9 +24,10 @@ export class Crash extends Component<{ children: ReactNode }, { crashed: boolean
     return (
       <div className="crash" role="alert">
         <h1>KAutos stopped working</h1>
-        <p>{text === null ? "Reload the page to try again." : "Your autos are still stored in this browser. Reload the page to try again. If this comes back, download a copy and open a new auto: the others stay in the list."}</p>
+        <p>{nothing ? "No saved autos were found in this browser. Reload the page to try again."
+          : `${unsaved ? "Your last change may not have been saved. Autos saved before it are" : "Your saved autos are"} still stored in this browser. Reload the page to try again. If this comes back, download a copy and open a new auto: the others stay in the list.`}</p>
         <div className="acts">
-          {text !== null && <button type="button" className="btn lg" onClick={copy}>Download a copy</button>}
+          <button type="button" className="btn lg" onClick={copy}>Download a copy</button>
           <button type="button" className="btn primary lg" onClick={fresh}>Open a new auto</button>
         </div>
       </div>

@@ -167,14 +167,14 @@ describe("one run", () => {
     expect(merged(p, simulate(p), exp, [], d)).toEqual([]);
   });
   it("a time limit under what the robot is likely to need", () => {
-    const [p, d] = add(newProject("T"), "drive", to([800, 2000])), { start, end } = simulate(p).spans.get(d)!, need = Math.ceil(((end! - start) * 2 + 1500) / 100) * 100;
+    const [p, d] = add(newProject("T"), "drive", to([800, 2000])), { start, end } = simulate(p).spans.get(d)!, need = Math.ceil((end! - start + 600 + 900) / 100) * 100;
     expect(say(problems(params(p, "drive1", { timeoutMs: need - 100 })))).toEqual([`warning: "drive1" may run out of time. Its time limit is ${need - 100} ms, but the robot may need up to ${need} ms. Raise it, or clear it to let KAutos choose`]);
     expect(problems(params(p, "drive1", { timeoutMs: need }))).toEqual([]);
   });
   it("a back intake after a flower, until a Pivot up", () => {
     let [p] = add(shootOnly(), "flower", { flower: 2 });
     const partly = (p: Project) => say(problems(p)).filter(t => t.includes("raised")), [bare] = add(p, "intake", { timeMs: 500 });
-    expect(partly(bare)).toEqual(['warning: "intake1" may run partly raised. After a flower the back intake may still be partly raised. A Pivot up step for it before this one fixes that']);
+    expect(partly(bare)).toEqual(['warning: "intake1" may run partly raised. After a flower the back intake may still be partly raised. Add a Pivot up step for it, and let that finish before this one starts']);
     expect(partly(add(bare, "intake", { timeMs: 500 })[0])).toHaveLength(1); // the same Pivot up is for both
     expect(partly(add(p, "intake", { timeMs: 500, side: "front" })[0])).toEqual([]);
     [p] = add(p, "pivot", { side: "back", pos: "down" });
@@ -193,6 +193,33 @@ describe("one run", () => {
     expect(newer(late)).toEqual(['warning: "pickByHive1" may go by something newer than its look. "drive2" can run between "look1" and this branch. The robot goes by the last thing its camera saw, so it may take the other side. Put the look just before the branch']);
     let [beside] = add(plain, "drive", to([800, 2500]), null, null, { after: { mode: "withPrev" } });
     expect(newer(beside)).toEqual([]); // starts with the branch, which has chosen by then
+    [beside] = add(newProject("T"), "drive", to([800, 2500]));
+    [beside] = add(beside, "look", {}, null, null, { after: { mode: "withPrev" } });
+    [beside] = add(beside, "pickByHive");
+    expect(newer(beside)).toEqual([expect.stringMatching(/ Set "look1"'s Starts to After previous$/)]);
+  });
+  it("a Pivot up that something lowers again before it is done", () => {
+    type Make = [kind: "intake" | "flower" | "pivot", more: object, after?: "prev" | "withPrev" | "none"];
+    const make = (...list: Make[]) => say(problems(list.reduce((p, [kind, more, mode = "prev"]) => add(p, kind, more, null, null, { after: { mode } })[0], shootOnly()))).filter(t => t.includes("never finish"));
+    const up: Make = ["pivot", { side: "back", pos: "up" }], front: Make = ["pivot", { side: "front", pos: "up" }], suck = { side: "back", timeMs: 500 }, FLOWER = { flower: 2, flowerSideOnly: true };
+    const why = (what: string) => `error: "pivot1" may never finish. "${what}" can start while it is still rising. That stops it on the robot, and what waits for it waits until force park. Make "${what}" wait for "pivot1"`;
+    expect(make(up, ["intake", suck, "withPrev"])).toEqual([why("intake1")]);
+    expect(make(up, ["intake", { ...suck, side: "both" }, "none"])).toEqual([why("intake1")]);
+    expect(make(up, ["pivot", { side: "back", pos: "down" }, "withPrev"])).toEqual([why("pivot2")]);
+    expect(make(front, ["flower", { ...FLOWER, flowerSideOnly: false }, "withPrev"])).toEqual([why("flower1")]);
+    expect(make(up, ["intake", suck])).toEqual([]);
+    expect(make(up, ["intake", { ...suck, side: "front" }, "withPrev"])).toEqual([]);
+    expect(make(front, ["flower", FLOWER, "withPrev"])).toEqual([]);
+    expect(make(["intake", suck], ["pivot", up[1], "withPrev"])).toEqual([]); // the intake has lowered it by then
+    // A flower keeps moving the arm that a back Pivot up has to raise first.
+    expect(make(["flower", FLOWER], ["pivot", up[1], "withPrev"])).toEqual(['error: "pivot1" may never finish. "flower1" can move the arm down while this raises it. On the robot neither ends, and what waits for them waits until force park. Make one wait for the other']);
+    expect(make(["flower", FLOWER], up)).toEqual([]);
+  });
+  it("an intake that its drive stops is over before the Pivot up after that drive", () => {
+    let [p, drive] = add(newProject("T"), "drive", to([800, 2500]));
+    [p] = add(p, "intake", { stopAfter: drive }, null, null, { after: { mode: "withPrev" } });
+    [p] = add(p, "pivot", { side: "back", pos: "up" });
+    expect(titles(problems(p)).filter(t => t.includes("never finish"))).toEqual([]);
   });
   it("a look at the Cell on the other half", () => {
     const other = (p: Project) => say(problems(clear(p))).filter(t => t.includes("other half")), [near] = add(newProject("T"), "look");

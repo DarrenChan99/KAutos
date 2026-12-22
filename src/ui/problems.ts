@@ -1,9 +1,9 @@
 import { exportOpMode, exportSection } from "../export/java";
 import { cap, num } from "../export/fmt";
-import { looksAcross, movesAfterLook, overlaps, type Place } from "../export/aim";
-import { likelyMs, undecided, type Undecided } from "../export/values";
+import { looksAcross, movesAfterLook, overlaps, stuckRaises, type Place } from "../export/aim";
+import { undecided, type Undecided } from "../export/values";
 import { findCycles, resolveDeps } from "../model/deps";
-import { findStep, isBranch, walk } from "../model/project";
+import { addsLoop, findStep, isBranch, updateStep, walk } from "../model/project";
 import type { Project, Step } from "../model/types";
 import { isAssumed, picksWithoutLook, PLAN, sameCause, search, unreached, wasRight, type Cause, type Outcome } from "../sim/outcomes";
 import { looksBefore, shotWaitMs } from "../sim/build";
@@ -156,8 +156,10 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
     if (span?.timedOut !== undefined && !crossing.has(s.id)) add("timeout", s, span.timedOut, "hit its timeout", `It gave up at ${fmtS(span.timedOut)} before reaching its last point. ${s.kind === "flower" ? `Start it closer to Flower ${s.params.flower}` : "Raise its time limit or shorten its path"}`);
     const skip = skipped(sim, s);
     if (skip !== null && s.kind === "drive") add("skip", s, span!.start, "doesn't move", `Its path is ${Math.floor(skip)} mm and Close enough is ${num(s.params.finalRadiusMm)} mm, so it is over at once. Set Close enough below ${Math.floor(skip)} mm`);
-    if (s.kind === "drive" && s.params.timeoutMs !== undefined && span && span.end !== null && !span.cut && span.timedOut === undefined && s.params.timeoutMs < likelyMs(span.end - span.start)) {
-      add("limit", s, span.start, "may run out of time", `Its time limit is ${num(s.params.timeoutMs)} ms, but the robot may need up to ${likelyMs(span.end - span.start)} ms. Raise it, or clear it to let KAutos choose`);
+    // Settling at the end takes the robot about 600 ms, and each point 900 ms at most. A limit someone chose is only questioned under that.
+    const need = s.kind === "drive" && span && span.end !== null && !span.cut && span.timedOut === undefined ? Math.ceil((span.end - span.start + 600 + 900 * s.params.waypoints.length) / 100) * 100 : 0;
+    if (s.kind === "drive" && s.params.timeoutMs !== undefined && s.params.timeoutMs < need) {
+      add("limit", s, span!.start, "may run out of time", `Its time limit is ${num(s.params.timeoutMs)} ms, but the robot may need up to ${need} ms. Raise it, or clear it to let KAutos choose`);
     }
     if ((s.kind === "intake" || s.kind === "flower") && span && !span.disabled) {
       const shot = [...steps.values()].find(x => {
@@ -169,7 +171,7 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
     if (s.kind === "intake" && s.params.side !== "front" && span && !span.disabled && frameAt(sim, span.start).back.partly) {
       const since = sim.frames.findLastIndex(f => f.t <= span.start && !f.back.partly), told = lifts.has(since);
       lifts.add(since);
-      if (!told) add("partly", s, span.start, "may run partly raised", "After a flower the back intake may still be partly raised. A Pivot up step for it before this one fixes that");
+      if (!told) add("partly", s, span.start, "may run partly raised", "After a flower the back intake may still be partly raised. Add a Pivot up step for it, and let that finish before this one starts");
     }
     const blind = lookProblem(p, sim, cause, s);
     if (blind) add("blind", s, span!.start, blind.title, blind.detail, blind);
@@ -227,7 +229,16 @@ function setupProblems(p: Project, drawing?: string): Problem[] {
     add("half", s, "may look at a Cell on the other half", `The camera faces the Cell on the robot's own half, and the robot can be on Cell ${near}'s half here. Look at Cell ${near}, or drive to Cell ${cell}'s half first`);
   }
   for (const [a, b] of overlaps(p)) add("overlap", b, `can run at the same time as "${a.name}"`, "The robot can only follow one path at a time. Set Starts to After previous, or make one wait for the other");
-  for (const { pick, look, mover } of movesAfterLook(p)) add("newer", pick, "may go by something newer than its look", `"${mover.name}" can run between "${look.name}" and this branch. The robot goes by the last thing its camera saw, so it may take the other side. Put the look just before the branch`);
+  for (const { raise, by, fights } of stuckRaises(p)) {
+    add("stuck", raise, "may never finish", fights ? `"${by.name}" can move the arm down while this raises it. On the robot neither ends, and what waits for them waits until force park. Make one wait for the other`
+      : `"${by.name}" can start while it is still rising. That stops it on the robot, and what waits for it waits until force park. Make "${by.name}" wait for "${raise.name}"`, "error");
+  }
+  /** Would the look be late enough after the step before it? */
+  const helps = (look: Step, pick: Step) => {
+    const late: Step = { ...look, after: { mode: "prev" } };
+    return look.after.mode !== "prev" && !addsLoop(findStep(p, look.id)!.list, late) && !movesAfterLook(updateStep(p, look.id, () => late)).some(m => m.pick.id === pick.id);
+  };
+  for (const { pick, look, mover } of movesAfterLook(p)) add("newer", pick, "may go by something newer than its look", `"${mover.name}" can run between "${look.name}" and this branch. The robot goes by the last thing its camera saw, so it may take the other side. ${helps(look, pick) ? `Set "${look.name}"'s Starts to After previous` : "Put the look just before the branch"}`);
   return out;
 }
 

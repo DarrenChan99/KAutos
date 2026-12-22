@@ -42,7 +42,7 @@ function order(p: Project) {
   const isIn = (s: Step, list: Step[]) => hits.get(s)!.some(h => h.list === list);
   const isApart = (a: Step, b: Step) => hits.get(a)!.some(({ list, parent }) => parent && isBranch(parent) && isIn(b, parent.branches.a === list ? parent.branches.b : parent.branches.a));
   const movers = [...hits.keys()].filter(isMover).filter(m => !isDead(m));
-  return { hits, isDead, before, isIn, isApart, movers };
+  return { hits, waits, isDead, before, isIn, isApart, movers };
 }
 
 const isMover = (s: Step): s is Mover => s.kind === "flower" || s.kind === "drive" && s.params.waypoints.length > 0;
@@ -51,6 +51,27 @@ const isMover = (s: Step): s is Mover => s.kind === "flower" || s.kind === "driv
 export function overlaps(p: Project): [Mover, Mover][] {
   const { movers, before, isApart } = order(p);
   return movers.flatMap((b, i) => movers.slice(0, i).filter(a => !isApart(a, b) && !before(a).has(b) && !before(b).has(a)).map((a): [Mover, Mover] => [a, b]));
+}
+
+/**
+ * What can keep a Pivot up from ever ending on the robot, with the pivot. IntakeModuleRaise asks for the raise once, so a lower() of that side after it,
+ * which an intake, a flower or a Pivot down does once as it starts, leaves it waiting. And a back raise that finds the arm down keeps sending it up, while a
+ * running flower keeps sending it down (`fights`), so neither servo is ever done.
+ */
+export function stuckRaises(p: Project): { raise: Step; by: Step; fights: boolean }[] {
+  const { hits, waits, before, isApart, isDead } = order(p), all = [...hits.keys()], at = new Map(all.map((s, i) => [s, i]));
+  const lowers = (s: Step, side: "front" | "back") => s.kind === "intake" ? s.params.side === side || s.params.side === "both"
+    : s.kind === "flower" ? side === "back" || !s.params.flowerSideOnly : s.kind === "pivot" && s.params.side === side && s.params.pos === "down";
+  return all.flatMap(raise => {
+    if (raise.kind !== "pivot" || raise.params.pos !== "up" || isDead(raise)) return [];
+    const { side } = raise.params, first = before(raise);
+    /** Over when the raise starts. An intake is over with its stop step, even if it never ran. */
+    const isOver = (s: Step) => first.has(s) || s.kind === "intake" && [...first].some(x => x.id === s.params.stopAfter);
+    /** Started by then, in the same loop at the latest: the robot goes down the list, so there the order in it decides. */
+    const hasStarted = (s: Step) => at.get(s)! < at.get(raise)! && hits.get(s)!.flatMap(waits).every(w => isOver(w) && at.get(w)! < at.get(s)!);
+    return all.filter(s => lowers(s, side) && !isDead(s) && !isApart(s, raise) && !isOver(s) && !before(s).has(raise))
+      .map(by => ({ raise, by, fights: hasStarted(by) })).filter(({ by, fights }) => !fights || by.kind === "flower" && side === "back");
+  });
 }
 
 /** For each HIVE branch, the first drive or flower that could run after its look began and before the branch chooses. */

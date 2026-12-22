@@ -39,6 +39,12 @@ describe("DriveFollower", () => {
     expect(Math.hypot(pose.x, pose.y)).toBeLessThanOrEqual(OPTS.finalRadiusMm);
   });
 
+  it("a short last leg back is driven to its turn, though Close enough is longer than it", () => {
+    const { f, timedOut } = run({ x: 0, y: 0, theta: 0 }, [{ x: 1000, y: 0, deg: 0 }, { x: 800, y: 0, deg: 90 }], { finalRadiusMm: 500 });
+    expect(timedOut).toBe(false);
+    expect(Math.max(...f.trail.map(p => p.x))).toBeGreaterThanOrEqual(990);
+  });
+
   it("turns in place at the angular limit", () => {
     const { t } = run({ x: 0, y: 0, theta: 0 }, [{ x: 0, y: 0, deg: 180 }]);
     expect(t).toBeGreaterThanOrEqual(320);

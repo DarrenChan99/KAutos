@@ -134,7 +134,10 @@ function useSessionState(boot: Boot) {
   useEffect(() => {
     told.current = r => {
       if (r.ok) remember(KEYS.open, desk.auto.id);
-      if (r.ok && !kept.current) { kept.current = true; void navigator.storage?.persist?.().catch(() => {}); } // asks the browser not to clear them by itself
+      if (r.ok && !kept.current) { // asks the browser not to clear them by itself; Firefox would ask the user
+        kept.current = true;
+        if (!/Firefox\//.test(navigator.userAgent)) void navigator.storage?.persist?.().catch(() => {});
+      }
       setProject(desk.auto); // it has a new id when another tab changed the auto too
       setSave(r.ok ? "saved" : { error: r.reason, rename: r.rename });
       setLibraryVersion(v => v + 1);

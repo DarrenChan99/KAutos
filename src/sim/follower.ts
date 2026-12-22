@@ -85,8 +85,9 @@ export class DriveFollower {
       return { pose: { ...pose }, done: true, timedOut: false };
     }
     const rem = left + Math.hypot(pose.x - proj.x, pose.y - proj.y);
-    const tgt = this.at(Math.min(this.s + r.lookahead, this.turns.find(at => at > this.s + 1) ?? this.L));
-    this.v = Math.min(r.vMax, this.v + r.aMax * dt, Math.sqrt(2 * BRAKING * r.aMax * Math.max(rem - o.finalRadiusMm / 2, 0)));
+    const turn = this.turns.find(at => at > this.s + 1), tgt = this.at(Math.min(this.s + r.lookahead, turn ?? this.L));
+    const short = Math.min(o.finalRadiusMm / 2, turn === undefined ? Infinity : this.L - turn); // how far before the end it aims to stop, but never before a turn
+    this.v = Math.min(r.vMax, this.v + r.aMax * dt, Math.sqrt(2 * BRAKING * r.aMax * Math.max(rem - short, 0)));
 
     let x = pose.x, y = pose.y;
     const dx = tgt.x - x, dy = tgt.y - y, d = Math.hypot(dx, dy);
@@ -97,7 +98,7 @@ export class DriveFollower {
 
     // heading of the waypoint that ends the segment containing s
     let k = Math.min(1, this.degs.length - 1);
-    while (k < this.degs.length - 1 && this.s >= this.cum[k]!) k++;
+    while (k < this.degs.length - 1 && this.s + 1 >= this.cum[k]!) k++;
     const err = wrapDeg(this.degs[k]! - toDeg(pose.theta));
     const step = Math.min(Math.abs(toRad(err)), r.omegaMax * dt);
     const theta = pose.theta + Math.sign(err) * step;
