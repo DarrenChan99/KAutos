@@ -204,8 +204,8 @@ describe("one run", () => {
     const up = (after: Make[2] = "prev", side = "back"): Make => ["pivot", { side, pos: "up" }, after], suck = (side = "back", after: Make[2] = "prev"): Make => ["intake", { side, timeMs: 500 }, after];
     const flower = (after: Make[2] = "prev", flowerSideOnly = true): Make => ["flower", { flower: 2, flowerSideOnly }, after], arm = (pos: string, after: Make[2] = "prev", more = {}): Make => ["arm", { pos, ...more }, after];
     const drive = (after: Make[2] = "prev", y = 2000): Make => ["drive", to([800, y]), after], wait = (ms: number): Make => ["wait", { ms }, "withPrev"];
-    const lowered = (by: string) => [`error: "pivot1" may never finish. "${by}" can start while it is still rising. That stops it on the robot, and what waits for it waits until force park. Make "${by}" wait for "pivot1"`];
-    const fought = (by: string) => [`error: "pivot1" may never finish. "${by}" can move the arm down while this raises it. On the robot neither ends, and what waits for them waits until force park. Make one wait for the other`];
+    const lowered = (by: string) => [`error: "pivot1" may never finish. "${by}" can start while it is still rising. That stops it on the robot, and what waits for it may wait until force park. Make "${by}" wait for "pivot1"`];
+    const fought = (by: string) => [`error: "pivot1" may never finish. "${by}" can move the arm down while this raises it. On the robot neither ends, and what waits for them may wait until force park. Make one wait for the other`];
 
     it.each<[string, Make[]]>([
       ["a back intake seconds after it", [["shoot"], flower(), up(), drive("withPrev"), ["shoot"], drive("prev", 2600), suck("back", "withPrev")]],
@@ -223,13 +223,37 @@ describe("one run", () => {
       ["the arm, for a front Pivot up", [suck("both"), arm("DOWN"), up("withPrev", "front")]],
       ["the arm listed after it: it saw the arm up, so it leaves it alone", [suck(), up(), arm("DOWN", "withPrev")]],
       ["the arm down before it", [suck(), arm("DOWN"), up()]],
+      ["the arm sent down when it is down", [suck(), arm("DOWN"), arm("DOWN"), up("withPrev")]],
+      ["both intakes after a front and a back Pivot up", [up("prev", "front"), up("withPrev"), suck("both")]],
       ["the arm down seconds before it", [suck(), arm("DOWN"), wait(3000), up()]],
+      ["a flower for both sides after a drive beside it", [up("prev", "front"), drive("withPrev"), flower("prev", false)]],
+      ["both intakes after a drive beside it", [up("prev", "front"), drive("withPrev"), suck("both")]],
+      ["a flower after a drive beside it", [drive(), suck(), up(), drive("withPrev", 2600), flower()]],
+      ["an intake after a drive and a look", [flower(), up(), drive("withPrev"), ["look"], drive("prev", 2600), suck("back", "withPrev")]],
+      ["an intake after a drive, with the arm down before it", [suck(), arm("DOWN"), up(), drive("withPrev"), suck()]],
     ])("not with %s", (_, list) => expect(make(...list)).toEqual([]));
+
+    it("not with an intake after a drive beside it, however short the drive is", () => {
+      const starts = [1, 2].flatMap(n => [2, 3, 4, 5, 6, 8, 10, 12, 14].map(d => {
+        let p = shootOnly(), drove = "", rose = "";
+        [p, drove] = add(p, "flower", { flower: n });
+        const sim = simulate(p), { x, y, deg } = sim.frames.find(f => f.t === sim.spans.get(drove)!.end)!;
+        const at = Math.round(y + d * 100);
+        [p, rose] = add(p, "pivot", { side: "back", pos: "up" });
+        [p, drove] = add(p, "drive", to([Math.round(x), at, deg]), null, null, { after: { mode: "withPrev" } });
+        [p] = add(p, "drive", to([Math.round(x), at + 400, deg]));
+        [p] = add(p, "intake", { timeMs: 500 }, null, null, { after: { mode: "withPrev" } });
+        const { spans } = simulate(p), ms = spans.get(drove)!.end! - spans.get(rose)!.start;
+        return { ms, says: titles(problems(p)).filter(t => t.includes("never finish")) };
+      })).filter(x => x.ms > 500 && x.ms <= 1500);
+      expect(starts.length).toBeGreaterThanOrEqual(8);
+      expect(starts.filter(x => x.says.length)).toEqual([]);
+    });
 
     it.each<[string, Make[], string[]]>([
       ["an intake beside it", [up(), suck("back", "withPrev")], lowered("intake1")],
       ["both intakes beside it", [up("prev", "front"), suck("both", "withPrev")], lowered("intake1")],
-      ["an intake soon after it, as the robot may be slower", [up(), wait(1000), suck()], lowered("intake1")],
+      ["an intake 400 ms after it starts", [up(), wait(400), suck()], lowered("intake1")],
       ["a Pivot down beside it", [up(), ["pivot", { side: "back", pos: "down" }, "withPrev"]], lowered("pivot2")],
       ["a flower for both sides beside it", [up("prev", "front"), flower("withPrev", false)], lowered("flower1")],
       ["a flower that is moving the arm", [flower(), wait(1100), up()], fought("flower1")],
@@ -237,6 +261,23 @@ describe("one run", () => {
       ["the arm going to Hover", [suck(), arm("HOVER"), up("withPrev")], fought("arm1")],
       ["the arm, down already and sent down again", [suck(), arm("DOWN"), up(), arm("HOVER", "withPrev")], fought("arm2")],
     ])("with %s", (_, list, says) => expect(make(...list)).toEqual(says));
+
+    it("with an intake after a branch whose other side has a pivot", () => {
+      let [p] = add(newProject("T"), "pivot", { side: "back", pos: "up" }), pick = "";
+      [p] = add(p, "wait", { ms: 200 }, null, null, { after: { mode: "withPrev" } });
+      [p, pick] = add(p, "pickBySide");
+      const taken = simulate(p).chosen.get(pick);
+      [p] = add(p, "pivot", { side: "front", pos: "up" }, pick, taken === "a" ? "b" : "a");
+      [p] = add(p, "intake", { timeMs: 500 });
+      expect(say(problems(p)).filter(t => t.includes("never finish"))).toEqual(lowered("intake1"));
+    });
+    it.each([[400, 1100], [1100, 400]])("with an intake that doesn't wait for it, when either could be first: %i and %i ms", (rise, lower) => {
+      let [p, a] = add(newProject("T"), "wait", { ms: rise }), b = "";
+      [p, b] = add(p, "wait", { ms: lower }, null, null, { after: { mode: "none" } });
+      [p] = add(p, "pivot", { side: "back", pos: "up" }, null, null, { after: { mode: "custom", ids: [a] } });
+      [p] = add(p, "intake", { timeMs: 500 }, null, null, { after: { mode: "custom", ids: [b] } });
+      expect(say(problems(p)).filter(t => t.includes("never finish"))).toEqual(lowered("intake1"));
+    });
   });
   it("an intake that its drive stops is over before the Pivot up after that drive", () => {
     let [p, drive] = add(newProject("T"), "drive", to([800, 2500]));

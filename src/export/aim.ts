@@ -2,7 +2,7 @@ import type { Vec } from "../field/geom";
 import { findCycles, reach, resolveDeps } from "../model/deps";
 import { isBranch, walk, type Hit } from "../model/project";
 import type { Branching, Project, Step } from "../model/types";
-import { FLOWER_ARM_DELAY_MS, FLOWER_ARM_MOVES, flowerPoses, looksBefore } from "../sim/build";
+import { FLOWER_ARM_DELAY_MS, flowerPoses, looksBefore } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import { other } from "../sim/world";
 
@@ -34,6 +34,7 @@ function order(p: Project) {
       for (const w of waits(hit)) for (const x of over(w)) out.add(x);
       if (stop) for (const x of out) if (!over(stop).has(x)) out.delete(x); // it ends by its time or by its stop
     } else for (const x of over(stop)) out.add(x);
+    out.add(s);
     known.set(s, out);
     return out;
   };
@@ -54,13 +55,20 @@ export function overlaps(p: Project): [Mover, Mover][] {
   return movers.flatMap((b, i) => movers.slice(0, i).filter(a => !isApart(a, b) && !before(a).has(b) && !before(b).has(a)).map((a): [Mover, Mover] => [a, b]));
 }
 
-/** How far apart two steps can drift between the sim and the robot. A raise itself takes about 400 ms. */
+/** How long a raise takes on the robot from its start, with some to spare: IntakeModuleRaise waits 400 ms, and the arm and the pivot move within that. The sim takes longer when the arm is down. */
+const RAISE_MS = 500;
+/** How far two steps that don't wait for each other can drift between the sim and the robot. */
 const DRIFT_MS = 1000;
 
-/** When a step sends the flower arm down, from its start: `after` it, for `ms`. */
-function armDown(s: Step, { servoMs }: Project["robot"]): { after: number; ms: number } | null {
-  if (s.kind === "flower") return { after: FLOWER_ARM_DELAY_MS, ms: FLOWER_ARM_MOVES * servoMs };
-  return s.kind === "arm" && s.params.pos !== "UP" ? { after: s.params.waitBeforeMs ?? 0, ms: servoMs } : null;
+/** How long the arm takes between up and down on the robot, by KServo's speed: 199 ms. */
+const ARM_MS = 200;
+
+/** When a step sends the flower arm down, from its start: `after` it, for `ms`. `armAt`: where the arm is by then. */
+function armDown(s: Step, armAt: (after: number) => string | undefined): { after: number; ms: number } | null {
+  if (s.kind === "flower") return { after: FLOWER_ARM_DELAY_MS, ms: ARM_MS + 100 }; // then to HOVER and back, which are tiny moves of about 30 ms
+  if (s.kind !== "arm" || s.params.pos === "UP") return null;
+  const after = s.params.waitBeforeMs ?? 0, was = armAt(after);
+  return { after, ms: was === s.params.pos ? 0 : was === "UP" ? ARM_MS : 40 };
 }
 
 interface Ran { step: Step; start: number; end: number }
@@ -75,27 +83,42 @@ export function stuckRaises(p: Project, sim: SimResult): Stuck[] {
   const ran = all.flatMap((step): Ran[] => { const span = sim.spans.get(step.id); return span && span.start >= 0 ? [{ step, start: span.start, end: span.end ?? Infinity }] : []; });
   const lowers = (s: Step, side: "front" | "back") => s.kind === "intake" ? s.params.side === side || s.params.side === "both"
     : s.kind === "flower" ? side === "back" || !s.params.flowerSideOnly : s.kind === "pivot" && s.params.side === side && s.params.pos === "down";
-  /** Is `s` surely over when `then` starts? An intake is over with its stop step, even if it never ran. */
-  const isOver = (s: Step, then: Step) => { const old = before(then); return old.has(s) || s.kind === "intake" && [...old].some(x => x.id === s.params.stopAfter); };
-  /** Has `a` surely started when `b` does, in the same loop at the latest? The robot goes down the list, so there the order in it decides. */
-  const isFirst = (a: Ran, b: Ran) => a.start <= b.start && at.get(a.step)! < at.get(b.step)! && hits.get(a.step)!.flatMap(waits).every(w => isOver(w, b.step) && at.get(w)! < at.get(a.step)!);
+  /** An intake is over with its stop step, even if it never ran. */
+  const isStopped = (s: Step, old: Set<Step>) => s.kind === "intake" && [...old].some(x => x.id === s.params.stopAfter);
+  /** Has `a` surely started when `b` does, in the same loop at the latest? */
+  const follows = (b: Step, a: Step) => { const old = before(b); return hits.get(a)!.flatMap(waits).every(w => old.has(w) || isStopped(w, old)); };
+  /**
+   * How long after `a` starts `b` does at least, however the two drift, or -Infinity. What `b` waits for only gets slower on the robot,
+   * so the time since one of those that starts with or after `a` is sure.
+   */
+  const gap = (a: Ran, b: Ran) => {
+    const old = before(b.step);
+    return Math.max(...ran.filter(x => (x === b || old.has(x.step)) && x.start >= a.start && follows(x.step, a.step)).map(x => b.start - x.start));
+  };
 
   return ran.flatMap(up => {
     const { step: raise, start: from, end: to } = up;
     if (raise.kind !== "pivot" || raise.params.pos !== "up") return [];
-    const { side } = raise.params, during = sim.frames.filter(f => f.t >= from && f.t < to), armUp = during[0]?.arm === "UP";
+    const { side, pos } = raise.params, during = sim.frames.filter(f => f.t >= from && f.t < to), armUp = during[0]?.arm === "UP";
     // A side that was never lowered doesn't wait for the arm. The sim shows a Pivot down only once it is done.
-    const isDown = side === "back" && (during.some(f => f.back.down) || ran.some(x => x.step.kind === "pivot" && lowers(x.step, side) && x.start <= from && x.end > from));
+    const isRaised = armUp && ran.some(x => x.step.kind === "pivot" && x.step.params.side === side && x.step.params.pos === pos && x.start <= from && x.end > from && at.get(x.step)! < at.get(raise)!); // by one listed before it
+    const isDown = side === "back" && !isRaised && (during.some(f => f.back.down) || ran.some(x => x.step.kind === "pivot" && lowers(x.step, side) && x.start <= from && x.end > from));
     return ran.flatMap((other): Stuck[] => {
-      const { step: by, start } = other, lower = lowers(by, side) && start >= from && start <= to + DRIFT_MS, arm = isDown && armDown(by, p.robot);
-      if (!lower && !arm || isOver(by, raise) || before(by).has(raise)) return [];
-      const together = start === from && (isFirst(other, up) || isFirst(up, other));
-      if (lower && !(start === from && isFirst(other, up))) return [{ raise, by, fights: false }];
+      const { step: by, start } = other, lower = lowers(by, side), old = before(raise), then = before(by);
+      const arm = isDown && armDown(by, ms => sim.frames.find(f => f.t >= start + ms)?.arm);
+      if (!lower && !arm || old.has(by) || isStopped(by, old) || then.has(raise)) return [];
+      // Every pivot step takes the same time, so with one over that started after the raise, the raise is over too.
+      if (ran.some(({ step: x, start: t }) => x.kind === "pivot" && then.has(x) && t >= from && at.get(x)! > at.get(raise)! && follows(x, raise))) return [];
+      // How long after the raise it starts on the robot: `soonest` to `latest`.
+      const at0 = start - from, after = gap(up, other), ahead = gap(other, up);
+      const soonest = -ahead === at0 ? at0 : Math.max(after, at0 - DRIFT_MS), latest = after === at0 ? at0 : Math.min(-ahead, at0 + DRIFT_MS);
+      /** In the same loop the robot goes down the list. */
+      const isListedFirst = at.get(by)! < at.get(raise)!;
+      if (lower && soonest < RAISE_MS && (latest > 0 || latest === 0 && at0 === 0 && !isListedFirst)) return [{ raise, by, fights: false }];
       if (!arm) return [];
-      const drift = together ? 0 : DRIFT_MS, moves = start + arm.after;
-      if (moves > to + drift || moves + arm.ms + drift < from) return [];
-      // A raise that finds the arm up leaves it alone, whatever moves it later.
-      return armUp && (isFirst(up, other) || together && arm.after > 0) ? [] : [{ raise, by, fights: true }];
+      // A raise looks at the arm once. If that is up, it leaves it alone, whatever moves it later. If not, it sends it up until it is there.
+      const first = soonest + arm.after, last = latest + arm.after + arm.ms, until = armUp ? 0 : ARM_MS;
+      return first > until || first === until && !isListedFirst || last < 0 || last === 0 && isListedFirst ? [] : [{ raise, by, fights: true }];
     });
   });
 }

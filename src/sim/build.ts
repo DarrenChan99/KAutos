@@ -92,8 +92,6 @@ export const shotWaitMs = ({ params }: Extract<Step, { kind: "shoot" }>, robot: 
 
 /** How long after a flower starts the robot lowers the arm: the wait of flowerLowering in FullFlowerAction. */
 export const FLOWER_ARM_DELAY_MS = 1000;
-/** Then it goes DOWN, to HOVER and DOWN again, one servo move each. */
-export const FLOWER_ARM_MOVES = 3;
 
 const intakePose = (s: Flower): Pose => s.params.intakePose ?? DEFAULT_INTAKE_POSE[s.params.flower];
 
@@ -158,7 +156,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
       if (armT0 < 0) armT0 = ctx.t + FLOWER_ARM_DELAY_MS;
       const e = ctx.t - armT0;
       if (e >= 0) world.mech.arm = e >= robot.servoMs && e < 2 * robot.servoMs ? "HOVER" : "DOWN";
-      if (e >= 0 && e < FLOWER_ARM_MOVES * robot.servoMs) world.mech.back.partly = true; // FlowerMoveAction lifts the back pivot with each move, past IntakeModule
+      if (e >= 0 && e < 3 * robot.servoMs) world.mech.back.partly = true; // FlowerMoveAction lifts the back pivot with each move, past IntakeModule
       return phase(ctx, t0);
     };
     const pushDrive = drive(s.id, back, { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 1000, straight: true }, false, stall);
@@ -169,7 +167,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
       pushDrive,
       wait(s.params.intakeTimeMs),
       ctx => { world.takeFlower(ctx.t, s.id, n); sides.forEach(x => { world.mech[x].running = false; }); return true; },
-      ctx => ctx.t - armT0 >= FLOWER_ARM_MOVES * robot.servoMs, // the step isn't over until the arm is
+      ctx => ctx.t - armT0 >= 3 * robot.servoMs, // the step isn't over until the arm is
     ];
     return phases.map(withArm);
   }

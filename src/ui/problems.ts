@@ -190,8 +190,8 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
   }
 
   if ([...steps.values()].some(s => s.kind === "pivot" && s.params.pos === "up")) for (const { raise, by, fights } of stuckRaises(p, sim)) {
-    add("stuck", raise, sim.spans.get(raise.id)!.start, "may never finish", fights ? `"${by.name}" can move the arm down while this raises it. On the robot neither ends, and what waits for them waits until force park. Make one wait for the other`
-      : `"${by.name}" can start while it is still rising. That stops it on the robot, and what waits for it waits until force park. Make "${by.name}" wait for "${raise.name}"`, { severity: "error" });
+    add("stuck", raise, sim.spans.get(raise.id)!.start, "may never finish", fights ? `"${by.name}" can move the arm down while this raises it. On the robot neither ends, and what waits for them may wait until force park. Make one wait for the other`
+      : `"${by.name}" can start while it is still rising. That stops it on the robot, and what waits for it may wait until force park. Make "${by.name}" wait for "${raise.name}"`, { severity: "error" });
   }
 
   let since = -1, dry = false; // when the robot last had balls, and whether a shot without any has been said since
