@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { insertStep, newStep, updateStep } from "../model/project";
+import { insertStep, newStepAt, updateStep } from "../model/project";
 import { trips } from "../model/trips";
 import type { Step, StepKind } from "../model/types";
 import { AddStepMenu } from "./AddStepMenu";
@@ -7,7 +7,7 @@ import { endT } from "./blocks";
 import { tripColor } from "./fieldGeom";
 import { Icon, type IconName } from "./Icon";
 import { depLabel, plural, sideCondition, sideName, stepSummary } from "./labels";
-import { buildRows, moveTo, pathKeys, sectionKey, stepBefore, stepList, type Row, type Spot } from "./tree";
+import { buildRows, fold, landingTrip, moveTo, openKeys, sectionKey, stepBefore, stepList, type Row, type Spot, unfold } from "./tree";
 import { Button, Key } from "./ui";
 import { useSession } from "./useSession";
 
@@ -21,21 +21,19 @@ const gapId = (at: Spot, inner = false) => JSON.stringify([at.owner, at.branch, 
 const spotOf = (gap: string): Spot => { const [owner, branch, index] = JSON.parse(gap); return { owner, branch, index }; };
 
 export function StepTree() {
-  const { project, sim, sel, select, setT, setTool, apply, adding, setAdding, addTarget, addAt } = useSession();
+  const { project, sim, sel, select, setT, showStart, setTool, apply, adding, setAdding, addTarget, addAt } = useSession();
   const tm = useMemo(() => trips(project), [project]);
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
   const list = useRef<HTMLDivElement>(null), addButton = useRef<HTMLButtonElement>(null);
 
-  // ---- open groups, remembered by a step inside: trip keys shift as steps come and go
-  const [opened, setOpened] = useState<string[]>(selId === null ? [] : [selId]);
-  const reveal = (id: string) => setOpened(was => was.includes(id) ? was : [...was, id]);
+  // ---- open groups
+  const [opened, setOpened] = useState(() => selId === null ? [] : unfold(project, tm, [], selId));
   const [shownSel, setShownSel] = useState(sel);
   if (sel !== shownSel) {
     setShownSel(sel);
-    if (selId !== null) reveal(selId);
+    if (selId !== null) setOpened(unfold(project, tm, opened, selId));
   }
-  const open = useMemo(() => new Set(opened.flatMap(id => [...pathKeys(project, tm, id)])), [project, tm, opened]);
-  const close = (key: string) => setOpened(was => was.filter(id => !pathKeys(project, tm, id).has(key)));
+  const open = useMemo(() => openKeys(project, tm, opened), [project, tm, opened]);
   const rows = useMemo(() => buildRows(project, sim, tm, open), [project, sim, tm, open]);
 
   // ---- focus: one row is in the tab order, with the gaps on either side of it; ↑ and ↓ move between rows
@@ -92,9 +90,10 @@ export function StepTree() {
   };
 
   const choose = (kind: StepKind) => {
-    const s = newStep(project, kind), at = addAt!;
+    const s = newStepAt(project, addAt!.owner, addAt!.branch, addAt!.index, kind), at = addAt!;
     apply(p => insertStep(p, at.owner, at.branch, at.index, s));
     select({ kind: "step", id: s.id });
+    showStart(s.id);
     if (kind === "drive") setTool("draw");
     focused.current = true; // the menu's input had it
     setAdding(null);
@@ -116,7 +115,7 @@ export function StepTree() {
       if (start !== null) setT(start);
     };
     const toggleSection = (step: Step, isOpen: boolean) => {
-      if (isOpen) close(sectionKey(step.id));
+      if (isOpen) setOpened(was => fold(was, [sectionKey(step.id)]));
       if (isOpen !== !!step.collapsed) apply(p => updateStep(p, step.id, s => ({ ...s, collapsed: isOpen })));
     };
 
@@ -145,7 +144,7 @@ export function StepTree() {
         return (
           <Fragment key={row.stepIds[0]}>
             <div className={isOpen ? "group" : undefined} style={{ "--c": tripColor(project, row.trip) } as CSSProperties}>
-              <Item id={`trip:${row.stepIds[0]}`} className="trip" expanded={isOpen} title={`Trip ${row.trip} · ${row.label}`} onPress={() => isOpen ? close(row.key) : reveal(row.stepIds[0]!)}>
+              <Item id={`trip:${row.stepIds[0]}`} className="trip" expanded={isOpen} title={`Trip ${row.trip} · ${row.label}`} onPress={() => setOpened(was => isOpen ? fold(was, row.stepIds) : [...was, ...row.stepIds])}>
                 <span className="chev"><Icon name="right" /></span><span className="swatch" />
                 <span className="lbl"><b>Trip {row.trip}</b><span className="sec">{row.label}</span></span><span className="num">{secs(row.start)}</span>
               </Item>
@@ -182,10 +181,10 @@ export function StepTree() {
   }, [rows, open, project, tm, selId, onGap, drag]);
 
   const { x, y, deg } = project.start;
-  const last = stepBefore(project, addTarget), lastTrip = last && tm.get(last.id);
+  const last = stepBefore(project, addTarget), trip = useMemo(() => landingTrip(project, addTarget), [project, addTarget]);
   const branch = rows.find(r => r.type === "branch" && r.step.id === selId);
   const hint = branch?.type === "branch" ? `Adds to the end of the ${sideName(branch.step, branch.side)} side`
-    : last ? `Adds after "${last.name}"${lastTrip ? ` in trip ${lastTrip}` : ""}` : "Adds the first step";
+    : last ? `Adds after "${last.name}"${trip ? ` in trip ${trip}` : ""}` : "Adds the first step";
 
   return (
     <aside className="left">

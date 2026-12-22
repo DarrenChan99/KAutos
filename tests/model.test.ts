@@ -1,7 +1,8 @@
-import { newProject, newStep, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
+import { INTAKE_MS, newProject, newStep, newStepAt, updateStep, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
 import { resolveDeps, findCycles } from "../src/model/deps";
 import { History } from "../src/model/history";
-import type { Step } from "../src/model/types";
+import type { Project, Step, StepKind } from "../src/model/types";
+import { simulate } from "../src/sim/simulate";
 
 const wait = (id: string, after: Step["after"]): Step => ({ id, name: id, kind: "wait", after, params: { ms: 1 } });
 
@@ -120,6 +121,39 @@ test("moveStep across lists drops cross-list references", () => {
   // same-list move keeps everything
   const s = moveStep(p, "m", null, null, 0);
   expect((findStep(s, "m")!.step as any).after).toEqual({ mode: "custom", ids: ["a", "b"] });
+});
+
+describe("intakes always end", () => {
+  type Intake = Extract<Step, { kind: "intake" }>;
+  const add = (p: Project, kind: StepKind, index = p.steps.length) => insertStep(p, null, null, index, newStepAt(p, null, null, index, kind));
+  const intakeOf = (p: Project) => p.steps.find((s): s is Intake => s.kind === "intake")!;
+  const span = (p: Project, kind: StepKind) => simulate(p).spans.get(p.steps.find(s => s.kind === kind)!.id)!;
+  const driven = (): Project => {
+    const p = add(add(add(newProject(), "drive"), "intake"), "shoot");
+    return updateStep(p, p.steps[0]!.id, s => s.kind === "drive" ? { ...s, params: { ...s.params, waypoints: [{ x: 700, y: 2600, deg: 0 }] } } : s);
+  };
+
+  test("beside the drive before it", () => {
+    const p = driven(), drive = span(p, "drive");
+    expect(drive.end).toBeGreaterThan(0);
+    expect(span(p, "intake")).toMatchObject({ start: drive.start, end: drive.end });
+    expect(span(p, "shoot").start).toBeGreaterThanOrEqual(drive.end!);
+    expect(simulate(p).mainDoneT).not.toBeNull();
+  });
+  test("after a fixed time anywhere else, or once its drive is deleted or left behind", () => {
+    const start = driven(), drive = start.steps[0]!.id;
+    let moved = add(start, "section");
+    moved = moveStep(moved, drive, moved.steps.at(-1)!.id, null, 0);
+    for (const p of [add(add(newProject(), "intake"), "shoot"), removeStep(start, drive), moved]) {
+      expect(intakeOf(p).params).toMatchObject({ timeMs: INTAKE_MS });
+      expect(simulate(p).mainDoneT).not.toBeNull();
+    }
+  });
+  test("when reordering would make the drive wait for the intake", () => {
+    const start = driven(), p = moveStep(start, start.steps[1]!.id, null, null, 0);
+    expect(p.steps.map(s => s.kind)).toEqual(["intake", "drive", "shoot"]);
+    expect(simulate(p).mainDoneT).not.toBeNull();
+  });
 });
 
 test("validateStepName rejects names that clash with generated Java names", () => {

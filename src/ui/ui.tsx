@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type MouseEventHandler, type ReactNode, type RefObject } from "react";
 import { Icon } from "./Icon";
 
 export function Button({ className = "", ...rest }: ComponentProps<"button">) {
@@ -25,7 +25,7 @@ export function Disclosure({ label, children }: { label: string; children: React
  * Mount it to open it. Closes on Esc and on a press outside; pass the trigger as `anchor` so pressing it can toggle.
  * `data-overlay` tells the global key handler that this owns the keys.
  */
-export function Popover({ onClose, anchor, className = "", style, children }: { onClose: () => void; anchor?: RefObject<HTMLElement | null>; className?: string; style?: CSSProperties; children: ReactNode }) {
+export function Popover({ onClose, anchor, className = "", style, onMouseDown, children }: { onClose: () => void; anchor?: RefObject<HTMLElement | null>; className?: string; style?: CSSProperties; onMouseDown?: MouseEventHandler; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [opener] = useState(() => document.activeElement); // read before a child takes focus
   useEffect(() => {
@@ -43,7 +43,7 @@ export function Popover({ onClose, anchor, className = "", style, children }: { 
     document.addEventListener("keydown", onKey);
     return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
   }, [onClose, anchor, opener]);
-  return <div ref={ref} className={`pop ${className}`} style={style} data-overlay>{children}</div>;
+  return <div ref={ref} className={`pop ${className}`} style={style} onMouseDown={onMouseDown} data-overlay>{children}</div>;
 }
 
 export interface ToastMsg { text: string; onUndo?: () => void }

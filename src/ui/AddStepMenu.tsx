@@ -1,9 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
-import { trips } from "../model/trips";
 import type { StepKind } from "../model/types";
 import { tripColor } from "./fieldGeom";
 import { Icon, type IconName } from "./Icon";
-import { stepBefore, type Spot } from "./tree";
+import { landingTrip, stepBefore, type Spot } from "./tree";
 import { Key, Popover } from "./ui";
 import { useSession } from "./useSession";
 
@@ -28,11 +27,10 @@ export function AddStepMenu({ spot, button, onChoose, onClose }: { spot: Spot; b
   const [on, setOn] = useState(0);
   const [place, setPlace] = useState<CSSProperties>({ top: 0 });
   const input = useRef<HTMLInputElement>(null), items = useRef<HTMLDivElement>(null);
-  const tm = useMemo(() => trips(project), [project]);
 
   const words = query.trim().toLowerCase();
   const found = ITEMS.filter(m => m.label.toLowerCase().includes(words));
-  const prev = stepBefore(project, spot), trip = prev && tm.get(prev.id);
+  const prev = stepBefore(project, spot), trip = useMemo(() => landingTrip(project, spot), [project, spot]);
 
   useLayoutEffect(() => {
     const gap = document.querySelector(".gap.on") ?? button.current!; // a closed group hides its gaps
@@ -61,7 +59,8 @@ export function AddStepMenu({ spot, button, onChoose, onClose }: { spot: Spot; b
   };
 
   return (
-    <Popover onClose={onClose} anchor={button} className="add" style={{ position: "fixed", left: 16, width: WIDTH, ...place }}>
+    <Popover onClose={onClose} anchor={button} className="add" style={{ position: "fixed", left: 16, width: WIDTH, ...place }}
+      onMouseDown={e => { if (e.target !== input.current) e.preventDefault(); /* the keys work only while the input has focus */ }}>
       <div className="ctx">
         <span className="where">{prev ? <>Insert after <b>{prev.name}</b></> : <>Insert as the <b>first step</b></>}</span>
         {trip && <span className="swatch" style={{ background: tripColor(project, trip) }} />}
@@ -76,7 +75,7 @@ export function AddStepMenu({ spot, button, onChoose, onClose }: { spot: Spot; b
       <div ref={items} className="items" id="add-items" role="listbox" aria-label="Steps">
         {found.map((m, i) => (
           <div key={m.kind} id={`add-${m.kind}`} role="option" aria-selected={i === on} className={i === on ? "mi on" : "mi"}
-            onPointerMove={() => setOn(i)} onPointerDown={e => e.preventDefault()} onClick={() => onChoose(m.kind)}>
+            onPointerMove={() => setOn(i)} onClick={() => onChoose(m.kind)}>
             <Icon name={m.icon} /><span className="lbl">{m.label}</span>{query === "" && <Key>{m.key}</Key>}
           </div>
         ))}

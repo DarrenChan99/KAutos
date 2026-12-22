@@ -1,9 +1,9 @@
-import { findStep, insertStep, newProject, newStep, updateStep } from "../src/model/project";
+import { findStep, insertStep, newProject, newStep, removeStep, updateStep } from "../src/model/project";
 import { trips } from "../src/model/trips";
 import type { Project, Step, StepKind } from "../src/model/types";
 import { simulate } from "../src/sim/simulate";
 import { depLabel, stepSummary } from "../src/ui/labels";
-import { buildRows, insertTarget, insertTime, moveTo, pathKeys, type Row } from "../src/ui/tree";
+import { buildRows, fold, insertTarget, insertTime, landingTrip, moveTo, openKeys, unfold, type Row } from "../src/ui/tree";
 import { branchAfterTip, flowerTrip, nested, tipOnce } from "./fixtures/projects";
 
 const P = newProject("T");
@@ -63,7 +63,7 @@ describe("buildRows", () => {
     const start = nested(), id = named(start, "trip").id;
     const p = updateStep(start, id, s => ({ ...s, collapsed: true }));
     expect(outline(rowsOf(p, new Set()))).not.toContain("1 tripWait");
-    expect(outline(rowsOf(p, pathKeys(p, trips(p), named(p, "tripWait").id)))).toContain("1 tripWait");
+    expect(outline(rowsOf(p, openKeys(p, trips(p), unfold(p, trips(p), [], named(p, "tripWait").id))))).toContain("1 tripWait");
   });
   it("a branch shows one side", () => {
     const p = branchAfterTip(), id = named(p, "pickByHive1").id;
@@ -78,11 +78,41 @@ describe("buildRows", () => {
   });
 });
 
-it("pathKeys opens every group on the way to a step", () => {
-  const p = project(make("shoot"), make("section", s => { s.children = [make("drive"), make("shoot", s => { s.id = "deep"; })]; }));
-  const keys = pathKeys(p, trips(p), "deep");
-  expect(rowsOf(p, keys).some(r => r.type === "step" && r.step.id === "deep")).toBe(true);
-  expect(keys).not.toContain("null:null:0");
+describe("open groups", () => {
+  const shown = (p: Project, opened: string[]) => rowsOf(p, openKeys(p, trips(p), opened)).flatMap(r => r.type === "step" ? [r.step.id] : []);
+  const deep = project(make("shoot"), make("section", s => { s.id = "sec"; s.children = [make("drive"), make("shoot", s => { s.id = "deep"; })]; }));
+  const inner = (p: Project, opened: string[]) => rowsOf(p, openKeys(p, trips(p), opened)).find(r => r.type === "trip" && r.owner === "sec")!;
+
+  it("showing a step opens every group on the way to it, and no other", () => {
+    expect(shown(deep, unfold(deep, trips(deep), [], "deep"))).toEqual(["sec", ...(deep.steps[1] as any).children.map((s: Step) => s.id)]);
+  });
+  // Trip 1 is a shot; trip 2 is a drive, a wait and a shot.
+  const two = project(make("shoot"), make("drive"), make("wait"), make("shoot")), [shot, ...trip] = two.steps.map(s => s.id) as [string, ...string[]];
+  const opened = unfold(two, trips(two), [], trip[0]!);
+
+  it("a trip stays open when any one of its steps is deleted, and when that is undone", () => {
+    for (const id of trip.slice(0, 2)) expect(shown(removeStep(two, id), opened)).toEqual(trip.filter(x => x !== id));
+    expect(shown(two, opened)).toEqual(trip);
+  });
+  it("folding an inner trip leaves the outer one open", () => {
+    const opened = unfold(deep, trips(deep), [], "deep"), row = inner(deep, opened);
+    expect(shown(deep, fold(opened, row.type === "trip" ? row.stepIds : []))).toEqual(["sec"]);
+  });
+  it("moving the first step out of an open trip leaves that trip open", () => {
+    const q = moveTo(two, trip[0]!, { owner: null, branch: null, index: 0 });
+    expect(shown(q, opened)).toEqual([trip[0], shot, trip[1], trip[2]]);
+  });
+  it("a step that joins a folded trip stays in sight", () => {
+    const p = tipOnce(), [shoot1, drive, intake, shoot2] = p.steps.map(s => s.id) as [string, string, string, string];
+    const q = removeStep(p, drive); // the intake now starts with shoot1, so it is in trip 1
+    expect(trips(q).get(intake)).toBe(1);
+    expect(shown(q, unfold(p, trips(p), [], drive))).toEqual([shoot1, intake, shoot2]);
+  });
+});
+
+it("landingTrip is the trip a step would join, not the one before the gap", () => {
+  const p = tipOnce(), at = (index: number) => landingTrip(p, { owner: null, branch: null, index });
+  expect([0, 1, 2, 4].map(at)).toEqual([1, 2, 2, null]);
 });
 
 describe("insertTarget", () => {

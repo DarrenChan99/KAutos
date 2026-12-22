@@ -1,5 +1,6 @@
 import { DEFAULT_FIELD, DEFAULT_POSES } from "../field/field";
 import { DEFAULT_ROBOT } from "../field/robot";
+import { resolveDeps } from "./deps";
 import type { Project, Step, StepKind } from "./types";
 import { TEMPLATE_CONSTANTS, TEMPLATE_IDENTIFIERS } from "../export/template";
 
@@ -7,6 +8,9 @@ const PALETTE = ["#C7B8FF", "#5FE0CF", "#FFC94D", "#FF8FC1", "#FFAD7A", "#E4EE7A
 
 const JAVA_KEYWORDS = "abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null var record yield".split(" ");
 const RESERVED = new Set([...JAVA_KEYWORDS, ...TEMPLATE_IDENTIFIERS]);
+
+/** How long an intake runs when no step ends it. */
+export const INTAKE_MS = 1500;
 
 type Hit = { step: Step; list: Step[]; parent: Step | null };
 type Branch = "a" | "b" | null;
@@ -66,6 +70,16 @@ export function newStep(p: Project, kind: StepKind): Step {
   }
 }
 
+/** The step Add step makes for a place in a list: an intake runs beside the drive before it, or else for a fixed time. */
+export function newStepAt(p: Project, owner: string | null, branch: Branch, index: number, kind: StepKind): Step {
+  const s = newStep(p, kind);
+  if (s.kind !== "intake") return s;
+  const prev = listOf(p, owner, branch)?.[index - 1];
+  return prev?.kind === "drive"
+    ? { ...s, after: { mode: "withPrev" }, params: { ...s.params, stopAfter: prev.id } }
+    : { ...s, params: { ...s.params, timeMs: INTAKE_MS } };
+}
+
 /** Java identifiers the exporter declares for a step besides its own name (each set var also names a build<Cap> method). */
 export function generatedNames(s: Step): string[] {
   if (s.kind === "intake" && s.params.stopAfter) return [`${s.name}Stop`];
@@ -113,7 +127,33 @@ export function insertStep(p: Project, owner: string | null, branch: Branch, ind
   const list = listOf(q, owner, branch);
   if (!list) return p;
   list.splice(index, 0, clone(s));
+  breakIntakeWaits(q);
   return stamp(q);
+}
+
+type Intake = Extract<Step, { kind: "intake" }>;
+
+/** The step that ended this intake is gone or out of reach, so it ends by the clock. */
+function endByTime(s: Intake): void {
+  delete s.params.stopAfter;
+  s.params.timeMs ??= INTAKE_MS;
+}
+
+/** An intake can't end with a step that is itself waiting for that intake: neither would ever finish. */
+function breakIntakeWaits(p: Project): void {
+  walk(p.steps, (s, list) => {
+    if (s.kind !== "intake" || !s.params.stopAfter || s.params.timeMs !== undefined) return;
+    const deps = resolveDeps(list), seen = new Set<string>(), stack = [s.params.stopAfter];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (id === s.id) return endByTime(s);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      stack.push(...deps.get(id) ?? []);
+      const at = list.find(x => x.id === id);
+      if (at?.kind === "intake" && at.params.stopAfter && at.params.timeMs === undefined) stack.push(at.params.stopAfter);
+    }
+  });
 }
 
 /** Drop custom-dep ids and intake stopAfter that `bad` rejects, project-wide. */
@@ -124,7 +164,7 @@ function dropRefs(p: Project, bad: (id: string) => boolean, only?: string): void
       const ids = s.after.ids.filter(x => !bad(x));
       s.after = ids.length ? { mode: "custom", ids } : { mode: "none" };
     }
-    if (s.kind === "intake" && s.params.stopAfter && bad(s.params.stopAfter)) delete s.params.stopAfter;
+    if (s.kind === "intake" && s.params.stopAfter && bad(s.params.stopAfter)) endByTime(s);
   });
 }
 
@@ -136,6 +176,7 @@ export function removeStep(p: Project, id: string): Project {
   walk([hit.step], s => gone.add(s.id));
   hit.list.splice(hit.list.indexOf(hit.step), 1);
   dropRefs(q, s => gone.has(s));
+  breakIntakeWaits(q);
   return stamp(q);
 }
 
@@ -167,5 +208,6 @@ export function moveStep(p: Project, id: string, owner: string | null, branch: B
     dropRefs(q, x => x === id, undefined); // (c) others referencing the moved step
     dropRefs(q, x => !sib.has(x), id);     // (a),(b) its own refs must be new siblings
   }
+  breakIntakeWaits(q);
   return stamp(q);
 }

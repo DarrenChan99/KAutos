@@ -1,4 +1,5 @@
-import { findStep, moveStep } from "../model/project";
+import { findStep, insertStep, moveStep, newStep } from "../model/project";
+import { trips } from "../model/trips";
 import type { Project, Step } from "../model/types";
 import type { SimResult } from "../sim/simulate";
 import { tripLabel } from "./labels";
@@ -37,12 +38,17 @@ function groups(list: Step[], tm: TripMap): { trip: number | null; from: number;
   return out;
 }
 
+/** When a step began, or null if the run never got to it. */
+export function startOf(sim: SimResult, id: string): number | null {
+  const span = sim.spans.get(id);
+  return span && !span.disabled ? span.start : null;
+}
+
 const tripKey = (owner: string | null, branch: Side | null, from: number) => `${owner}:${branch}:${from}`;
 export const sectionKey = (id: string) => `in:${id}`;
 
-/** The list as shown, top to bottom. `open` holds trip keys, plus the keys `pathKeys` gives for collapsed sections that must show. */
+/** The list as shown, top to bottom. `open` holds trip keys, plus the keys of collapsed sections that must show (see `openKeys`). */
 export function buildRows(p: Project, sim: SimResult, tm: TripMap, open: Set<string>): Row[] {
-  const startOf = (s: Step) => { const span = sim.spans.get(s.id); return span && !span.disabled ? span.start : null; };
   /** What trip `n` does, looking inside containers. */
   const inTrip = (list: Step[], n: number): Step[] => list.flatMap(s =>
     s.kind === "section" ? inTrip(s.children, n) : isBranch(s) ? inTrip(s.branches[shownSide(s, sim)], n) : tm.get(s.id) === n ? [s] : []);
@@ -50,7 +56,7 @@ export function buildRows(p: Project, sim: SimResult, tm: TripMap, open: Set<str
   const walkList = (list: Step[], owner: string | null, branch: Side | null, depth: number): Row[] =>
     groups(list, tm).flatMap(({ trip, from, steps }) => {
       if (trip === null) return stepRows(steps[0]!, { owner, branch, index: from }, depth);
-      const key = tripKey(owner, branch, from), starts = steps.map(startOf).filter(t => t !== null);
+      const key = tripKey(owner, branch, from), starts = steps.map(s => startOf(sim, s.id)).filter(t => t !== null);
       const head: Row = {
         type: "trip", key, trip, label: tripLabel(inTrip(steps, trip)), depth, owner, branch, index: from,
         start: starts.length ? Math.min(...starts) : null, stepIds: steps.map(s => s.id),
@@ -59,7 +65,7 @@ export function buildRows(p: Project, sim: SimResult, tm: TripMap, open: Set<str
     });
 
   const stepRows = (step: Step, spot: Spot, depth: number): Row[] => {
-    const at = { ...spot, depth, start: startOf(step), trip: tm.get(step.id) ?? null };
+    const at = { ...spot, depth, start: startOf(sim, step.id), trip: tm.get(step.id) ?? null };
     if (isBranch(step)) {
       const side = shownSide(step, sim), other = side === "a" ? "b" : "a";
       return [{ type: "branch", step, side, ...at }, ...walkList(step.branches[side], step.id, side, depth + 1),
@@ -71,31 +77,56 @@ export function buildRows(p: Project, sim: SimResult, tm: TripMap, open: Set<str
   return walkList(p.steps, null, null, 0);
 }
 
-/** The keys of every group and section that must be open for the step's row to show. */
-export function pathKeys(p: Project, tm: TripMap, id: string): Set<string> {
-  const keys = new Set<string>();
+const placeOf = ({ step, list, parent }: NonNullable<ReturnType<typeof findStep>>, tm: TripMap) => {
+  const branch: Side | null = parent && isBranch(parent) ? (parent.branches.a === list ? "a" : "b") : null;
+  return { owner: parent?.id ?? null, branch, group: groups(list, tm).find(g => g.steps.includes(step))! };
+};
+
+/*
+ * What is open is remembered as the ids of every step in an open trip, plus the keys of collapsed sections being shown.
+ * A trip is open while any of its steps is in there, so it outlives deletes, moves and renumbering, a visible step never vanishes
+ * into a folded trip, and each level folds on its own.
+ */
+
+/** `opened` plus every trip and section on the way to a step. */
+export function unfold(p: Project, tm: TripMap, opened: string[], id: string): string[] {
+  const out = new Set(opened);
   for (let hit = findStep(p, id); hit; hit = hit.parent && findStep(p, hit.parent.id)) {
-    const { step, list, parent } = hit, i = list.indexOf(step);
-    const branch = parent && isBranch(parent) ? (parent.branches.a === list ? "a" : "b") : null;
-    keys.add(tripKey(parent?.id ?? null, branch, groups(list, tm).filter(g => g.from <= i).at(-1)!.from));
-    if (parent) keys.add(sectionKey(parent.id));
+    placeOf(hit, tm).group.steps.forEach(s => out.add(s.id));
+    if (hit.parent) out.add(sectionKey(hit.parent.id));
   }
-  return keys;
+  return [...out];
 }
+
+export const fold = (opened: string[], ids: string[]): string[] => opened.filter(x => !ids.includes(x));
+
+/** The `open` set for `buildRows`. */
+export const openKeys = (p: Project, tm: TripMap, opened: string[]): Set<string> => new Set(opened.map(id => {
+  const hit = findStep(p, id);
+  if (!hit) return id; // a section key, or a step undo may bring back
+  const { owner, branch, group } = placeOf(hit, tm);
+  return tripKey(owner, branch, group.from);
+}));
 
 /** Where Add step puts a step when no gap was picked. */
 export function insertTarget(p: Project, sel: Sel, branchSide: (s: Branching) => Side): Spot & { afterName: string | null } {
   const end = (spot: Spot, list: Step[]) => ({ ...spot, index: list.length, afterName: list.at(-1)?.name ?? null });
   const hit = sel.kind === "step" || sel.kind === "waypoint" ? findStep(p, sel.id) : null;
   if (!hit) return end({ owner: null, branch: null, index: 0 }, p.steps);
-  const { step, list, parent } = hit;
+  const { step, list } = hit;
   if (isBranch(step)) { const side = branchSide(step); return end({ owner: step.id, branch: side, index: 0 }, step.branches[side]); }
-  const branch = parent && isBranch(parent) ? (parent.branches.a === list ? "a" : "b") : null;
+  const { parent } = hit, branch = parent && isBranch(parent) ? (parent.branches.a === list ? "a" : "b") : null;
   return { owner: parent?.id ?? null, branch, index: list.indexOf(step) + 1, afterName: step.name };
 }
 
 /** The step a new one at `spot` would follow. */
 export const stepBefore = (p: Project, spot: Spot): Step | null => stepList(p, spot)[spot.index - 1] ?? null;
+
+/** The trip a step put at `spot` would belong to. A shot there may close a trip where there is none yet. */
+export function landingTrip(p: Project, spot: Spot): number | null {
+  const probe = newStep(p, "wait");
+  return trips(insertStep(p, spot.owner, spot.branch, spot.index, probe)).get(probe.id) ?? null;
+}
 
 /** When a step put at `spot` would start; null if the run never gets there. */
 export function insertTime(p: Project, sim: SimResult, spot: Spot): number | null {
