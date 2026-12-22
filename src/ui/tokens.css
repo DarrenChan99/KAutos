@@ -64,6 +64,8 @@
   --tape-blue: #5b79c6;
   --flower: #b5983b;   /* wall flower pip and outline */
   --flower-fill: #ebdaaa;
+  --ball: #ffd60a;        /* clearer yellow than the flower gold */
+  --ball-edge: #a87c00;
   --zone-tint: 0.12;      /* opacity of the loading zone fill */
 
   /* Trips: the only hues on screen */
@@ -131,6 +133,8 @@
   --tape-blue: #546ca5;
   --flower: #cfad4e;   /* wall flower pip and outline */
   --flower-fill: #615434;
+  --ball: #ffdb2e;
+  --ball-edge: #a67f0a;
   --zone-tint: 0.12;      /* opacity of the loading zone fill */
 
   --trip-1: #80c8f2; /* cyan */
@@ -159,74 +163,6 @@
   --robot-metal-2: #a3a9b1;
   --robot-ball: #f2efe8;
   --robot-shadow: rgba(0, 0, 0, 0.50);
-}
-/* ---------- Sage: dev preview, `&palette=sage` ----------
-   Only what differs from Carbon. Both blocks name the theme, so neither leaks into the other. */
-[data-palette="sage"][data-theme="light"] {
-  --bg: #f3f7f3;
-  --canvas: #e7ebe7;
-  --surface: #fafefa;
-  --raised: #ebefeb;
-  --raised-2: #dfe3df;
-  --selected: #fafefa;
-  --line: rgba(23, 30, 23, 0.09);
-  --line-strong: rgba(23, 30, 23, 0.16);
-  --text: #171e17;
-  --text-2: #4d554c;
-  --text-3: #5f685e;
-  --ink: #612e4d;
-  --ink-hover: #764160;
-  --field: #ecf0ec;
-  --field-seam: #d9dfd9;
-  --field-wall: #afb4af;
-  --hive-leg: #b5bbb5;
-  --cell-up: #fafffa;
-  --cell-down: #e1e5e1;
-  --tape-red: #bb5757;
-  --tape-blue: #637ec1;
-  --flower: #b49942;
-  --trip-1: #2e503f; /* pine */
-  --trip-2: #755f19; /* ochre */
-  --trip-3: #056f87; /* sky */
-  --trip-4: #56250e; /* clay */
-  --park:   #757975;
-  --problem: #c26e02;
-  --problem-line: rgba(194, 110, 2, 0.34);
-  --robot-plate-accent: #9f89d7;
-}
-[data-palette="sage"][data-theme="dark"] {
-  --bg: #191e19;
-  --canvas: #101510;
-  --surface: #202520;
-  --raised: #262b26;
-  --raised-2: #2f352f;
-  --selected: #2f342f;
-  --line: rgba(231, 240, 231, 0.08);
-  --line-strong: rgba(231, 240, 231, 0.14);
-  --text: #e7f0e7;
-  --text-2: #aab2aa;
-  --text-3: #9ea69e;
-  --ink: #d2a0bb;
-  --ink-hover: #e3afcb;
-  --on-ink: #111511;
-  --field: #202520;
-  --field-seam: #2d322d;
-  --field-wall: #484e48;
-  --hive-leg: #505650;
-  --cell-up: #292e29;
-  --cell-down: #151a15;
-  --mark-fill: #202520;
-  --tape-red: #a65654;
-  --tape-blue: #586e9e;
-  --flower: #cfad51;
-  --trip-1: #a2bfae; /* pine */
-  --trip-2: #e8ce9d; /* ochre */
-  --trip-3: #68a5b9; /* sky */
-  --trip-4: #b88680; /* clay */
-  --park:   #888e88;
-  --problem: #e98232;
-  --problem-line: rgba(233, 130, 50, 0.34);
-  --robot-plate-accent: #a794ef;
 }
 
 /* Alliance is data, not theme */

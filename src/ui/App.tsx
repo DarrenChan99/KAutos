@@ -12,9 +12,6 @@ import { recall, remember, SessionProvider, store, useSession, type Boot } from 
 const params = new URLSearchParams(location.search);
 const fixture = import.meta.env.DEV ? params.get("fixture") : null;
 
-/** Dev only: `&palette=sage` previews the other palette; nothing is stored. */
-if (import.meta.env.DEV && params.get("palette") === "sage") document.documentElement.dataset.palette = "sage";
-
 /** Dev only: `?fixture=<name>|all&select=<stepName>&t=<ms>&theme=light|dark`. `all` stores every fixture and opens the first. */
 async function bootFixture(name: string): Promise<Boot> {
   const makers: Record<string, () => Project> = await import("../../tests/fixtures/projects");

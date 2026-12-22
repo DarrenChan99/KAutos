@@ -102,7 +102,7 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
             <Cell at={field.cellA} name="A" up={f.up === "A"} n={f.count} of={project.robot.tipThreshold} s={s} />
             <Cell at={field.cellB} name="B" up={f.up === "B"} n={f.count} of={project.robot.tipThreshold} s={s} />
             <Flowers project={project} tm={tm} selTrip={selTrip} s={s} />
-            {ballsAt(sim, t, field).map(b => <circle key={b.x} cx={b.x} cy={b.y} r={field.ballDiameter / 2} style={{ fill: "var(--mark-fill)", stroke: "var(--text-3)", strokeWidth: 1 / s }} />)}
+            {ballsAt(sim, t, field).map(b => <circle key={b.x} cx={b.x} cy={b.y} r={field.ballDiameter / 2} style={{ fill: "var(--ball)", stroke: "var(--ball-edge)", strokeWidth: 1.25 / s }} />)}
             <Label x={40} y={field.size - 100 - 6 / s} s={s}>Garden</Label>
             <g style={{ color: "var(--text-3)" }}><Robot ghost {...project.start} s={s} /></g>
             <Trips project={project} sim={sim} tm={tm} selTrip={selTrip} s={s} />
