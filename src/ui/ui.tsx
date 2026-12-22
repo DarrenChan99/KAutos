@@ -67,14 +67,15 @@ export function Popover({ onClose, anchor, className = "", style, onMouseDown, c
   return <div ref={ref} className={`pop ${className}`} style={style} onMouseDown={onMouseDown} data-overlay>{children}</div>;
 }
 
-export interface ToastMsg { text: string; onUndo?: () => void; brief?: boolean }
+/** `stays`: an edit or another auto doesn't clear it, and with an Undo it leaves by itself only if it is `brief`. */
+export interface ToastMsg { text: string; onUndo?: () => void; brief?: boolean; stays?: boolean }
 
 /** An Undo or `brief` toast leaves after 6 s; an error stays until it is dismissed. */
 export function Toast({ msg, onClose }: { msg: ToastMsg | null; onClose: () => void }) {
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
   useEffect(() => {
-    if (!msg?.onUndo && !msg?.brief) return;
+    if (!msg?.brief && (!msg?.onUndo || msg.stays)) return;
     const id = setTimeout(() => close.current(), 6000);
     return () => clearTimeout(id);
   }, [msg]);
@@ -83,7 +84,7 @@ export function Toast({ msg, onClose }: { msg: ToastMsg | null; onClose: () => v
       {msg && (
         <div className="toast">
           <span className="t">{msg.text}</span>
-          {msg.onUndo && <Button onClick={() => { msg.onUndo!(); onClose(); }}>Undo</Button>}
+          {msg.onUndo && <Button onClick={() => { onClose(); msg.onUndo!(); /* it may have more to say */ }}>Undo</Button>}
           <Button className="ghost icon" aria-label="Dismiss" onClick={onClose}><Icon name="x" /></Button>
         </div>
       )}

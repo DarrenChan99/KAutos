@@ -10,8 +10,8 @@ const mem = (init: Record<string, string> = {}): Store & { m: Record<string, str
 describe("library", () => {
   it("saves, lists and loads the same project", () => {
     const st = mem(), p = tipOnce();
-    expect(saveAuto(st, p)).toEqual({ ok: true });
-    expect(listAutos(st)).toEqual([{ id: p.id, name: "TipOnce", updatedAt: expect.any(Number) }]);
+    expect(saveAuto(st, p).ok).toBe(true);
+    expect(listAutos(st)).toEqual([{ id: p.id, name: "TipOnce", alliance: "RED", updatedAt: expect.any(Number) }]);
     expect(loadAuto(st, p.id)).toEqual({ ...p, updatedAt: expect.any(Number) });
   });
   it("lists newest first and stamps updatedAt on save", () => {
@@ -23,7 +23,7 @@ describe("library", () => {
   it("saving the same id is an update; a different id with a used name is refused", () => {
     const st = mem(), p = tipOnce();
     saveAuto(st, p);
-    expect(saveAuto(st, p)).toEqual({ ok: true });
+    expect(saveAuto(st, p).ok).toBe(true);
     expect(listAutos(st)).toHaveLength(1);
     const r = saveAuto(st, newProject("TipOnce"));
     expect(r.ok).toBe(false);
@@ -34,14 +34,14 @@ describe("library", () => {
   });
   it("deleteAuto removes it", () => {
     const st = mem(), p = tipOnce(); saveAuto(st, p);
-    expect(deleteAuto(st, p.id)).toBeNull();
+    expect(deleteAuto(st, p.id)).toMatchObject({ ok: true, auto: { id: p.id } });
     expect(loadAuto(st, p.id)).toBeNull();
   });
   it("deleteAuto returns a reason for a missing id and for a throwing setItem", () => {
     const st = mem(), p = tipOnce(); saveAuto(st, p);
-    expect(deleteAuto(st, "nope")).toEqual(expect.any(String));
+    expect(deleteAuto(st, "nope")).toEqual({ ok: false, reason: expect.any(String) });
     const before = st.m[KEYS.autos];
-    expect(deleteAuto({ ...st, setItem: () => { throw new Error("quota"); } }, p.id)).toEqual(expect.any(String));
+    expect(deleteAuto({ ...st, setItem: () => { throw new Error("quota"); } }, p.id)).toEqual({ ok: false, reason: expect.any(String) });
     expect(st.m[KEYS.autos]).toBe(before);
   });
   it("duplicateAuto numbers the copies and gives new ids", () => {
@@ -107,7 +107,7 @@ describe("corrupt storage", () => {
   });
   it("deleteAuto on a corrupt key refuses and leaves it untouched", () => {
     const st = mem({ [KEYS.autos]: "{not json" });
-    expect(deleteAuto(st, "x")).toEqual(expect.any(String));
+    expect(deleteAuto(st, "x")).toEqual({ ok: false, reason: expect.any(String) });
     expect(st.m[KEYS.autos]).toBe("{not json");
   });
   it("saveAuto preserves invalid sibling entries", () => {
@@ -131,7 +131,7 @@ describe("corrupt storage", () => {
     expect(listAutos(st)).toEqual([]);
     expect(loadAuto(st, p.id)).toBeNull();
     expect(saveAuto(st, newProject("Other")).ok).toBe(false);
-    expect(deleteAuto(st, p.id)).toEqual(expect.any(String));
+    expect(deleteAuto(st, p.id)).toEqual({ ok: false, reason: expect.any(String) });
     expect(renameAuto(st, p.id, "Fresh")).toEqual(expect.any(String));
     expect(set).not.toHaveBeenCalled();
     expect(Object.keys(base.m)).toEqual([KEYS.autos]);

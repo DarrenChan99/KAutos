@@ -516,3 +516,32 @@ body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }
 .joins { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .joins line { stroke: var(--text); stroke-width: 1; stroke-opacity: .6; }
 .joins .own { stroke-width: 3; stroke-opacity: 1; }
+
+/* Library */
+.lib-at { position: relative; display: flex; }
+.title-btn .nm { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pop.lib { left: -4px; top: 36px; width: min(440px, calc(100vw - 132px)); max-height: calc(100dvh - 60px); display: flex; flex-direction: column; }
+.lib > .search { flex: none; }
+.lib .q::placeholder { color: var(--text-3); opacity: 1; }
+.lib > .list { min-height: 0; display: flex; flex-direction: column; }
+.lib > .list > .items { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.lib .foot { flex: none; height: 48px; padding: 0 4px; }
+.lib .foot .mi { flex: 1; height: 36px; font-size: var(--t-md); }
+.lib .group-h { flex: none; }
+.lib .empty-note { padding: 8px 8px 16px; }
+.ar { flex: none; height: 40px; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 12px; border-radius: var(--r-ctl); color: var(--text); }
+.ar.on, .lib .mi.on { background: var(--raised-2); }
+.ar.cur .nm { font-weight: 500; }
+.ar .swatch, .ren .swatch { width: 10px; height: 10px; border-radius: 3px; }
+.ar .ck { flex: none; width: 16px; display: grid; }
+.ar .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar .when { flex: none; color: var(--text-3); font-size: var(--t-sm); }
+.ar .mo { flex: none; width: 28px; height: 28px; margin-right: -4px; padding: 0; display: grid; place-items: center; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--text-2); }
+.ar.bad { color: var(--text-2); }
+.ar.bad .ck { margin-right: 22px; color: var(--problem); } /* the names line up without a swatch */
+.ar.bad .btn { height: 28px; margin-right: -4px; }
+.ren { flex: none; padding: 4px 8px 4px 40px; display: grid; grid-template-columns: 10px minmax(0, 1fr); align-items: center; column-gap: 4px; }
+.ren .why { grid-column: 2; margin-left: 9px; }
+.lib .under { position: fixed; inset: 0; z-index: 5; }
+.pop.rowmenu { position: fixed; z-index: 6; width: 200px; }
+.rowmenu .items { outline: 0; }

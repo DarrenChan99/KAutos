@@ -28,7 +28,7 @@ const TEXT = "input:not([type=range], [type=checkbox])";
 /** Commands a held key gives only once. */
 const ONCE: KeyCmd[] = ["play", "deleteStep", "deleteNode"];
 
-/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add|settings|export&tab=outcomes&tool=draw&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
+/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add|settings|library|export&tab=outcomes&tool=draw&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
 async function bootFixture(name: string): Promise<Boot> {
   const makers: Record<string, () => Project> = await import("../../tests/fixtures/projects");
   const stored = (make: () => Project): Project => {
@@ -48,6 +48,7 @@ async function bootFixture(name: string): Promise<Boot> {
   if (theme === "light" || theme === "dark") boot.theme = theme;
   boot.adding = params.get("open") === "add";
   boot.settings = params.get("open") === "settings";
+  boot.library = params.get("open") === "library";
   boot.exporting = params.get("open") === "export";
   if (params.get("tool") === "draw") boot.tool = "draw";
   boot.t = Number(params.get("t")) || 0;
@@ -93,7 +94,7 @@ function Notice() {
 }
 
 function Shell() {
-  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, setAdding, settings, exporting, setExporting, toast, showToast } = useSession();
+  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, setAdding, settings, exporting, setExporting, toast, showToast, closeToast } = useSession();
 
   // Space presses a button reached with Tab, but plays after a click on one. Read at focus time:
   // Chrome turns :focus-visible on for a clicked button as soon as any key goes down.
@@ -163,7 +164,7 @@ function Shell() {
       </main>
       {settings ? <Settings /> : <Inspector />}
       {exporting && <ExportSheet onClose={() => setExporting(false)} />}
-      <Toast msg={toast} onClose={() => showToast(null)} />
+      <Toast msg={toast} onClose={closeToast} />
     </>
   );
 }

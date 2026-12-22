@@ -1,14 +1,14 @@
 import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { Draft } from "../model/history";
 import { addLook, findStep, insertStep, newStepsAt } from "../model/project";
 import type { Branching, Project, StepKind } from "../model/types";
 import { holds, optsOf, PLAN, unforced, type Cause } from "../sim/outcomes";
 import { simulate } from "../sim/simulate";
-import { debounce, dismiss, KEYS, saveAuto, type Store } from "../store/library";
+import { debounce, dismiss, KEYS, nameProblem, renameAuto, type Store } from "../store/library";
 import { chooseSide, visibleSel } from "./branch";
 import { causeText } from "../sim/words";
 import { exportNow, othersNow, problems as allProblems, runProblems, survey, worthSaying, type Problem } from "./problems";
-import { freshProject, openAuto, sameAuto, THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
+import { Desk, type Gone, type Saved } from "./desk";
+import { THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
 import { testing, type Found, type TestAction, type Testing } from "./testing";
 import { insertTarget, insertTime, shownSide, startOf, type Spot } from "./tree";
@@ -30,7 +30,7 @@ const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "
 export type Tab = "steps" | "outcomes";
 
 /** What the app opens with. The optional parts come from dev fixture URLs. */
-export interface Boot { project: Project; error: OpenError | null; note?: string; sel?: Sel; t?: number; adding?: boolean; tool?: Tool; settings?: boolean; exporting?: boolean; theme?: ThemePref; test?: Cause[]; tab?: Tab }
+export interface Boot { project: Project; base: string | null; error: OpenError | null; note?: string; sel?: Sel; t?: number; adding?: boolean; tool?: Tool; settings?: boolean; library?: boolean; exporting?: boolean; theme?: ThemePref; test?: Cause[]; tab?: Tab }
 
 /** What Add step is open for: the gap that was pressed, or wherever the selection says. */
 export type Adding = "selection" | Spot & { gap: string };
@@ -41,16 +41,21 @@ export const TICK_MS = 20;
 const SETTLED_MS = 250, SLICE_MS = 5;
 
 function useSessionState(boot: Boot) {
-  const [draft, setDraft] = useState(() => new Draft(boot.project, sameAuto));
+  const told = useRef<(r: Saved) => void>(() => {});
+  const [desk] = useState(() => new Desk(store, boot, r => told.current(r))), { draft } = desk;
   const [auto, setProject] = useState(boot.project), [live, setLive] = useState(false); // live: a drag or a drawing is under way
   const [rawSel, setSel] = useState<Sel>(boot.sel ?? { kind: "none" });
   const [t, setTime] = useState(boot.t ?? 0);
   const [tool, setToolOnly] = useState<Tool>(boot.tool ?? "select");
   const [adding, setAddingOnly] = useState<Adding | null>(boot.adding ? "selection" : null);
   const [settings, setSettingsOnly] = useState(boot.settings ?? false); // shown in place of the inspector
+  const [library, setLibraryOnly] = useState(!!boot.library);
   const [exporting, setExportingOnly] = useState(!!boot.exporting && boot.project.steps.length > 0);
   const [startConfirmed, setStartConfirmed] = useState(false);
   const [toast, showToast] = useState<ToastMsg | null>(boot.note ? { text: boot.note } : null);
+  const [owed, setOwed] = useState<ToastMsg[]>([]); // stay until they are dismissed: other toasts only cover them
+  const owe = (msg: ToastMsg) => setOwed(was => [...was, { ...msg, stays: true }]);
+  const closeToast = () => { if (toast) showToast(null); else setOwed(was => was.slice(0, -1)); };
   const [openError, setOpenError] = useState(boot.error);
 
   // ---- testing. It never changes the auto; a side chosen for viewing has no say in it, so everything is shown as if none were.
@@ -109,26 +114,40 @@ function useSessionState(boot: Boot) {
 
   // ---- storage
   const [save, setSave] = useState<"saved" | "saving" | { error: string; rename?: true }>("saved");
-  const [libraryVersion, setLibraryVersion] = useState(0);
-  const failed = useRef(false);
-  const [autosave] = useState(() => debounce((p: Project) => {
-    const r = saveAuto(store, p);
-    failed.current = !r.ok;
-    if (r.ok) remember(KEYS.open, p.id);
-    setSave(r.ok ? "saved" : { error: r.reason, rename: r.rename });
-    setLibraryVersion(v => v + 1);
-  }, 500));
+  const [libraryVersion, setLibraryVersion] = useState(0); // counts what changes the list of autos
+  const [autosave] = useState(() => debounce(() => desk.leave(), 500));
   useEffect(() => {
-    const onHide = () => { if (document.visibilityState === "hidden") autosave.flush(); };
+    told.current = r => {
+      if (r.ok) remember(KEYS.open, desk.auto.id);
+      setProject(desk.auto); // it has a new id when another tab changed the auto too
+      setSave(r.ok ? "saved" : { error: r.reason, rename: r.rename });
+      setLibraryVersion(v => v + 1);
+      if (r.ok && r.note) owe({ text: r.note });
+    };
+  }, [desk]);
+  useEffect(() => {
+    const follow = () => {
+      const was = desk.auto, r = desk.catchUp();
+      setLibraryVersion(v => v + 1);
+      if (desk.auto.id !== was.id) replaced();
+      else if (desk.auto !== was) setProject(desk.auto);
+      if (r?.gone) owe({ text: r.note, onUndo: () => restore(r.gone!) }); else if (r) showToast({ text: r.note, brief: true });
+    };
+    const onStorage = (e: StorageEvent) => { if (e.key === KEYS.autos || e.key === null) follow(); };
+    const onHide = () => { if (document.visibilityState === "hidden") autosave.flush(); else follow(); };
+    const onUnload = (e: BeforeUnloadEvent) => { if (!desk.leave()) e.preventDefault(); }; // the browser asks before it drops them
+    addEventListener("storage", onStorage);
     addEventListener("pagehide", autosave.flush);
+    addEventListener("beforeunload", onUnload);
     document.addEventListener("visibilitychange", onHide);
-    return () => { removeEventListener("pagehide", autosave.flush); document.removeEventListener("visibilitychange", onHide); };
-  }, [autosave]);
+    return () => { removeEventListener("storage", onStorage); removeEventListener("pagehide", autosave.flush); removeEventListener("beforeunload", onUnload); document.removeEventListener("visibilitychange", onHide); };
+  }, [desk, autosave]);
 
   // ---- project
   const edit = (p: Project) => {
-    setProject(p); show({ type: "edited" }); setSave(was => typeof was === "object" ? was : "saving"); autosave(p); // an error stands until a save works
-    showToast(was => was?.onUndo ? null : was); // its Undo would now undo something else
+    desk.dirty = true;
+    setProject(p); show({ type: "edited" }); setSave(was => typeof was === "object" ? was : "saving"); autosave(); // an error stands until a save works
+    showToast(was => was?.onUndo && !was.stays ? null : was); // its Undo would now undo something else
   };
   /** Runs a change to the draft and shows the result. */
   const act = (change: () => void) => {
@@ -152,6 +171,7 @@ function useSessionState(boot: Boot) {
   };
   const select = useCallback((next: Sel) => { endDraw(); setSel(next); setSettingsOnly(false); }, [draft]); // stable while playing
   const setSettings = (open: boolean) => { endDraw(); setSettingsOnly(open); };
+  const setLibrary = (open: boolean) => { endDraw(); setLibraryOnly(open); };
   /** An empty auto has nothing to export. */
   const setExporting = (open: boolean) => {
     if (open && !draft.shown.steps.length) return;
@@ -165,26 +185,51 @@ function useSessionState(boot: Boot) {
     act(() => draft[dir]());
   };
 
-  const replace = (p: Project) => {
+  // ---- other autos. The desk stores this one's edits before it leaves it, or stays.
+  /** Shows the auto the desk has now, from its start. */
+  const replaced = () => {
+    const p = desk.auto;
     remember(KEYS.open, p.id);
-    setProject(p); setDraft(new Draft(p, sameAuto)); setSel({ kind: "none" }); setSettingsOnly(false); setTime(0); setToolOnly("select"); setAdding(null); setStartConfirmed(false); setLive(false);
-    show({ type: "opened" }); showToast(test && { text: "Back to the plan: the test was of another auto", brief: true });
+    setProject(p); setSave("saved"); setSel({ kind: "none" }); setSettingsOnly(false); setExportingOnly(false); setTime(0); setToolOnly("select"); setAddingOnly(null); setStartConfirmed(false); setLive(false);
+    show({ type: "opened" }); showToast(was => was?.stays ? was : test && { text: "Back to the plan: the test was of another auto", brief: true });
+    setLibraryVersion(v => v + 1);
   };
-  /** Leaving a project drops it from memory, so its edits must be stored first. */
-  const settled = () => {
-    if (failed.current) autosave(draft.shown);
-    autosave.flush();
-    if (failed.current) showToast({ text: `"${draft.shown.name}" isn't saved, so it stays open` });
-    return !failed.current;
-  };
+  const stays = () => showToast({ text: `"${desk.auto.name}" isn't saved, so it stays open` });
   const openId = (id: string) => {
-    if (!settled()) return;
-    const { project: next, opened, missing, error } = openAuto(store, id);
-    if (opened) replace(next);
-    if (missing) { showToast({ text: `That auto could not be found, so "${draft.shown.name}" stays open` }); setLibraryVersion(v => v + 1); }
-    setOpenError(was => error ?? was);
+    if (id === desk.auto.id) return;
+    const r = desk.open(id);
+    if (!r) return stays();
+    if (r.opened) replaced();
+    else if (r.missing) { showToast({ text: `That auto could not be found, so "${desk.auto.name}" stays open` }); setLibraryVersion(v => v + 1); }
+    else if (!r.error) showToast({ text: `Saved autos can't be read right now, so "${desk.auto.name}" stays open` });
+    setOpenError(was => r.error ?? was);
   };
-  const newAuto = () => { if (settled()) replace(freshProject(store)); };
+  const newAuto = () => { if (desk.fresh()) replaced(); else stays(); };
+  const duplicate = (id: string) => {
+    const r = desk.duplicate(id);
+    if (!r) stays(); else if (r.reason) showToast({ text: `Couldn't duplicate it: ${r.reason}` }); else replaced();
+  };
+  const remove = (id: string) => {
+    const was = desk.auto.id, r = desk.remove(id);
+    if (!r) return stays();
+    if (desk.auto.id !== was) replaced();
+    setLibraryVersion(v => v + 1);
+    showToast(r.gone ? { text: `Deleted "${r.gone.auto.name}"`, onUndo: () => restore(r.gone!), stays: true, brief: true } : { text: `Nothing was deleted: ${r.reason}` });
+  };
+  const restore = (gone: Gone) => {
+    const was = desk.auto.id, r = desk.restore(gone);
+    if (!r.ok) return owe({ text: `Couldn't bring back "${gone.auto.name}": ${r.reason.replace(/^Could not save: |\.$/g, "")}`, onUndo: () => restore(gone) });
+    if (desk.auto.id !== was) replaced(); else if (gone.wasOpen) stays();
+    setLibraryVersion(v => v + 1);
+    if (r.note) showToast({ text: r.note });
+  };
+  /** The reason when it can't be called that. The open auto is renamed as an edit of it. */
+  const rename = (id: string, name: string): string | null => {
+    const reason = id === desk.auto.id ? nameProblem(store, id, name) : renameAuto(store, id, name);
+    if (!reason && id === desk.auto.id) apply(p => ({ ...p, name }));
+    setLibraryVersion(v => v + 1);
+    return reason;
+  };
 
   // A step just added has a start only once the sim has run with it.
   const awaited = useRef<string | null>(null);
@@ -271,10 +316,10 @@ function useSessionState(boot: Boot) {
     t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, togglePlay, played,
     tab, setTab, test, shown: test ?? (isForced ? null : PLAN), startTest, tour, playAll, outcomes, fresh, failed: failedOn === auto, retry: () => setFailedOn(null),
     exp, problems, showProblem, lookBefore, openError, dismissOpenError: () => { dismiss(store, openError!); setOpenError(null); },
-    auto, save, openId, newAuto, libraryVersion,
+    auto, save, openId, newAuto, duplicate, remove, rename, library, setLibrary, libraryVersion,
     startConfirmed, confirmStart: () => setStartConfirmed(true),
     theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },
-    tool, setTool, settings, setSettings, exporting, setExporting, toast, showToast,
+    tool, setTool, settings, setSettings, exporting, setExporting, toast: toast ?? owed.at(-1) ?? null, showToast, closeToast,
   };
 }
 

@@ -1,4 +1,6 @@
+import { useRef } from "react";
 import { Icon, type IconName } from "./Icon";
+import { Library } from "./Library";
 import type { ThemePref } from "./session";
 import { Button } from "./ui";
 import { useSession } from "./useSession";
@@ -18,7 +20,8 @@ const Logo = () => (
 );
 
 export function TopBar() {
-  const { project, save, theme, setTheme, settings, setSettings, setExporting } = useSession(), empty = project.steps.length === 0;
+  const { project, save, theme, setTheme, settings, setSettings, library, setLibrary, setExporting } = useSession(), empty = project.steps.length === 0;
+  const title = useRef<HTMLButtonElement>(null), close = () => setLibrary(false);
   const { label, icon, next } = THEMES[theme];
   const red = project.alliance === "RED";
   const error = typeof save === "object" ? `Not saved: ${save.error}` : null;
@@ -27,7 +30,11 @@ export function TopBar() {
       <Logo />
       <span className="crumb">
         <span className="muted">/</span>
-        <button type="button" className="title-btn">{project.name}<Icon name="chev" /></button>
+        <span className="lib-at">
+          <button ref={title} type="button" className={library ? "title-btn open" : "title-btn"} aria-haspopup="listbox" aria-expanded={library} title={project.name}
+            onClick={e => { e.currentTarget.focus(); /* Safari doesn't */ setLibrary(!library); }}><span className="nm">{project.name}</span><Icon name="chev" /></button>
+          {library && <Library button={title} onClose={close} />}
+        </span>
         <span className="swatch" style={{ background: red ? "var(--tape-red)" : "var(--tape-blue)" }} />
         {red ? "Red alliance" : "Blue alliance"}
       </span>

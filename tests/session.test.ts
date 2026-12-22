@@ -168,12 +168,12 @@ describe("what can't be read stays stored and in reach", () => {
     expect(kept("{oops")).toBe(true);
   });
   it("a failed main write leaves an earlier backup and the way to it alone", () => {
-    const { m, st, box } = make("{first");
+    const { m, st, box } = make("{first"), kept = () => [...m].filter(([k]) => k !== KEYS.last);
     saveAuto(st, p); m.set(KEYS.autos, "{second");
-    const before = [...m];
+    const before = kept();
     box.full = k => k === KEYS.autos;
     saveAuto(st, p);
-    expect([...m]).toEqual(before);
+    expect(kept()).toEqual(before);
   });
   it("dismissed before the first save, it is still backed up", () => {
     const { st, kept } = make("{oops");
