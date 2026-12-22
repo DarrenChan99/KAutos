@@ -1,6 +1,7 @@
 import { exportOpMode, exportSection } from "../export/java";
 import { cap, num } from "../export/fmt";
-import { undecided, type Aim, type Undecided } from "../export/values";
+import type { Place } from "../export/aim";
+import { undecided, type Undecided } from "../export/values";
 import { findCycles, resolveDeps } from "../model/deps";
 import { findStep, isBranch, walk } from "../model/project";
 import type { Branching, Project, Step } from "../model/types";
@@ -25,7 +26,7 @@ export type Exported =
 /** The Java and its file name, or why there is none. `list`: every way the auto can go. */
 export function safeExport(p: Project, list: Outcome[], target: ExportTarget = "opmode"): Exported {
   try {
-    const section = target === "opmode" ? undefined : target.section, shots = undecided(p, list, section);
+    const section = target === "opmode" ? undefined : target.section, shots = undecided(p, section);
     if (shots.length) return { state: "asking", shots };
     if (section === undefined) return { state: "ready", name: `${p.name}.java`, text: exportOpMode(p, list) };
     const { method, callLines } = exportSection(p, section, list);
@@ -43,12 +44,18 @@ export const exportNow = (found: { auto: Project; list: Outcome[] } | null, auto
   : found?.auto === auto ? safeExport(auto, found.list, target)
   : { state: "checking" };
 
-/** What a shot without a settled Cell would do, in words. */
-export function askText(p: Project, { step, aims: [a, b], race }: Undecided): string {
-  if (race) return `${step.name} may aim at Cell A or Cell B, depending on how long steps take: ${race[0].name} and ${race[1].name} don't wait for each other.`;
-  if (!a || !b) return `KAutos found no run that shows where the robot is when ${step.name} shoots, so it can't tell which Cell to aim at.`;
-  const how = ({ cell, from: { cause } }: Aim) => `at Cell ${cell} ${sameCause(cause, PLAN) ? "as planned" : lowerFirst(whenText(p, cause))}`;
-  return `${step.name} aims ${how(a)}, but ${how(b)}.`;
+const anyOf = new Intl.ListFormat("en", { type: "disjunction" });
+/** What a shot without one Cell depends on, in words. */
+export function askText(p: Project, { step, aims: { A, B, side } }: Undecided): string {
+  if (side) {
+    const at = (["a", "b"] as const).find(k => { let here = false; walk(side.branches[k], s => { here ||= s.id === step.id; }); return here; })!;
+    return `${step.name} is on the ${sideName(side, at)} side of ${side.name}, and no drive or flower there is sure to be over before it, so KAutos can't tell which Cell it aims at.`;
+  }
+  const where = (places: Place[]) => {
+    const names = (how: Place["how"]) => anyOf.format(places.filter(q => q.how === how).map(q => q.step!.name)), after = names("after"), during = names("during");
+    return anyOf.format([places.some(q => q.how === "start") && "from the start pose", after && `after ${after}`, during && `during ${during}, which it doesn't wait for`].filter(x => !!x) as string[]);
+  };
+  return `${step.name} aims at Cell A ${where(A)}, but at Cell B ${where(B)}.`;
 }
 
 /** `key`: one per step and rule. `cause`: the run it happens in at `t`; without one it is so whatever happens. `fix`: what the app can do about it. */

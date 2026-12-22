@@ -35,7 +35,7 @@ describe("the sim and the export survive every number the fields allow", () => {
     const bad = sim.frames.find(f => ![f.x, f.y, f.deg, f.held, f.count].every(Number.isFinite) || f.held < 0 || f.held > max || !Number.isInteger(f.held));
     expect(bad, what).toBeUndefined();
     const list = outcomes(p);
-    if (!undecided(p, list).length) expect(exportOpMode(p, list), what).not.toMatch(/NaN|Infinity/); // a start delay can leave no time for a shot
+    if (!undecided(p).length) expect(exportOpMode(p, list), what).not.toMatch(/NaN|Infinity/); // a start delay can leave no time for a shot
   };
   it.each([["flowerTrip", flowerTrip], ["branchAfterTip", branchAfterTip]] as const)("%s", (_, make) => {
     for (const end of ["min", "max"] as const) {

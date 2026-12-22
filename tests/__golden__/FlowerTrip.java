@@ -147,7 +147,7 @@ public class FlowerTrip extends KOpMode {
 
         ShootAllAction shoot2 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
         shoot2.setName("shoot2");
-        shoot2.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target, resolved from the sim
+        shoot2.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target
         shoot2.setDependentActions(drive1);
         auto.addAction(shoot2);
 

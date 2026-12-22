@@ -62,20 +62,57 @@ export function reachable(p: Project): Map<string, number> {
   return out;
 }
 
-/** Some steps start with the one before them, or wait for others than that. */
-export function loosen(p: Project, rand: () => number): Project {
-  const q = structuredClone(p), lists = new Set<Step[]>();
-  walk(q.steps, (_, list) => { lists.add(list); });
+/** Some steps of these kinds, with short waits and every shot at the auto target. */
+function fillList(p: Project, rand: () => number, kinds: StepKind[], most: number, owner: string | null = null, side: "a" | "b" | null = null, depth = 0): Project {
+  const upTo = (n: number) => Math.floor(rand() * n), one = <T,>(...of: T[]): T => of[upTo(of.length)]!, holds = (k: StepKind) => k === "section" || k.startsWith("pick");
+  for (let n = (depth ? 1 : 4) + upTo(most); n > 0; n--) {
+    const kind = one(...kinds.filter(k => depth < 2 || !holds(k))), s = newStep(p, kind);
+    const at = () => ({ x: one(700, 900), y: one(900, 2600), deg: 0 });
+    Object.assign(s.params, kind === "drive" ? { waypoints: rand() < 0.2 ? [at(), at()] : [at()] } : kind === "flower" ? { flower: one(1, 2), intakeTimeMs: 200 } : kind === "wait" ? { ms: 500 } : kind === "intake" ? { timeMs: 500 } : {});
+    p = insertStep(p, owner, side, 999, s);
+    if (holds(kind)) for (const to of kind === "section" ? [null] : ["a", "b"] as const) if (rand() < 0.7) p = fillList(p, rand, kinds, 3, s.id, to, depth + 1);
+  }
+  return p;
+}
+
+/** Each step after the last, in groups or not, with no branches. */
+export const ordinaryAuto = (rand: () => number): Project => fillList(newProject("Ordinary"), rand, ["drive", "drive", "flower", "shoot", "shoot", "look", "wait", "intake", "pivot", "section"], 8);
+
+/** Groups, branches and empty sides, with steps that start together or wait for any others, and intakes that another step stops. */
+export function tangledAuto(rand: () => number): Project {
+  const few: StepKind[] = ["drive", "drive", "shoot", "shoot", "wait", "intake", "intake"], more: StepKind[] = ["drive", "flower", "look", "pivot", "section", "pickByHive", "pickBySide"];
+  const p = structuredClone(fillList(newProject("Tangled"), rand, rand() < 0.5 ? few : [...few, ...more], 8)), lists = new Set<Step[]>();
+  walk(p.steps, (_, list) => { lists.add(list); });
   for (const list of lists) list.forEach((s, i) => {
-    const r = rand();
-    if (i && r < 0.25) s.after = { mode: "withPrev" };
-    else if (i && r < 0.5) s.after = { mode: "custom", ids: [list[Math.floor(rand() * i)]!.id] };
+    const r = rand(), any = () => list[Math.floor(rand() * list.length)]!.id, before = () => list[Math.floor(rand() * i)]!.id;
+    if (i && r < 0.1) s.after = { mode: "withPrev" };
+    else if (i && r < 0.5) s.after = { mode: "custom", ids: rand() < 0.7 ? [before()] : [before(), before()] };
+    else if (r < 0.53) s.after = { mode: "custom", ids: [any()] }; // may make a loop
+    else if (r < (s.kind === "wait" || s.kind === "pivot" ? 0.9 : 0.6)) s.after = { mode: "none" };
+    const likely = list.slice(0, i).findLast(x => x.kind === (s.kind === "shoot" ? "intake" : "drive")); // a shot after an intake after a drive
+    if (likely && (s.kind === "shoot" || s.kind === "intake") && rand() < 0.5) s.after = { mode: "custom", ids: [likely.id] };
+    if (s.kind === "intake" && list.length > 1) { s.params.stopAfter = list.find(x => x.kind === "wait" && rand() < 0.7)?.id ?? any(); if (rand() < 0.6) delete s.params.timeMs; }
   });
-  return q;
+  return updateStep(p, p.steps[0]!.id, s => s); // ends the intakes that nothing would, as any edit does
+}
+
+/** One run with any side of each branch, and any time for every step. Gives the Cell of each shot that starts before a drive has run out of time. */
+export function randomRun(p: Project, rand: () => number): [string, "A" | "B"][] {
+  const ms = () => rand() < 0.3 ? 0 : Math.floor(rand() * rand() * 6000), late: Record<string, number> = {}, force: Record<string, "a" | "b"> = {};
+  const q = structuredClone(p);
+  walk(q.steps, s => {
+    if (s.kind === "wait") s.params.ms = ms();
+    else if (s.kind === "intake") { if (s.params.timeMs !== undefined) s.params.timeMs = ms(); }
+    else if (s.kind === "pickByHive" || s.kind === "pickBySide") force[s.id] = rand() < 0.5 ? "a" : "b";
+    else if (s.kind !== "section") late[s.id] = ms();
+  });
+  const robot = { ...q.robot, vMax: 700 + rand() * 1400, hiveLookMs: ms() }, sim = simulate(delayed({ ...q, forceParkMsLeft: 0, robot }, late), { force });
+  const out = Math.min(...[...sim.spans.values()].map(x => x.timedOut ?? Infinity));
+  return [...sim.aims].filter(([id]) => sim.spans.get(id)!.start <= out).map(([id, cell]) => [id.replace("~", ""), cell]);
 }
 
 /** The same auto with some steps starting later: each goes into a group behind a wait. Inside it, a step's id ends in "~". */
-export const delayed = (p: Project, late: Record<string, number>): Project => Object.entries(late).reduce((q, [id, ms]) => updateStep(q, id, s => ({
+const delayed = (p: Project, late: Record<string, number>): Project => Object.entries(late).reduce((q, [id, ms]) => updateStep(q, id, s => ({
   ...newStep(q, "section"), id, after: s.after, children: [{ ...newStep(q, "wait"), after: { mode: "none" }, params: { ms } }, { ...s, id: `${id}~`, after: { mode: "prev" } }],
 }) as Step), p);
 

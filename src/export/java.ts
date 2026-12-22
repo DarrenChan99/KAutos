@@ -7,7 +7,8 @@ import { DEFAULT_INTAKE_POSE } from "../sim/build";
 import { lowerFirst, whenText } from "../sim/words";
 import { cap, num, posExpr, samePose } from "./fmt";
 import { classHead, classTail, imports, initMethods, runOpModeHead, runOpModeTail, TEMPLATE_IDENTIFIERS } from "./template";
-import { limitOf, settle, startOf } from "./values";
+import { aimsOf, cellOf } from "./aim";
+import { limitOf, startOf } from "./values";
 
 export { num, posExpr } from "./fmt";
 
@@ -78,9 +79,9 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
     case "shoot": {
       const q = s.params, lines = [`ShootAllAction ${v} = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);`, named];
       if (q.target === "auto") {
-        const { aims: [aim, other], race } = settle(ctx.p, ctx.list, s);
-        if (!aim || other || race) throw new Error(`KAutos export: ${v} needs a Cell`);
-        lines.push(`${v}.setTargetPoint(ShooterConfig.TARGET_POINT_${aim.cell === "B" ? 2 : 1});${source(ctx, "auto target", aim.from) || " // auto target, resolved from the sim"}`);
+        const cell = cellOf(aimsOf(ctx.p, s));
+        if (!cell) throw new Error(`KAutos export: ${v} needs a Cell`);
+        lines.push(`${v}.setTargetPoint(ShooterConfig.TARGET_POINT_${cell === "B" ? 2 : 1}); // auto target`);
       } else lines.push(`${v}.setTargetPoint(ShooterConfig.TARGET_POINT_${q.target === "A" ? 1 : 2});`);
       if (q.readyTimeoutMs !== undefined) lines.push(`${v}.setShooterReadyTimeoutMs(${num(q.readyTimeoutMs)});`);
       const feed = q.shootTimeMs ?? ctx.p.robot.shotFeedMs;
@@ -195,7 +196,7 @@ function builder(method: string, set: string, lines: string[], description?: str
   ].join("\n");
 }
 
-/** `list`: every way the auto can go. A shot whose Cell they don't settle is an error; `undecided` finds those first. */
+/** `list`: every way the auto can go. A shot at the auto target that has no one Cell is an error; `undecided` finds those first. */
 export function exportOpMode(p: Project, list: Outcome[] = outcomes(p)): string {
   const ctx = context(p, list, posesOf(p));
   const body = listLines(ctx, p.steps, "auto", true, null).lines.map(l => (l ? IND + l : l)).join("\n");

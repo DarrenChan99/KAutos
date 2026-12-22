@@ -316,13 +316,15 @@ it("asks for a Cell in plain words", () => {
   [p] = add(p, "drive", to([600, 800]), id(p, "pickByHive1"), "a");
   [p] = add(p, "shoot");
   const ask = (q: Project) => { const e = safeExport(q, outcomes(q)); return e.state === "asking" ? e.shots.map(s => askText(q, s)) : e.state; };
-  expect(ask(p)).toEqual(["shoot3 aims at Cell A as planned, but at Cell B when shoot2 misses 1 ball."]);
-  expect(ask({ ...p, startDelayMs: 28000 })).toEqual(["KAutos found no run that shows where the robot is when shoot3 shoots, so it can't tell which Cell to aim at."]);
+  expect(ask(p)).toEqual(["shoot3 aims at Cell A after drive1, but at Cell B after drive2."]);
   expect(ask(params(p, "shoot3", { target: "B" }))).toBe("ready");
   let [q] = add(newProject("T"), "drive", to([600, 800]));
   [q] = add(q, "shoot", {}, null, null);
   q = { ...q, steps: q.steps.map(s => ({ ...s, after: { mode: "none" } })) };
-  expect(ask(q)).toEqual(["shoot1 may aim at Cell A or Cell B, depending on how long steps take: drive1 and shoot1 don't wait for each other."]);
+  expect(ask(q)).toEqual(["shoot1 aims at Cell A from the start pose, but at Cell B during drive1, which it doesn't wait for."]);
+  let [r, side] = add(newProject("T"), "pickBySide");
+  [r] = add(r, "shoot", {}, side, "a");
+  expect(ask(r)).toEqual(["shoot1 is on the Low y side of pickBySide1, and no drive or flower there is sure to be over before it, so KAutos can't tell which Cell it aims at."]);
 });
 
 describe("the banner's entry", () => {

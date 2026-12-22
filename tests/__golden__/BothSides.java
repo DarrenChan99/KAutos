@@ -223,7 +223,7 @@ public class BothSides extends KOpMode {
 
         ShootAllAction shoot5 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
         shoot5.setName("shoot5");
-        shoot5.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target when shoot2 misses 1 ball
+        shoot5.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target
         shoot5.setDependentActions(drive5);
         pickByHive1Up.addAction(shoot5);
 
@@ -246,7 +246,7 @@ public class BothSides extends KOpMode {
 
         ShootAllAction shoot6 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
         shoot6.setName("shoot6");
-        shoot6.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target when shoot2 misses 1 ball
+        shoot6.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target
         shoot6.setDependentActions(drive6);
         pickByHive1Up.addAction(shoot6);
         return pickByHive1Up;
@@ -267,7 +267,7 @@ public class BothSides extends KOpMode {
 
         ShootAllAction shoot3 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
         shoot3.setName("shoot3");
-        shoot3.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target, resolved from the sim
+        shoot3.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target
         shoot3.setDependentActions(drive2);
         pickByHive1Down.addAction(shoot3);
 
@@ -300,7 +300,7 @@ public class BothSides extends KOpMode {
 
         ShootAllAction shoot4 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
         shoot4.setName("shoot4");
-        shoot4.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target, resolved from the sim
+        shoot4.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target
         shoot4.setDependentActions(drive4);
         pickByHive1Down.addAction(shoot4);
         return pickByHive1Down;

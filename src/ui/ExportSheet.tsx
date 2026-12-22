@@ -123,7 +123,7 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
               {gaps.unreached.length > 0 && <p>No route gets to {names(gaps.unreached)}. The Java guesses where {gaps.unreached.length > 1 ? "they start" : "it starts"} and gives a drive 15 s, unless you set those. Each guess is marked in the Java.</p>}
               {gaps.assumed.length > 0 && <p>No route takes the branch side that leads to {names(gaps.assumed)}, so KAutos assumed one does. Where {gaps.assumed.length > 1 ? "they start" : "it starts"} or a time limit may be wrong. Each is marked in the Java.</p>}
               {gaps.cut.length > 0 && <p>Force park always stops {names(gaps.cut)} early, so the Java gives {gaps.cut.length > 1 ? "them" : "it"} 15 s.</p>}
-              {some && <p>Only the first {LIMIT} routes were checked. On another one, a Cell, a start or a time limit may be wrong.</p>}
+              {some && <p>Only the first {LIMIT} routes were checked. On another one, a start or a time limit may be wrong.</p>}
             </section>
           )}
           {notes.length > 0 && <section><h3>Change on the robot</h3>{notes.map(n => <p key={n}>{n}</p>)}</section>}
