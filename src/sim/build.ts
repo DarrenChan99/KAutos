@@ -103,7 +103,7 @@ export interface Built {
   hivePicks: Map<string, HivePick>;
   driveStarts: Map<string, Pose>;
   trails: Map<string, Vec[]>;
-  timedOut: Set<string>;
+  timedOut: Map<string, number>;  // drive and flower id → when its path ran out of time
   intakeId: () => string;         // ponytail: last-started intake owns collect events; per-side owners if two intakes overlap
 }
 
@@ -113,7 +113,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
   const hivePicks = new Map<string, HivePick>();
   const turned = new Map<string, "A" | "B">(); // look id → the Cell an assumption puts up before it
   walk(p.steps, s => { const to = assume[s.id]; if (to?.look && s.kind === "pickByHive") turned.set(to.look, to.side === "a" ? s.params.cell : other(s.params.cell)); });
-  const driveStarts = new Map<string, Pose>(), trails = new Map<string, Vec[]>(), timedOut = new Set<string>();
+  const driveStarts = new Map<string, Pose>(), trails = new Map<string, Vec[]>(), timedOut = new Map<string, number>();
   let intakeId = "";
   const reg = <T extends SimAction>(a: T): T => { actions.push(a); return a; };
 
@@ -132,7 +132,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
       world.pose = r.pose;
       clamp?.();
       trails.get(id)!.push({ x: world.pose.x, y: world.pose.y });
-      if (r.timedOut && flagTimeout) timedOut.add(id);
+      if (r.timedOut && flagTimeout) timedOut.set(id, ctx.t);
       return r.done;
     };
   };

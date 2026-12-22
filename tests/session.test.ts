@@ -60,10 +60,25 @@ describe("openAuto", () => {
     st.setItem(KEYS.autos, JSON.stringify({ [bad.id]: bad }));
     const before = st.getItem(KEYS.autos);
     const r = openAuto(st, bad.id);
-    expect(r.error).toMatch(/^Couldn't open "Broken": ./);
+    expect(r.error).toMatchObject({ title: "Couldn't open \"Broken\"", file: "Broken.json" });
+    expect(JSON.parse(r.error!.text)).toEqual(bad);
     expect(r.project.id).not.toBe(bad.id);
     expect(r.project.steps).toEqual([]);
     expect(st.getItem(KEYS.autos)).toBe(before);
+  });
+  it("says so, with a copy, when the open auto isn't one any more, or nothing stored can be read", () => {
+    const st = mem(), half = { name: "Half", steps: [] };
+    st.setItem(KEYS.autos, JSON.stringify({ x: half }));
+    expect(openAuto(st, "x").error).toMatchObject({ title: "Couldn't open \"Half\"", text: JSON.stringify(half) });
+    st.setItem(KEYS.autos, "{oops");
+    for (const id of ["x", null]) expect(openAuto(st, id).error).toMatchObject({ title: "Couldn't read the saved autos", text: "{oops" });
+    expect(st.getItem(KEYS.autos)).toBe("{oops");
+  });
+  it("what can't be opened outlives the saves of the auto opened in its place", () => {
+    const st = mem(), half = { name: "Half", steps: [] };
+    st.setItem(KEYS.autos, JSON.stringify({ x: half }));
+    saveAuto(st, openAuto(st, "x").project);
+    expect(openAuto(st, "x").error!.text).toBe(JSON.stringify(half));
   });
   it("repairs an endless intake without writing", () => {
     const st = mem(), p = tipOnce(), old = { ...p, steps: p.steps.map(s => s.kind === "intake" ? { ...s, params: { side: "back" } } : s) };

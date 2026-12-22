@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Banner } from "./Banner";
 import { findStep, removeStep, setPoints, walk } from "../model/project";
 import type { Project } from "../model/types";
 import { optsOf, type Cause } from "../sim/outcomes";
@@ -8,6 +9,7 @@ import { Field } from "./Field";
 import { Inspector } from "./Inspector";
 import { TestBar } from "./Outcomes";
 import { PathEditor } from "./PathEditor";
+import { entryAt } from "./problems";
 import { keyAction, openAuto, type KeyCmd } from "./session";
 import { Settings } from "./Settings";
 import { StepTree } from "./StepTree";
@@ -36,7 +38,7 @@ async function bootFixture(name: string): Promise<Boot> {
   };
   if (name === "all") Object.values(makers).forEach(stored);
   const make = name === "all" ? Object.values(makers)[0] : makers[name];
-  if (!make) return { ...openAuto(store, null), error: `No fixture "${name}"` };
+  if (!make) return { ...openAuto(store, null), note: `No fixture "${name}"` };
   const { id } = stored(make);
   remember(KEYS.open, id);
 
@@ -65,6 +67,30 @@ export function App() {
   const [boot, setBoot] = useState<Boot | null>(() => (fixture ? null : openAuto(store, recall(KEYS.open))));
   useEffect(() => { if (fixture) void bootFixture(fixture).then(setBoot); }, []);
   return boot && <SessionProvider boot={boot}><Shell /></SessionProvider>;
+}
+
+function download(name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json" })), a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url));
+}
+
+/** The one thing to say over the field: that work isn't being saved, or that an auto couldn't be opened, or else the problems. */
+function Notice() {
+  const { auto, save, openError, dismissOpenError, problems, showProblem, lookBefore } = useSession();
+  const [was, setWas] = useState({ key: "", at: 0 }), at = entryAt(problems, was), q = problems[at];
+  if (q && (q.key !== was.key || at !== was.at)) setWas({ key: q.key, at }); // what is being read, for when the list changes
+  const go = (by: number) => { const to = (at + by + problems.length) % problems.length; setWas({ key: problems[to]!.key, at: to }); };
+  const alone = { index: 0, count: 1, onPrev: () => {}, onNext: () => {} };
+
+  if (typeof save === "object") return <Banner severity="error" title="Not saved" detail={`${save.error.replace(/^Could not save: |\.$/g, "")}. Download a copy to keep your work`} {...alone} action={{ label: "Download JSON", onClick: () => download(`${auto.name}.json`, JSON.stringify(auto, null, 2)) }} />;
+  if (openError) return <Banner severity="error" title={openError.title} detail={openError.detail} {...alone} action={{ label: "Download copy", onClick: () => download(openError.file, openError.text) }} onClose={dismissOpenError} />;
+  if (!q) return null;
+  const { stepId } = q;
+  return <Banner severity={q.severity} title={q.title} detail={q.detail} index={at} count={problems.length} onPrev={() => go(-1)} onNext={() => go(1)}
+    action={!stepId ? undefined : q.fix === "look" ? { label: "Add a look", onClick: () => lookBefore(stepId) } : { label: "Show", onClick: () => showProblem(q) }} />;
 }
 
 function Shell() {
@@ -132,7 +158,7 @@ function Shell() {
       <TopBar />
       <StepTree />
       <main>
-        <div className="canvas"><Field tool={tool}><PathEditor /></Field><TestBar /></div>
+        <div className="canvas"><Field tool={tool}><PathEditor /></Field><div className="bars"><TestBar /><Notice key={project.id} /></div></div>
         <Timeline />
       </main>
       {settings ? <Settings /> : <Inspector />}

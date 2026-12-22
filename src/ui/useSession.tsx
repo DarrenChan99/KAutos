@@ -1,13 +1,14 @@
 import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Draft } from "../model/history";
-import { findStep, insertStep, newStepsAt } from "../model/project";
+import { addLook, findStep, insertStep, newStepsAt } from "../model/project";
 import type { Branching, Project, StepKind } from "../model/types";
-import { holds, optsOf, PLAN, search, unforced, type Cause } from "../sim/outcomes";
+import { holds, optsOf, PLAN, unforced, type Cause } from "../sim/outcomes";
 import { simulate } from "../sim/simulate";
 import { debounce, KEYS, saveAuto, type Store } from "../store/library";
 import { chooseSide, visibleSel } from "./branch";
 import { causeText } from "./labels";
-import { freshProject, openAuto, sameAuto, THEME_KEY, type Sel, type ThemePref, type Tool } from "./session";
+import { problems as allProblems, runProblems, safeExport, stillShown, survey, type Problem } from "./problems";
+import { freshProject, openAuto, sameAuto, THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
 import { testing, type Found, type TestAction, type Testing } from "./testing";
 import { insertTarget, insertTime, shownSide, startOf, type Spot } from "./tree";
@@ -29,7 +30,7 @@ const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "
 export type Tab = "steps" | "outcomes";
 
 /** What the app opens with. The optional parts come from dev fixture URLs. */
-export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; adding?: boolean; tool?: Tool; settings?: boolean; theme?: ThemePref; test?: Cause[]; tab?: Tab }
+export interface Boot { project: Project; error: OpenError | null; note?: string; sel?: Sel; t?: number; adding?: boolean; tool?: Tool; settings?: boolean; theme?: ThemePref; test?: Cause[]; tab?: Tab }
 
 /** What Add step is open for: the gap that was pressed, or wherever the selection says. */
 export type Adding = "selection" | Spot & { gap: string };
@@ -48,7 +49,8 @@ function useSessionState(boot: Boot) {
   const [adding, setAddingOnly] = useState<Adding | null>(boot.adding ? "selection" : null);
   const [settings, setSettingsOnly] = useState(boot.settings ?? false); // shown in place of the inspector
   const [startConfirmed, setStartConfirmed] = useState(false);
-  const [toast, showToast] = useState<ToastMsg | null>(boot.error === null ? null : { text: boot.error });
+  const [toast, showToast] = useState<ToastMsg | null>(boot.note ? { text: boot.note } : null);
+  const [openError, setOpenError] = useState(boot.error);
 
   // ---- testing. It never changes the auto; a side chosen for viewing has no say in it, so everything is shown as if none were.
   const [tab, setTab] = useState<Tab>(boot.tab ?? "steps");
@@ -67,16 +69,16 @@ function useSessionState(boot: Boot) {
     showToast(was => was?.onUndo ? { ...was, text: `${was.text}. Back to the plan` } : { text: `Back to the plan: "${text}" can't happen any more`, brief: true });
   }, [run, sim, live, auto, test]);
 
-  const [found, setFound] = useState<Found | null>(null);
+  const [found, setFound] = useState<(Found & { problems: Problem[] }) | null>(null);
   const [failedOn, setFailedOn] = useState<Project | null>(null); // the auto whose outcomes couldn't be worked out
   useEffect(() => {
     if (live || found?.auto === auto || failedOn === auto) return;
-    const s = search(auto);
+    const s = survey(unforced(auto));
     const work = () => {
       try {
         for (const until = performance.now() + SLICE_MS; performance.now() < until;) {
           const r = s.next();
-          if (r.done) return setFound({ auto, list: r.value });
+          if (r.done) return setFound({ auto, ...r.value });
         }
       } catch (e) {
         console.error(e);
@@ -89,6 +91,15 @@ function useSessionState(boot: Boot) {
   }, [auto, live, failedOn]);
   const fresh = found?.auto === auto;
   const outcomes = found?.auto.id === auto.id ? found : null; // of this auto, perhaps from before the last edit
+
+  // ---- what goes wrong: in the plan and the run on show at once, in the other outcomes once they are worked out
+  const real = useMemo(() => unforced(run.auto), [run.auto]), planned = !run.test && real === run.auto;
+  const plan = useMemo(() => planned ? sim : simulate(real), [planned, planned ? sim : null, real]);
+  const exp = useMemo(() => safeExport(run.auto, plan), [run.auto, plan]);
+  const problems = useMemo(() => {
+    const others = !outcomes ? [] : outcomes.auto === run.auto ? outcomes.problems : stillShown(outcomes.problems, real, [PLAN, ...(run.test ? [run.test] : [])]);
+    return allProblems(real, plan, exp, run.test ? [...others, ...runProblems(run.project, sim, run.test)] : others);
+  }, [outcomes, run, real, plan, exp, sim]);
 
   const sel = useMemo(() => visibleSel(project, sim, rawSel), [project, sim, rawSel]);
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
@@ -115,7 +126,7 @@ function useSessionState(boot: Boot) {
 
   // ---- project
   const edit = (p: Project) => {
-    setProject(p); show({ type: "edited" }); setSave("saving"); autosave(p);
+    setProject(p); show({ type: "edited" }); setSave(was => typeof was === "object" ? was : "saving"); autosave(p); // an error stands until a save works
     showToast(was => was?.onUndo ? null : was); // its Undo would now undo something else
   };
   /** Runs a change to the draft and shows the result. */
@@ -162,7 +173,8 @@ function useSessionState(boot: Boot) {
   const openId = (id: string) => {
     if (!settled()) return;
     const { project: next, error } = openAuto(store, id);
-    if (error === null) replace(next); else showToast({ text: error });
+    if (error === null) replace(next);
+    setOpenError(error);
   };
   const newAuto = () => { if (settled()) replace(freshProject(store)); };
 
@@ -205,6 +217,19 @@ function useSessionState(boot: Boot) {
   /** The run on show has played to its end. */
   const played = () => { if (tour && tour.at + 1 < tour.list.length) setTime(0); show({ type: "played" }); };
 
+  /** Goes to where a problem happens: its run, its step and its moment. */
+  const showProblem = ({ cause, stepId, t: at }: Problem) => {
+    if (cause) startTest(cause);
+    if (stepId) select({ kind: "step", id: stepId });
+    if (at !== undefined) setTime(at);
+    show({ type: "play", on: false });
+  };
+  const lookBefore = (pickId: string) => {
+    apply(p => addLook(p, pickId));
+    const list = findStep(draft.shown, pickId)!.list;
+    select({ kind: "step", id: list[list.findIndex(s => s.id === pickId) - 1]!.id });
+  };
+
   /** Shows one side of a branch and selects the branch; null follows the sim. Choosing a side is about the plan, so it ends a test. */
   const showSide = (s: Branching, side: "a" | "b" | null) => {
     const planned = test && fresh ? found.list[0]!.picks.find(k => k.stepId === s.id)?.side : null;
@@ -237,7 +262,8 @@ function useSessionState(boot: Boot) {
     sel, select, adding, setAdding, addTarget, addAt, ghostAt, addStep, showSide,
     t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, togglePlay, played,
     tab, setTab, test, shown: test ?? (isForced ? null : PLAN), startTest, tour, playAll, outcomes, fresh, failed: failedOn === auto, retry: () => setFailedOn(null),
-    save, openId, newAuto, libraryVersion,
+    exp, problems, showProblem, lookBefore, openError, dismissOpenError: () => setOpenError(null),
+    auto, save, openId, newAuto, libraryVersion,
     startConfirmed, confirmStart: () => setStartConfirmed(true),
     theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },
     tool, setTool, settings, setSettings, toast, showToast,

@@ -15,6 +15,7 @@ import { fmtMm, fmtNum, fmtS, pathLength, type Range } from "./format";
 import { pickReason, startPose, swapKind, swapProblem } from "./branch";
 import { Icon } from "./Icon";
 import { NumField, TextField } from "./NumField";
+import { problemsIn, type Problem } from "./problems";
 import type { Sel } from "./session";
 import { placeInTrip, shownSide, startOf } from "./tree";
 import { Button, Disclosure, Seg, Stepper } from "./ui";
@@ -24,15 +25,15 @@ const MS: Range = { min: 0, max: END_MS };
 const CELLS = [{ value: "A", label: "Cell A" }, { value: "B", label: "Cell B" }] as const;
 const SIDES = [{ value: "front", label: "Front" }, { value: "back", label: "Back" }] as const;
 
-interface Edit { project: Project; sim: SimResult; apply: (fn: (p: Project) => Project) => void; select: (s: Sel) => void; showSide: (s: Branching, side: "a" | "b" | null) => void; test: Cause[] | null; startTest: (cause: Cause[]) => void }
+interface Edit { project: Project; sim: SimResult; apply: (fn: (p: Project) => Project) => void; select: (s: Sel) => void; showSide: (s: Branching, side: "a" | "b" | null) => void; test: Cause[] | null; startTest: (cause: Cause[]) => void; problems: Problem[] }
 type Of<K extends Step["kind"]> = Extract<Step, { kind: K }>;
 
 export function Inspector() {
-  const { project, sim, sel, save, t, apply, select, showSide, tool, test, startTest } = useSession();
+  const { project, sim, sel, save, t, apply, select, showSide, tool, test, startTest, problems } = useSession();
   const saveError = typeof save === "object" ? save.error : null;
   // Kept as one element, so playing doesn't redraw it. `apply` and `select` work on current state.
   const panel = useMemo(() => {
-    const edit: Edit = { project, sim, apply, select, showSide, test, startTest };
+    const edit: Edit = { project, sim, apply, select, showSide, test, startTest, problems };
     if (sel.kind === "start") return <StartPanel {...edit} />;
     const step = sel.kind === "none" ? undefined : findStep(project, sel.id)?.step;
     if (step?.kind === "drive" && sel.kind === "waypoint") return <PointPanel key={`${step.id}:${sel.index}`} {...edit} step={step} index={sel.index} />;
@@ -43,7 +44,7 @@ export function Inspector() {
         <Sect><TextField key={project.id} label="Name" value={project.name} check={validateProjectName} error={saveError} onCommit={name => apply(p => ({ ...p, name }))} /></Sect>
       </>
     );
-  }, [project, sim, sel, saveError, tool, test]);
+  }, [project, sim, sel, saveError, tool, test, problems]);
   return (
     <aside className="right" aria-label="Inspector">
       <div className="scroll">{panel}<Readouts project={project} sim={sim} t={t} /></div>
@@ -208,18 +209,18 @@ function KindFields({ step, ...edit }: Edit & { step: Step }) {
   }
 }
 
-function BranchFields({ step, project, sim, apply, showSide, test, startTest }: Edit & { step: Branching }) {
+function BranchFields({ step, project, sim, apply, showSide, test, startTest, problems }: Edit & { step: Branching }) {
   const { kind } = step, shown = shownSide(step, sim), reason = pickReason(project, sim, step), span = sim.spans.get(step.id);
   const off = swapProblem(project, step, kind === "pickByHive" ? "pickBySide" : "pickByHive");
   const blind = !!test?.some(c => c.kind === "blind" && c.stepId === step.id), look = sim.picks.get(step.id)?.look;
   const card = (side: "a" | "b") => {
-    const on = side === shown, ran = reason && side === sim.chosen.get(step.id), is = sideCondition(step, side);
+    const on = side === shown, ran = reason && side === sim.chosen.get(step.id), is = sideCondition(step, side), bad = problemsIn(problems, step.branches[side]).length;
     return (
       <button type="button" className={on ? "side on" : "side"} aria-pressed={on} onClick={() => showSide(step, side)}>
         <span className="radio" />
         <span className="t">
           <span>{is[0]!.toUpperCase() + is.slice(1)}</span>
-          <span>{plural(step.branches[side].length, "step")}{ran && span?.end != null && ` · ${span.cut ? "cut off" : "ends"} at ${fmtS(span.end)}`}</span>
+          <span>{plural(step.branches[side].length, "step")}{ran && span?.end != null && ` · ${span.cut ? "cut off" : "ends"} at ${fmtS(span.end)}`}{bad > 0 && <> · <span className="bad-ink">{plural(bad, "problem")}</span></>}</span>
           {ran && <span>{reason.why}</span>}
         </span>
       </button>

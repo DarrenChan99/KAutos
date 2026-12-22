@@ -66,6 +66,12 @@ export function causeText(p: Project, cause: Cause[]): string {
   return parts.map((text, i) => i === 0 ? text : i === parts.length - 1 ? `, and ${text}` : `, ${text}`).join("");
 }
 
+/** The same, to go before what then happens. */
+export const whenText = (p: Project, cause: Cause[]): string => {
+  const text = causeText(p, cause);
+  return text.startsWith("Assuming") ? text : `When ${text.replace(/^Camera/, "the camera")}`; // step names start lower case
+};
+
 /** The cause, and for misses alone what they leave the HIVE like when the next branch asks. */
 export function outcomeTitle(p: Project, { cause, picks, sim }: Outcome): string {
   const from = Math.min(...cause.map(c => c.kind === "miss" ? sim.spans.get(c.stepId)!.start : -1));

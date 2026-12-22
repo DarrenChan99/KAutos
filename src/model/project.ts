@@ -99,8 +99,10 @@ export function newStepsAt(p: Project, owner: string | null, branch: Branch, ind
   const s = newStepAt(p, owner, branch, index, kind);
   if (s.kind !== "pickByHive") return [s];
   const { cell } = s.params, prev = listOf(p, owner, branch)?.[index - 1];
-  return prev?.kind === "look" && prev.params.cell === cell ? [s] : [{ ...newStep(p, "look"), kind: "look", params: { cell } }, s];
+  return prev?.kind === "look" && prev.params.cell === cell ? [s] : [newLook(p, cell), s];
 }
+
+const newLook = (p: Project, cell: "A" | "B"): Step => ({ ...newStep(p, "look"), kind: "look", params: { cell } });
 
 type Named = Pick<Step, "kind" | "name">;
 
@@ -226,6 +228,16 @@ export function updateStep(p: Project, id: string, patch: (s: Step) => Step): Pr
   if (!hit) return p;
   hit.list[hit.list.indexOf(hit.step)] = patch(hit.step);
   endIntakes(q);
+  return stamp(q);
+}
+
+/** A look just before a HIVE branch, at its Cell. It starts when the branch would have, and the branch waits for it. */
+export function addLook(p: Project, pickId: string): Project {
+  const q = clone(p), hit = findStep(q, pickId);
+  if (hit?.step.kind !== "pickByHive") return p;
+  const { step, list } = hit;
+  list.splice(list.indexOf(step), 0, { ...newLook(p, step.params.cell), after: step.after });
+  step.after = { mode: "prev" };
   return stamp(q);
 }
 

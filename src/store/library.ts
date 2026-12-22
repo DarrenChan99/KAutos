@@ -43,6 +43,13 @@ export function loadAuto(st: Store, id: string): Project | null {
   return isProject(p) ? p : null;
 }
 
+/** What is stored for an auto, as text. When nothing stored can be read, all of it, with no name. Null when there is nothing. */
+export function storedText(st: Store, id: string | null): { name: string | null; text: string } | null {
+  const { map, bad } = read(st), v = id === null ? undefined : map[id];
+  if (bad !== null) return { name: null, text: bad };
+  return v === undefined ? null : { name: isObj(v) && typeof v.name === "string" ? v.name : "Untitled", text: JSON.stringify(v) };
+}
+
 export function saveAuto(st: Store, p: Project): { ok: true } | { ok: false; reason: string } {
   const badName = validateProjectName(p.name);
   if (badName) return { ok: false, reason: badName };

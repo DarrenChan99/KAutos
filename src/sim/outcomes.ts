@@ -220,11 +220,10 @@ export function* search(auto: Project): Search<Outcome[]> {
   return [...found.values()].sort((a, b) => a.cause.length - b.cause.length); // the plan was found first, and stays first
 }
 
+const drain = <T>(s: Search<T>): T => { for (;;) { const r = s.next(); if (r.done) return r.value; } };
+
 /** Every way something real can make the auto go, the plan first, and what must be assumed to get to the other steps. At most LIMIT. */
-export function outcomes(p: Project): Outcome[] {
-  const s = search(p);
-  for (;;) { const r = s.next(); if (r.done) return r.value; }
-}
+export const outcomes = (p: Project): Outcome[] => drain(search(p));
 
 /** Does what is being tested still happen in this run, which was made with it? */
 export const holds = (p: Project, sim: SimResult, cause: Cause[]): boolean => cause.every(c => {
@@ -237,16 +236,25 @@ export const holds = (p: Project, sim: SimResult, cause: Cause[]): boolean => ca
   }
 });
 
-/** The steps that run in none of the outcomes, without what is inside them. None when the list may not be complete. */
-export function neverRuns(p: Project, list: Outcome[]): Step[] {
-  const out: Step[] = [], gone = new Set<string>();
-  if (list.length > 0 && list.length < LIMIT) walk(p.steps, (s, _, parent) => {
-    if (list.some(o => runs(o.sim, s.id))) return;
-    gone.add(s.id);
-    if (!parent || !gone.has(parent.id)) out.push(s);
-  });
-  return out;
+/** The steps that run in none of the outcomes, without what is inside them, of those that `count`. None when the list may not be complete. The rows' other causes run only while there is a step to say this of. */
+export function* unreached(p: Project, list: Outcome[], count: (s: Step) => boolean = () => true): Search<Step[]> {
+  const left = new Set<string>();
+  if (list.length > 0 && list.length < LIMIT) walk(p.steps, s => { if (!list.some(o => runs(o.sim, s.id))) left.add(s.id); });
+  const outer = () => {
+    const out: Step[] = [];
+    walk(p.steps, (s, _, parent) => { if (left.has(s.id) && !(parent && left.has(parent.id)) && count(s)) out.push(s); });
+    return out;
+  };
+  const real = unforced(p);
+  for (const cause of list.flatMap(o => o.also)) {
+    if (!outer().length) break;
+    const sim = simulate(real, optsOf(cause));
+    for (const id of left) if (runs(sim, id)) left.delete(id);
+    yield;
+  }
+  return outer();
 }
+export const neverRuns = (p: Project, list: Outcome[]): Step[] => drain(unreached(p, list));
 
 /** The HIVE branches with no look to go by. */
 export function picksWithoutLook(p: Project): Branching[] {

@@ -4,8 +4,8 @@ import { build, type HivePick, type SimOptions } from "./build";
 import { World, type Launch, type Mech, type SimEvent } from "./world";
 
 export interface Frame { t: number; x: number; y: number; deg: number; held: number; up: "A" | "B"; count: number; tips: number; front: Mech["front"]; back: Mech["back"]; arm: Mech["arm"] }
-/** `start` is −1 for a disabled step that never started (then `disabled: true`, `end: null`). */
-export interface Span { stepId: string; start: number; end: number | null; timedOut?: boolean; cut?: boolean; disabled?: boolean }
+/** `start` is −1 for a disabled step that never started (then `disabled: true`, `end: null`). `timedOut`: when a drive or a flower gave up its path. */
+export interface Span { stepId: string; start: number; end: number | null; timedOut?: number; cut?: boolean; disabled?: boolean }
 export interface SimResult {
   frames: Frame[];                      // one per tick, t = 0, 20, …, 30000
   spans: Map<string, Span>;             // every step and generated id that started, plus disabled steps
@@ -50,7 +50,8 @@ export function simulate(p: Project, opts: SimOptions = {}): SimResult {
   for (const a of b.actions) {
     if (a.started) {
       const span: Span = { stepId: a.id, start: a.startT, end: a.done ? a.endT : cut.has(a.id) ? forceParkT : null };
-      if (b.timedOut.has(a.id)) span.timedOut = true;
+      const gaveUp = b.timedOut.get(a.id);
+      if (gaveUp !== undefined) span.timedOut = gaveUp;
       if (cut.has(a.id)) span.cut = true;
       spans.set(a.id, span);
     } else if (a.disabled) spans.set(a.id, { stepId: a.id, start: -1, end: null, disabled: true });

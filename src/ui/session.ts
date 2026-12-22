@@ -1,7 +1,7 @@
 import { findStep, newProject, repair } from "../model/project";
 import type { Project } from "../model/types";
 import { simulate } from "../sim/simulate";
-import { listAutos, loadAuto, loadDefaults, type Store } from "../store/library";
+import { listAutos, loadAuto, loadDefaults, storedText, type Store } from "../store/library";
 
 export type Sel = { kind: "none" } | { kind: "start" } | { kind: "step"; id: string } | { kind: "waypoint"; id: string; index: number };
 export type Tool = "select" | "draw" | "pan";
@@ -17,17 +17,25 @@ export function freshProject(st: Store, alliance: "RED" | "BLUE" = "RED"): Proje
   return { ...newProject(name), ...loadDefaults(st), alliance };
 }
 
-/** Never writes, though an old auto may come back repaired. A stored auto the sim can't run comes back as a fresh project plus the reason. */
-export function openAuto(st: Store, id: string | null): { project: Project; error: string | null } {
+/** What couldn't be opened, and a copy of it: a file's name and its text. */
+export interface OpenError { title: string; detail: string; file: string; text: string }
+
+/** Never writes, though an old auto may come back repaired. A stored auto that can't be read or simulated stays stored, and comes back as a fresh project plus the error. */
+export function openAuto(st: Store, id: string | null): { project: Project; error: OpenError | null } {
   const stored = id === null ? null : loadAuto(st, id);
-  if (!stored) return { project: freshProject(st), error: null };
+  const failed = (): { project: Project; error: OpenError | null } => {
+    const was = storedText(st, id);
+    return { project: freshProject(st), error: was && {
+      title: was.name === null ? "Couldn't read the saved autos" : `Couldn't open "${was.name}"`,
+      detail: "Nothing was deleted. Download a copy to have it repaired", file: `${was.name ?? "saved-autos"}.json`, text: was.text,
+    } };
+  };
+  if (!stored) return failed();
   try {
     const project = repair(stored);
     simulate(project);
     return { project, error: null };
-  } catch (e) {
-    return { project: freshProject(st), error: `Couldn't open "${stored.name}": ${e instanceof Error ? e.message : String(e)}` };
-  }
+  } catch { return failed(); }
 }
 
 /** Nothing to undo between these two. */
