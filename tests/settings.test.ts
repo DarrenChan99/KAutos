@@ -70,6 +70,9 @@ it("says which robot constant to change, only when the simulation no longer matc
   expect(note("robot.vMax", 1800)).toEqual(["Timed at 1800 mm/s. The robot is set to 2100: change PATH_MAX_VELOCITY in PurePursuitConfig to match."]);
   expect(note("robot.pivotMs", 600)).toEqual(["Timed at 600 ms for an intake pivot. The robot is set to 400: change PIVOT_MOVE_MS in IntakeConfig to match."]);
   expect(note("robot.length", 480)).toEqual([]);
+  expect(note("robot.capacity", 3)).toEqual(["Simulated with a capacity of 3. The robot is set to 4: change CAPACITY in BeamBreakConfig to match."]);
+  expect(note("field.cellA.x", 1400)).toEqual(["Simulated with Cell A at 1400, 2114.93. The robot is set to 1456.92, 2114.93: change TARGET_POINT_1 in ShooterConfig to match."]);
+  expect(note("field.cellB.y", 1500)).toEqual(["Simulated with Cell B at 1456.92, 1500. The robot is set to 1456.92, 1504.55: change TARGET_POINT_2 in ShooterConfig to match."]);
 });
 
 describe("numbers from storage", () => {

@@ -42,7 +42,7 @@ export const SETTINGS: { title: string; rows: Setting[] }[] = [
   { title: "Shooting and intake", rows: [
     ms("Shooter ready in", "robot.shotGateMs", 1000, true), // a shot waits no longer than this unless the step says
     ms("Feed time", "robot.shotFeedMs", 5000),
-    { label: "Balls the robot holds", at: ["robot.capacity"], unit: "", min: 1, max: 8, whole: true },
+    { label: "Balls the robot holds", at: ["robot.capacity"], unit: "", min: 1, max: 8, whole: true, robot: { timed: "Simulated with a capacity of #", constant: "CAPACITY", file: "BeamBreakConfig" } },
     { label: "Balls to tip a Cell", at: ["robot.tipThreshold"], unit: "", min: 1, max: 20, whole: true },
     ms("Camera look time", "robot.hiveLookMs", 5000, true),
     { ...mm("Camera can judge the HIVE from", "robot.hiveLookMaxMm", 200, 5000, true), robot: { timed: "Looks are checked against # mm", constant: "HIVE_NO_TAGS_MAX_DIST_MM", file: "AprilTagConfig" } },
@@ -69,8 +69,8 @@ export const SETTINGS: { title: string; rows: Setting[] }[] = [
     ...leg("HIVE left leg", "hiveLegs.0"),
     ...leg("HIVE right leg", "hiveLegs.1"),
     { ...mm("Room under the HIVE", "field.hiveClearance", 0, 2000), note: "Used by collision checks, which aren't built yet" },
-    xy("Cell A", "cellA"),
-    xy("Cell B", "cellB"),
+    { ...xy("Cell A", "cellA"), robot: { timed: "Simulated with Cell A at #", constant: "TARGET_POINT_1", file: "ShooterConfig" } },
+    { ...xy("Cell B", "cellB"), robot: { timed: "Simulated with Cell B at #", constant: "TARGET_POINT_2", file: "ShooterConfig" } },
     ...[0, 1, 2, 3].map(i => xy(`Flower ${i + 1}`, `flowers.${i}.p`, i > 1)),
     mm("Flower size", "field.flowerSize", 10, 500),
     ...[0, 1, 2, 3].map(i => xy(`Garden ball ${i + 1}`, `gardenBalls.${i}`)),
@@ -129,6 +129,9 @@ export function settingsFrom(v: unknown): Settings {
 export const isChanged = (p: Settings, s: Setting): boolean => s.at.some(path => read(p, path) !== read(DEFAULT_SETTINGS, path));
 export const reset = <T extends Settings>(p: T, rows: Setting[]): T => rows.flatMap(r => r.at).reduce((q, path) => write(q, path, read(DEFAULT_SETTINGS, path)), p);
 
-/** What to change on the robot so it does what is timed here. These are numbers every OpMode shares, so the export doesn't touch them. */
-export const robotNotes = (p: Settings, rows = ROWS): string[] => rows.flatMap(r => r.robot && isChanged(p, r)
-  ? [`${r.robot.timed.replace("#", String(read(p, r.at[0])))}. The robot is set to ${read(DEFAULT_SETTINGS, r.at[0])}: change ${r.robot.constant} in ${r.robot.file} to match.`] : []);
+/** What to change on the robot so it does what is simulated here. These are numbers every OpMode shares, so the export doesn't touch them. */
+export const robotNotes = (p: Settings, rows = ROWS): string[] => rows.flatMap(r => {
+  if (!r.robot || !isChanged(p, r)) return [];
+  const at = (from: Settings) => r.at.map(path => read(from, path)).join(", ");
+  return [`${r.robot.timed.replace("#", at(p))}. The robot is set to ${at(DEFAULT_SETTINGS)}: change ${r.robot.constant} in ${r.robot.file} to match.`];
+});
