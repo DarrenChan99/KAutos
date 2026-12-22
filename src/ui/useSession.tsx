@@ -7,7 +7,7 @@ import { simulate } from "../sim/simulate";
 import { debounce, dismiss, KEYS, saveAuto, type Store } from "../store/library";
 import { chooseSide, visibleSel } from "./branch";
 import { causeText } from "./labels";
-import { othersNow, problems as allProblems, runProblems, safeExport, survey, worthSaying, type Problem } from "./problems";
+import { exportNow, othersNow, problems as allProblems, runProblems, survey, worthSaying, type Problem } from "./problems";
 import { freshProject, openAuto, sameAuto, THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
 import { endT, stopT } from "./blocks";
 import { testing, type Found, type TestAction, type Testing } from "./testing";
@@ -95,7 +95,7 @@ function useSessionState(boot: Boot) {
   // ---- what goes wrong: in the plan and the run on show at once, in the other outcomes once they are worked out
   const real = useMemo(() => unforced(run.auto), [run.auto]), planned = !run.test && real === run.auto;
   const plan = useMemo(() => planned ? sim : simulate(real), [planned, planned ? sim : null, real]);
-  const exp = useMemo(() => safeExport(run.auto, plan), [run.auto, plan]);
+  const exp = useMemo(() => exportNow(outcomes, auto, failedOn === auto), [outcomes, auto, failedOn]);
   const problems = useMemo(() => {
     const others = othersNow(outcomes, run.auto, failedOn === run.auto, real, [PLAN, ...(run.test ? [run.test] : [])]);
     return allProblems(real, plan, exp, run.test ? [...others, ...worthSaying(runProblems(run.project, sim, run.test), run.test, outcomes?.list ?? [])] : others);

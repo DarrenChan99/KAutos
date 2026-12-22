@@ -3,6 +3,8 @@ import { newProject } from "../src/model/project";
 import { DEFAULT_SETTINGS, rangeOf, read, robotNotes, SETTINGS, settingsFrom, write } from "../src/model/settings";
 import type { Project } from "../src/model/types";
 import { simulate } from "../src/sim/simulate";
+import { outcomes } from "../src/sim/outcomes";
+import { undecided } from "../src/export/values";
 import { KEYS, loadDefaults, saveAuto, saveDefaults, type Store } from "../src/store/library";
 import { freshProject, openAuto } from "../src/ui/session";
 import { branchAfterTip, flowerTrip, tipOnce } from "./fixtures/projects";
@@ -32,7 +34,8 @@ describe("the sim and the export survive every number the fields allow", () => {
     const sim = simulate(p), max = p.robot.capacity;
     const bad = sim.frames.find(f => ![f.x, f.y, f.deg, f.held, f.count].every(Number.isFinite) || f.held < 0 || f.held > max || !Number.isInteger(f.held));
     expect(bad, what).toBeUndefined();
-    expect(exportOpMode(p, sim), what).not.toMatch(/NaN|Infinity/);
+    const list = outcomes(p);
+    if (!undecided(p, list).length) expect(exportOpMode(p, list), what).not.toMatch(/NaN|Infinity/); // a start delay can leave no time for a shot
   };
   it.each([["flowerTrip", flowerTrip], ["branchAfterTip", branchAfterTip]] as const)("%s", (_, make) => {
     for (const end of ["min", "max"] as const) {

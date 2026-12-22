@@ -77,3 +77,44 @@ export function flowerTrip(): Project {
   [p] = add(p, "shoot");
   return p;
 }
+
+const to = (...points: [x: number, y: number, deg: number][]): Cfg => s => { s.params.waypoints = points.map(([x, y, deg]) => ({ x, y, deg })); };
+
+/** Tips the HIVE and looks, then drives, visits a flower and shoots at auto targets on both sides of the branch. */
+export function bothSides(): Project {
+  let p = tipSteps(newProject("BothSides")), pick: Step;
+  [p] = add(p, "look");
+  [p, pick] = add(p, "pickByHive");
+  const put = (side: "a" | "b") => (kind: StepKind, cfg?: Cfg) => { [p] = add(p, kind, cfg, pick.id, side); }, down = put("b"), up = put("a");
+  down("drive", to([800, 2300, -60]));
+  down("shoot");
+  down("drive", to([1000, 1500, 90], [1200, 700, 90]));
+  down("flower");
+  down("drive", to([900, 1700, 0]));
+  down("shoot");
+  up("drive", to([500, 2900, 0], [850, 2700, 0]));
+  up("shoot");
+  up("flower", s => { s.params.flower = 2; });
+  up("drive", to([700, 1900, 0], [600, 1300, 0]));
+  up("shoot");
+  return p;
+}
+
+/** Up after a miss: shoots at Cell A again, looks again, and branches again. Each inner side drives to a place of its own and shoots. */
+export function branchInBranch(): Project {
+  let p = tipSteps(newProject("BranchInBranch")), outer: Step, inner: Step;
+  [p] = add(p, "look");
+  [p, outer] = add(p, "pickByHive");
+  [p] = add(p, "drive", to([800, 1500, 0]), outer.id, "b");
+  [p] = add(p, "shoot", undefined, outer.id, "b");
+  [p] = add(p, "flower", s => { s.params.flower = 2; }, outer.id, "a");
+  [p] = add(p, "drive", to([800, 2600, 0]), outer.id, "a");
+  [p] = add(p, "shoot", undefined, outer.id, "a");
+  [p] = add(p, "look", undefined, outer.id, "a");
+  [p, inner] = add(p, "pickByHive", undefined, outer.id, "a");
+  for (const [side, y] of [["a", 2900], ["b", 1200]] as const) {
+    [p] = add(p, "drive", to([600, y, 0]), inner.id, side);
+    [p] = add(p, "shoot", undefined, inner.id, side);
+  }
+  return p;
+}

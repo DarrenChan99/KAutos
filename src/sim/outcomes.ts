@@ -1,7 +1,7 @@
 import { reach, resolveDeps } from "../model/deps";
 import { findStep, isBranch, otherSide, walk } from "../model/project";
 import type { Branching, Project, Step } from "../model/types";
-import { looksBefore, type SimOptions } from "./build";
+import { looksBefore, type HivePick, type SimOptions } from "./build";
 import { simulate, type SimResult } from "./simulate";
 import { other as otherCell } from "./world";
 
@@ -66,7 +66,11 @@ type Search<T> = Generator<void, T, void>;
 /** How many things go wrong. */
 const cost = (cause: Cause[]): number => cause.filter(c => c.kind !== "asPlanned").length;
 const guesses = (cause: Cause[]): number => cause.filter(c => c.kind === "assumed").length;
-const runs = (sim: SimResult, id: string): boolean => { const span = sim.spans.get(id); return !!span && !span.disabled; };
+export const isAssumed = (cause: Cause[]): boolean => guesses(cause) > 0;
+export const runs = (sim: SimResult, id: string): boolean => { const span = sim.spans.get(id); return !!span && !span.disabled; };
+/** Did a HIVE branch take the side of the Cell really up? */
+export const wasRight = (p: Project, pickId: string, pick: HivePick): boolean =>
+  (pick.side === "a") === (pick.actual === (findStep(p, pickId)!.step as Extract<Step, { kind: "pickByHive" }>).params.cell);
 const byCamera = (cause: Cause[]): boolean => cause.some(c => c.kind === "blind" || c.kind === "misread");
 /** What a branch did: the side it took, and for a HIVE branch the Cell really up. */
 const sig = (sim: SimResult, id: string): string => `${id}:${sim.chosen.get(id)}${sim.picks.get(id)?.actual ?? ""}`;

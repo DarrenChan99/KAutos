@@ -2,7 +2,7 @@ import { addLook, findStep, insertStep, newProject, newStep, removeStep, updateS
 import type { Branching, Project, Step, StepKind } from "../src/model/types";
 import { LIMIT, neverRuns, optsOf, outcomes, PLAN, withMiss, type Cause } from "../src/sim/outcomes";
 import { simulate } from "../src/sim/simulate";
-import { entryAt, problems as merged, problemsIn, runProblems, othersNow, safeExport, stillShown, survey, type Problem } from "../src/ui/problems";
+import { askText, entryAt, exportNow, problems as merged, problemsIn, runProblems, othersNow, safeExport, stillShown, survey, type Problem } from "../src/ui/problems";
 import { branchAfterTip, flowerTrip, longWait, nested, shootOnly, tipOnce } from "./fixtures/projects";
 
 type Side = "a" | "b" | null;
@@ -21,10 +21,10 @@ const to = (...points: To) => ({ waypoints: points.map(([x, y, deg = 0]) => ({ x
 const clear = (p: Project) => robot(p, { hiveLookMaxMm: 5000 });
 
 /** What the plan alone shows, at once. */
-const problems = (p: Project) => { const sim = simulate(p); return merged(p, sim, safeExport(p, sim)); };
+const problems = (p: Project) => merged(p, simulate(p), { state: "checking" });
 const found = (p: Project) => { const s = survey(p); for (;;) { const r = s.next(); if (r.done) return r.value; } };
 /** What there is to show once every outcome is known. */
-const all = (p: Project) => { const sim = simulate(p); return merged(p, sim, safeExport(p, sim), found(p).problems); };
+const all = (p: Project) => { const { list, problems } = found(p); return merged(p, simulate(p), safeExport(p, list), problems); };
 const say = (list: Problem[]) => list.map(q => `${q.severity}: ${q.title}. ${q.detail}`);
 const titles = (list: Problem[]) => list.map(q => q.title);
 
@@ -203,7 +203,7 @@ describe("every outcome", () => {
   it("errors first, then what the plan does, then by time", () => {
     const q = (key: string, severity: Problem["severity"], t: number, cause: Cause[] = PLAN): Problem => ({ key, severity, title: key, detail: "", t, cause });
     const miss = withMiss(PLAN, "x", 1), p = shootOnly(), sim = simulate(p);
-    const list = merged(p, sim, { ok: false, reason: "no" }, [q("w-miss", "warning", 1, miss), q("w2", "warning", 9), q("w1", "warning", 5), q("e-miss", "error", 1, miss), q("e", "error", 9)]);
+    const list = merged(p, sim, { state: "failed", reason: "no" }, [q("w-miss", "warning", 1, miss), q("w2", "warning", 9), q("w1", "warning", 5), q("e-miss", "error", 1, miss), q("e", "error", 9)]);
     expect(list.map(x => x.key)).toEqual(["e", "export", "e-miss", "w1", "w2", "w-miss"]);
   });
   it("a step that no outcome runs", () => {
@@ -282,25 +282,43 @@ describe("export", () => {
   it("export failure surfaces", () => {
     const p = newProject("Twice");
     p.steps.push({ ...newStep(p, "wait"), name: "a" }, { ...newStep(p, "wait"), name: "a" });
-    const sim = simulate(p), exp = safeExport(p, sim);
-    expect(exp).toEqual({ ok: false, reason: expect.stringMatching(/^duplicate Java identifier "a"/) });
+    const sim = simulate(p), exp = safeExport(p, outcomes(p));
+    expect(exp).toEqual({ state: "failed", reason: expect.stringMatching(/^duplicate Java identifier "a"/) });
     expect(say(merged(p, sim, exp))).toEqual([expect.stringMatching(/^error: Java export failed\. duplicate Java identifier "a"/)]);
   });
   it("a fault of the app's own is logged, and said in plain words", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {}), p = shootOnly(), twice = newProject("Twice");
-    expect(safeExport({ ...p, steps: null as never }, simulate(p))).toEqual({ ok: false, reason: "Something went wrong inside KAutos. Undo your last change, or report it" });
+    expect(safeExport({ ...p, steps: null as never }, outcomes(p))).toEqual({ state: "failed", reason: "Something went wrong inside KAutos. Undo your last change, or report it" });
     expect(log).toHaveBeenCalledTimes(1);
     twice.steps.push({ ...newStep(twice, "wait"), name: "a" }, { ...newStep(twice, "wait"), name: "a" });
-    safeExport(twice, simulate(twice));
+    safeExport(twice, outcomes(twice));
     expect(log).toHaveBeenCalledTimes(1);
     log.mockRestore();
   });
   it("opmode and section targets", () => {
-    const p = nested(), sim = simulate(p), whole = safeExport(p, sim), part = safeExport(p, sim, { section: id(p, "trip") });
-    expect(whole).toMatchObject({ ok: true, name: "Nested.java" });
-    expect(part).toMatchObject({ ok: true, name: "buildTrip.java" });
-    if (part.ok) { expect(part.text).toMatch(/private KActionSet build/); expect(part.text).toContain("\n\n// Call from the parent list:\n"); }
+    const p = nested(), list = outcomes(p), whole = safeExport(p, list), part = safeExport(p, list, { section: id(p, "trip") });
+    expect(whole).toMatchObject({ state: "ready", name: "Nested.java" });
+    expect(part).toMatchObject({ state: "ready", name: "buildTrip.java" });
+    if (part.state === "ready") { expect(part.text).toMatch(/private KActionSet build/); expect(part.text).toContain("\n\n// Call from the parent list:\n"); }
   });
+});
+
+it("exports only the auto its runs were worked out for", () => {
+  const p = shootOnly(), was = { auto: p, list: outcomes(p) }, edited = params(p, "shoot1", { target: "B" });
+  expect(exportNow(was, p, false)).toMatchObject({ state: "ready", text: expect.stringContaining("shoot1.setTargetPoint(ShooterConfig.TARGET_POINT_1);") });
+  expect([exportNow(was, edited, false), exportNow(null, p, false)]).toEqual([{ state: "checking" }, { state: "checking" }]);
+  expect(titles(merged(edited, simulate(edited), exportNow(was, edited, false)))).toEqual(['"shoot1" shoots into the down Cell']); // no export failure while it is checking
+  expect(exportNow(was, p, true).state).toBe("failed");
+});
+
+it("asks for a Cell in plain words", () => {
+  let p = branchAfterTip();
+  [p] = add(p, "drive", to([600, 800]), id(p, "pickByHive1"), "a");
+  [p] = add(p, "shoot");
+  const ask = (q: Project) => { const e = safeExport(q, outcomes(q)); return e.state === "asking" ? e.shots.map(s => askText(q, s)) : e.state; };
+  expect(ask(p)).toEqual(["shoot3 aims at Cell A as planned, but at Cell B when shoot2 misses 1 ball."]);
+  expect(ask({ ...p, startDelayMs: 28000 })).toEqual(["KAutos found no run that shows where the robot is when shoot3 shoots, so it can't tell which Cell to aim at."]);
+  expect(ask(params(p, "shoot3", { target: "B" }))).toBe("ready");
 });
 
 describe("the banner's entry", () => {

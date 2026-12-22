@@ -1,31 +1,52 @@
 import { exportOpMode, exportSection } from "../export/java";
 import { cap, num } from "../export/fmt";
+import { undecided, type Aim, type Undecided } from "../export/values";
 import { findCycles, resolveDeps } from "../model/deps";
 import { findStep, isBranch, walk } from "../model/project";
 import type { Branching, Project, Step } from "../model/types";
-import { picksWithoutLook, PLAN, sameCause, search, unreached, type Cause, type Outcome } from "../sim/outcomes";
-import { looksBefore, type HivePick } from "../sim/build";
+import { isAssumed, picksWithoutLook, PLAN, sameCause, search, unreached, wasRight, type Cause, type Outcome } from "../sim/outcomes";
+import { looksBefore } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
 import type { SimEvent } from "../sim/world";
 import { frameAt } from "./fieldGeom";
 import { fmtS, pathLength } from "./format";
-import { plural, sideName, whenText } from "./labels";
+import { lowerFirst, plural, sideName, whenText } from "./labels";
 import { startOf } from "./tree";
 
 export type ExportTarget = "opmode" | { section: string };
-export type Exported = { ok: true; name: string; text: string } | { ok: false; reason: string };
+/** "checking": the runs of this auto aren't all known yet. "asking": shots that must be given a Cell first. */
+export type Exported =
+  | { state: "ready"; name: string; text: string }
+  | { state: "checking" }
+  | { state: "asking"; shots: Undecided[] }
+  | { state: "failed"; reason: string };
 
-/** The Java and its file name, or why there is none. */
-export function safeExport(p: Project, sim: SimResult, target: ExportTarget = "opmode"): Exported {
+/** The Java and its file name, or why there is none. `list`: every way the auto can go. */
+export function safeExport(p: Project, list: Outcome[], target: ExportTarget = "opmode"): Exported {
   try {
-    if (target === "opmode") return { ok: true, name: `${p.name}.java`, text: exportOpMode(p, sim) };
-    const { method, callLines } = exportSection(p, target.section, sim);
-    return { ok: true, name: `build${cap(findStep(p, target.section)!.step.name)}.java`, text: `${method}\n\n// Call from the parent list:\n${callLines}` };
+    const section = target === "opmode" ? undefined : target.section, shots = undecided(p, list, section);
+    if (shots.length) return { state: "asking", shots };
+    if (section === undefined) return { state: "ready", name: `${p.name}.java`, text: exportOpMode(p, list) };
+    const { method, callLines } = exportSection(p, section, list);
+    return { state: "ready", name: `build${cap(findStep(p, section)!.step.name)}.java`, text: `${method}\n\n// Call from the parent list:\n${callLines}` };
   } catch (e) {
     const [, reason] = /^KAutos export: (.*)$/s.exec(e instanceof Error ? e.message : "") ?? [];
     if (reason === undefined) console.error(e); // a fault of the app's own
-    return { ok: false, reason: reason ?? "Something went wrong inside KAutos. Undo your last change, or report it" };
+    return { state: "failed", reason: reason ?? "Something went wrong inside KAutos. Undo your last change, or report it" };
   }
+}
+
+/** The export of the auto as it is now, never of an earlier version: `found` may be from before the last edit. `failed`: its runs couldn't be worked out. */
+export const exportNow = (found: { auto: Project; list: Outcome[] } | null, auto: Project, failed: boolean, target?: ExportTarget): Exported =>
+  failed ? { state: "failed", reason: "KAutos couldn't check every route this auto can take. Try again from Export Java" }
+  : found?.auto === auto ? safeExport(auto, found.list, target)
+  : { state: "checking" };
+
+/** What a shot without a settled Cell would do, in words. */
+export function askText(p: Project, { step, aims: [a, b] }: Undecided): string {
+  if (!a || !b) return `KAutos found no run that shows where the robot is when ${step.name} shoots, so it can't tell which Cell to aim at.`;
+  const how = ({ cell, from: { cause } }: Aim) => `at Cell ${cell} ${sameCause(cause, PLAN) ? "as planned" : lowerFirst(whenText(p, cause))}`;
+  return `${step.name} aims ${how(a)}, but ${how(b)}.`;
 }
 
 /** `key`: one per step and rule. `cause`: the run it happens in at `t`; without one it is so whatever happens. `fix`: what the app can do about it. */
@@ -46,10 +67,7 @@ function skipped(sim: SimResult, s: Step): { mm: number; near: number } | null {
 
 const assumes = (s: Branching) => `The robot assumes Cell A is up, so it takes the ${sideName(s, s.kind === "pickByHive" && s.params.cell === "A" ? "a" : "b")} side`;
 
-type HiveBranch = Extract<Step, { kind: "pickByHive" }>;
 const namer = (p: Project) => (id: string): string => findStep(p, id)!.step.name;
-/** Did it take the side of the Cell really up? */
-const wasRight = (s: HiveBranch, pick: HivePick): boolean => (pick.side === "a") === (pick.actual === s.params.cell);
 /** The looks that saw nothing before `t`, and which of them the camera is made to miss in this run. */
 function blanks(sim: SimResult, cause: Cause[], t: number): { all: string[]; tested: string[] } {
   const all = sim.events.filter(e => e.type === "look" && !e.up && e.t <= t).map(e => e.stepId);
@@ -70,7 +88,7 @@ function lookProblem(p: Project, sim: SimResult, cause: Cause[], s: Step): Pick<
   const at = sim.spans.get(s.id)!.start, past = sim.events.filter(e => e.t <= at), nameOf = namer(p), blank = blanks(sim, cause, at);
   const tipAt = past.findLastIndex(e => e.type === "tip"), readAt = past.findLastIndex(e => e.type === "look" && e.stepId === pick.look);
   const none = pick.why === "noReading", since = blank.all.filter(id => past.findLastIndex(e => e.type === "look" && e.stepId === id) > tipAt); // looks that saw nothing since the HIVE last tipped
-  if (none ? blank.tested.length : wasRight(s, pick) || readAt < 0 || readAt > tipAt || past[readAt]!.misread || since.some(id => blank.tested.includes(id))) return null;
+  if (none ? blank.tested.length : wasRight(p, s.id, pick) || readAt < 0 || readAt > tipAt || past[readAt]!.misread || since.some(id => blank.tested.includes(id))) return null;
   const say = (detail: string, fix?: "look") => ({ title: none ? "picks without looking at the HIVE" : "goes by an old look at the HIVE", detail, ...(fix && { fix }) });
 
   const { list } = findStep(p, s.id)!, before = list[list.indexOf(s) - 1];
@@ -94,7 +112,7 @@ function wastedFix(p: Project, sim: SimResult, cause: Cause[], e: SimEvent, told
   let by = findStep(p, e.stepId)!.parent; // the HIVE branch that decided this shot
   while (by && by.kind !== "pickByHive") by = findStep(p, by.id)!.parent;
   const pick = by && sim.picks.get(by.id), from = by && pick ? sim.spans.get(by.id)!.start : -1;
-  if (by && pick && !wasRight(by, pick)) {
+  if (by && pick && !wasRight(p, by.id, pick)) {
     if (told.some(q => q.key === `${by.id}:blind`)) return null;
     const unseen = blanks(sim, cause, from).tested.at(-1);
     if (unseen) return `Check on the robot that ${nameOf(unseen)} can see the HIVE`;
@@ -112,7 +130,7 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
   const out: Problem[] = [], steps = new Map<string, Step>(), when = sameCause(cause, PLAN) ? null : whenText(p, cause);
   walk(p.steps, s => { steps.set(s.id, s); });
   const add = (rule: string, s: Step, t: number, title: string, detail: string, { severity = "warning", fix }: Partial<Pick<Problem, "severity" | "fix">> = {}) => out.push({
-    key: `${s.id}:${rule}`, severity, title: `"${s.name}" ${title}`, detail: when ? `${when}: ${detail[0]!.toLowerCase()}${detail.slice(1)}` : detail, stepId: s.id, t, cause, ...(fix && { fix }),
+    key: `${s.id}:${rule}`, severity, title: `"${s.name}" ${title}`, detail: when ? `${when}: ${lowerFirst(detail)}` : detail, stepId: s.id, t, cause, ...(fix && { fix }),
   });
 
   const noBalls: number[] = []; // when each intake that failed was over
@@ -179,7 +197,6 @@ function setupProblems(p: Project): Problem[] {
   return out;
 }
 
-const isAssumed = (cause: Cause[]): boolean => cause.some(c => c.kind === "assumed");
 /** Of the problems of a run made with `cause`, those to say. One that rests on an assumption speaks only for the steps nothing real gets to. */
 export function worthSaying(found: Problem[], cause: Cause[], list: Outcome[]): Problem[] {
   const real = isAssumed(cause) ? list.filter(o => !isAssumed(o.cause)) : [];
@@ -231,7 +248,7 @@ export function* survey(p: Project): Generator<void, { list: Outcome[]; problems
 
 /** What to show: `sim` is the plan, `others` what is known of other runs. One entry per step and rule, from the plan if it happens there. Errors come first, then what the plan does, then by time. */
 export function problems(p: Project, sim: SimResult, exp: Exported, others: Problem[] = []): Problem[] {
-  const failed: Problem[] = exp.ok ? [] : [{ key: "export", severity: "error", title: "Java export failed", detail: exp.reason }];
+  const failed: Problem[] = exp.state !== "failed" ? [] : [{ key: "export", severity: "error", title: "Java export failed", detail: exp.reason }];
   const rank = (q: Problem) => (q.severity === "error" ? 0 : 2) + (!q.cause || sameCause(q.cause, PLAN) ? 0 : 1);
   return once([...setupProblems(p), ...runProblems(p, sim), ...failed, ...others]).sort((a, b) => rank(a) - rank(b) || (a.t ?? Infinity) - (b.t ?? Infinity) || 0); // Infinity − Infinity is NaN
 }

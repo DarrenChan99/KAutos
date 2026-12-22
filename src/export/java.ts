@@ -2,16 +2,18 @@ import type { NamedPose, Pose, Project, Step } from "../model/types";
 import { findCycles, resolveDeps } from "../model/deps";
 import { findStep, LOOK_TIMEOUT_MS, posesOf } from "../model/project";
 import { DEFAULT_ROBOT } from "../field/robot";
-import { simulate, type SimResult } from "../sim/simulate";
+import { outcomes, PLAN, sameCause, type Outcome } from "../sim/outcomes";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
+import { lowerFirst, whenText } from "../ui/labels";
 import { cap, num, posExpr, samePose } from "./fmt";
 import { classHead, classTail, imports, initMethods, runOpModeHead, runOpModeTail, TEMPLATE_IDENTIFIERS } from "./template";
+import { aimsOf, limitOf, startOf } from "./values";
 
 export { num, posExpr } from "./fmt";
 
 const IND = "        ";
 
-interface Ctx { p: Project; sim: SimResult; poses: NamedPose[]; builders: string[]; pickBySide: boolean; declared: Set<string> }
+interface Ctx { p: Project; list: Outcome[]; poses: NamedPose[]; builders: string[]; pickBySide: boolean; declared: Set<string> }
 
 /** Record a Java identifier; two declarations of one name (or a builder method twice) would not compile. */
 function declare(ctx: Ctx, id: string): void {
@@ -23,8 +25,8 @@ export function errorHeader(n: number): string {
   return `// KAutos: ${n} errors, see checks before running`;
 }
 
-function context(p: Project, sim?: SimResult): Ctx {
-  return { p, sim: sim ?? simulate(p), poses: posesOf(p), builders: [], pickBySide: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
+function context(p: Project, list: Outcome[]): Ctx {
+  return { p, list, poses: posesOf(p), builders: [], pickBySide: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
 }
 
 /** Every step list in the project: the top level, section children and branch lists. */
@@ -39,19 +41,15 @@ function allLists(steps: Step[], out: Step[][] = []): Step[][] {
 
 const branchNames = (s: Step): [string, string] => (s.kind === "pickBySide" ? ["Low", "High"] : ["Up", "Down"]);
 
-/** Simulated duration of a step, or null when the sim never finished it. */
-function simMs(ctx: Ctx, id: string): number | null {
-  const sp = ctx.sim.spans.get(id);
-  return sp && sp.start >= 0 && sp.end !== null ? sp.end - sp.start : null;
-}
+/** Says which run a value is from, unless it is the plan. */
+const source = (ctx: Ctx, what: string, { cause }: Outcome): string =>
+  sameCause(cause, PLAN) ? "" : ` // ${what} ${lowerFirst(whenText(ctx.p, cause))}`;
 
-/** The time limit a drive gets when the step has none: half as long again as the sim took. */
-export const driveTimeoutMs = (simMs: number): number => Math.max(1000, Math.ceil(simMs * 1.5 / 100) * 100);
-
-/** Where a drive or flower path plans from: the user's planStart, else the sim, else the previous drive's end. */
+/** Where a drive or flower path plans from: the user's planStart, else a run that gets to it, else the previous drive's end. */
 function planStart(ctx: Ctx, s: Step & { params: { planStart?: Pose } }, lastEnd: Pose | null): { start: Pose; note: string } {
-  const st = s.params.planStart ?? ctx.sim.driveStarts.get(s.id);
-  return st ? { start: st, note: "" } : { start: lastEnd ?? ctx.p.start, note: " // plan start not simulated" };
+  if (s.params.planStart) return { start: s.params.planStart, note: "" };
+  const found = startOf(ctx.list, s.id);
+  return found ? { start: found.pose, note: source(ctx, "plan start", found.from) } : { start: lastEnd ?? ctx.p.start, note: " // plan start not simulated" };
 }
 
 /** `new` through the setters for one step (not deps, not addAction). Returns the lines and the drive end, if any. */
@@ -60,9 +58,9 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
   declare(ctx, v);
   switch (s.kind) {
     case "drive": {
-      const q = s.params, { start, note } = planStart(ctx, s, lastEnd), ms = simMs(ctx, s.id);
+      const q = s.params, { start, note } = planStart(ctx, s, lastEnd), limit = limitOf(ctx.list, s.id);
       const timeout = q.timeoutMs !== undefined ? `${num(q.timeoutMs)});`
-        : ms !== null ? `${driveTimeoutMs(ms)});` : "15000); // not reached in the sim";
+        : limit ? `${limit.ms});${source(ctx, "longest", limit.from)}` : "15000); // not reached in the sim";
       const lines = [
         `IPurePursuitAction ${v} = new ${q.follower === "legacy" ? "PurePursuitAction" : "AdaptivePurePursuitAction"}(driveTrain);`,
         named,
@@ -79,10 +77,9 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
     case "shoot": {
       const q = s.params, lines = [`ShootAllAction ${v} = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);`, named];
       if (q.target === "auto") {
-        const shot = ctx.sim.events.find(e => e.type === "shot" && e.stepId === s.id);
-        lines.push(shot
-          ? `${v}.setTargetPoint(ShooterConfig.TARGET_POINT_${shot.cell === "B" ? 2 : 1}); // auto target, resolved from the sim`
-          : `${v}.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target, not reached in the sim: defaulted to Cell A`);
+        const [aim, other] = aimsOf(ctx.p, ctx.list, s.id);
+        if (!aim || other) throw new Error(`KAutos export: ${v} needs a Cell`);
+        lines.push(`${v}.setTargetPoint(ShooterConfig.TARGET_POINT_${aim.cell === "B" ? 2 : 1});${source(ctx, "auto target", aim.from) || " // auto target, resolved from the sim"}`);
       } else lines.push(`${v}.setTargetPoint(ShooterConfig.TARGET_POINT_${q.target === "A" ? 1 : 2});`);
       if (q.readyTimeoutMs !== undefined) lines.push(`${v}.setShooterReadyTimeoutMs(${num(q.readyTimeoutMs)});`);
       const feed = q.shootTimeMs ?? ctx.p.robot.shotFeedMs;
@@ -197,8 +194,9 @@ function builder(method: string, set: string, lines: string[], description?: str
   ].join("\n");
 }
 
-export function exportOpMode(p: Project, sim?: SimResult): string {
-  const ctx = context(p, sim);
+/** `list`: every way the auto can go. A shot whose Cell they don't settle is an error; `undecided` finds those first. */
+export function exportOpMode(p: Project, list: Outcome[] = outcomes(p)): string {
+  const ctx = context(p, list);
   const body = listLines(ctx, p.steps, "auto", true, null).lines.map(l => (l ? IND + l : l)).join("\n");
   const builders = ctx.builders.map(b => `\n${b}\n`).join("");
   const used = ctx.poses.slice(2).filter(q => new RegExp(`\\b${q.name}\\b`).test(body + builders));
@@ -221,10 +219,10 @@ export function exportOpMode(p: Project, sim?: SimResult): string {
 }
 
 /** The builder method(s) for one section, and the 3 lines that call it from its parent list. */
-export function exportSection(p: Project, sectionId: string, sim?: SimResult): { method: string; callLines: string } {
+export function exportSection(p: Project, sectionId: string, list: Outcome[] = outcomes(p)): { method: string; callLines: string } {
   const hit = findStep(p, sectionId);
   if (!hit || hit.step.kind !== "section") throw new Error(`No section ${sectionId}`);
-  const ctx = context(p, sim), par = hit.parent;
+  const ctx = context(p, list), par = hit.parent;
   const set = !par ? "auto"
     : par.kind === "section" ? par.name
     : par.name + branchNames(par)["branches" in par && hit.list === par.branches.a ? 0 : 1]; // in a branch builder

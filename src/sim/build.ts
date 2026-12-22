@@ -103,6 +103,7 @@ export interface Built {
   hivePicks: Map<string, HivePick>;
   driveStarts: Map<string, Pose>;
   trails: Map<string, Vec[]>;
+  aims: Map<string, "A" | "B">;   // shoot id → the Cell it aims at
   timedOut: Map<string, number>;  // drive and flower id → when its path ran out of time
   intakeId: () => string;         // ponytail: last-started intake owns collect events; per-side owners if two intakes overlap
 }
@@ -113,7 +114,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
   const hivePicks = new Map<string, HivePick>();
   const turned = new Map<string, "A" | "B">(); // look id → the Cell an assumption puts up before it
   walk(p.steps, s => { const to = assume[s.id]; if (to?.look && s.kind === "pickByHive") turned.set(to.look, to.side === "a" ? s.params.cell : other(s.params.cell)); });
-  const driveStarts = new Map<string, Pose>(), trails = new Map<string, Vec[]>(), timedOut = new Map<string, number>();
+  const driveStarts = new Map<string, Pose>(), trails = new Map<string, Vec[]>(), timedOut = new Map<string, number>(), aims = new Map<string, "A" | "B">();
   let intakeId = "";
   const reg = <T extends SimAction>(a: T): T => { actions.push(a); return a; };
 
@@ -202,7 +203,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
         const total = gate + (s.params.shootTimeMs ?? robot.shotFeedMs);
         let cell: "A" | "B" | undefined, plan: { leaveT: number; landT: number }[] | undefined, next = 0;
         return reg(new Seq(s.id, [(ctx, t0) => {
-          cell ??= world.resolveTarget(s.params.target);
+          if (!cell) aims.set(s.id, cell = world.resolveTarget(s.params.target));
           if (ctx.t - t0 < gate) return false;
           plan ??= feed(world.claim(), ctx.t, t0 + Math.ceil(total / ctx.dt) * ctx.dt, ctx.dt);
           for (; next < plan.length && plan[next]!.leaveT <= ctx.t; next++) {
@@ -275,5 +276,5 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
   const delay = reg(new WaitSim("delayBeforeStart", p.startDelayMs));
   const main = new SimSet("main", [delay, ...buildList(p.steps, delay)]);
   const forcePark = reg(new Seq("forcePark", [drive("forcePark", () => [p.park], { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 3000 })]));
-  return { main, forcePark, actions, picks, hivePicks, driveStarts, trails, timedOut, intakeId: () => intakeId };
+  return { main, forcePark, actions, picks, hivePicks, driveStarts, trails, aims, timedOut, intakeId: () => intakeId };
 }

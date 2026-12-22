@@ -13,6 +13,7 @@ export function tripLabel(steps: Step[]): string {
   return !shoot || shoot.params.target === "auto" ? "Shoot" : `Cell ${shoot.params.target}`;
 }
 
+export const lowerFirst = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
 export const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** What a step waits for, by name. */

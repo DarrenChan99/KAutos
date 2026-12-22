@@ -1,9 +1,13 @@
 import { errorHeader, exportOpMode, exportSection, num, posExpr } from "../src/export/java";
 import { insertStep, newProject, newStep, updateStep, walk } from "../src/model/project";
-import type { Project, Step } from "../src/model/types";
+import type { Branching, Project, Step } from "../src/model/types";
 import { DEFAULT_POSES } from "../src/field/field";
-import { branchAfterTip, flowerTrip, nested, tipOnce } from "./fixtures/projects";
+import { branchAfterTip, branchInBranch, bothSides, flowerTrip, nested, tipOnce } from "./fixtures/projects";
+import { randomAuto, seeded } from "./fixtures/brute";
 import { simulate } from "../src/sim/simulate";
+import { outcomes, type Outcome } from "../src/sim/outcomes";
+import { defaulted, startOf, undecided } from "../src/export/values";
+import { against, chooseSide } from "../src/ui/branch";
 import { TEMPLATE_IDENTIFIERS } from "../src/export/template";
 
 const nameOf = (p: Project, kind: string, nth = 0) => {
@@ -197,13 +201,13 @@ describe("exportOpMode: fix round 1", () => {
     p = insertStep(p, null, null, 0, d);
     const sim = simulate(p), span = sim.spans.get(d.id)!;
     expect(Math.ceil((span.end! - span.start) * 1.5 / 100) * 100).toBeLessThan(1000);
-    expect(exportOpMode(p, sim)).toContain(`${d.name}.setMaxTimeOutMS(1000);`);
+    expect(exportOpMode(p)).toContain(`${d.name}.setMaxTimeOutMS(1000);`);
 
     const q = nested(), qs = simulate(q);
     let id = ""; walk(q.steps, s => { if (s.name === "tripDrive") id = s.id; });
     const sp = qs.spans.get(id)!, want = Math.max(1000, Math.ceil((sp.end! - sp.start) * 1.5 / 100) * 100);
     expect(want).toBeGreaterThan(1000);
-    expect(exportOpMode(q, qs)).toContain(`tripDrive.setMaxTimeOutMS(${want});`);
+    expect(exportOpMode(q)).toContain(`tripDrive.setMaxTimeOutMS(${want});`);
   });
 
   it("a pose tag no longer matching the waypoint writes the literal coordinates", () => {
@@ -247,4 +251,131 @@ test("a feed time other than the robot's own reaches every shot; a step's own ti
   const own = (ms: number) => updateStep(slow, id, s => ({ ...s, params: { ...s.params, shootTimeMs: ms } }) as Step);
   expect(feeds(own(900))).toEqual(["shoot1.setShootTimeMs(3000)", "shoot2.setShootTimeMs(900)"]);
   expect(feeds(own(1200))).toEqual(["shoot1.setShootTimeMs(3000)"]); // the robot's own time already
+});
+
+describe("every side of a branch", () => {
+  const id = (p: Project, name: string) => { let hit = ""; walk(p.steps, s => { if (s.name === name) hit = s.id; }); return hit; };
+  /** The Java line that sets something, without its indent. */
+  const line = (java: string, start: string) => java.split("\n").map(l => l.trim()).find(l => l.startsWith(start));
+  const add = (p: Project, kind: Step["kind"], params: object = {}, owner: string | null = null, side: "a" | "b" | null = null): [Project, string] => {
+    const s = newStep(p, kind);
+    Object.assign(s.params, params);
+    return [insertStep(p, owner, side, 999, s), s.id];
+  };
+  const to = (x: number, y: number) => ({ waypoints: [{ x, y, deg: 0 }] });
+
+  it.each([["BothSides", bothSides], ["BranchInBranch", branchInBranch]])("golden OpMode: %s", async (name, make) => {
+    const p = make(), java = exportOpMode(p);
+    await expect(java).toMatchFileSnapshot(`./__golden__/${name}.java`);
+    expect(java).not.toMatch(/not simulated|not reached/);
+  });
+  it("a step the plan skips gets its start, time and Cell from the simplest run that reaches it, and says which", () => {
+    const p = bothSides(), java = exportOpMode(p), miss = outcomes(p)[1]!.sim, { x, y, deg } = miss.driveStarts.get(id(p, "drive6"))!;
+    expect(line(java, "drive6.setPlanStart")).toBe(`drive6.setPlanStartPosition(new Position(${num(x)}, ${num(y)}, Math.toRadians(${num(deg)}))); // plan start when shoot2 misses 1 ball`);
+    expect(line(java, "drive6.setMaxTime")).toMatch(/^drive6\.setMaxTimeOutMS\(1\d00\); \/\/ longest when shoot2 misses 1 ball$/);
+    expect(line(java, "shoot6.setTarget")).toBe("shoot6.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target when shoot2 misses 1 ball");
+    expect(line(java, "shoot4.setTarget")).toBe("shoot4.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target, resolved from the sim");
+    expect(line(java, "drive2.setPlanStart")).not.toContain("//");
+  });
+  it("a run that rests on an assumption has the last word", () => {
+    const p = bothSides(), miss = outcomes(p)[1]!, guess: Outcome = { ...miss, cause: [{ kind: "assumed", stepId: id(p, "pickByHive1"), side: "a" }] };
+    expect(startOf([guess, miss], id(p, "drive6"))!.from).toBe(miss);
+  });
+  it("what the user set wins", () => {
+    const p = bothSides(), own = updateStep(p, id(p, "drive6"), s => ({ ...s, params: { ...s.params, planStart: { x: 1, y: 2, deg: 3 }, timeoutMs: 700 } }) as Step), java = exportOpMode(own);
+    expect(line(java, "drive6.setPlanStart")).toBe("drive6.setPlanStartPosition(new Position(1, 2, Math.toRadians(3)));");
+    expect(line(java, "drive6.setMaxTime")).toBe("drive6.setMaxTimeOutMS(700);");
+  });
+  /** Down stays where it is, Up drives `far`, and both go on to one drive and one shot. */
+  const joined = (far: number, last?: number) => {
+    let p = branchAfterTip();
+    [p] = add(p, "drive", to(600, far), id(p, "pickByHive1"), "a");
+    if (last) [p] = add(p, "drive", to(700, last));
+    return add(p, "shoot")[0];
+  };
+  it("a drive both sides lead to starts where the plan does, with time for the longest way there", () => {
+    const p = joined(800, 3000), d = id(p, "drive3"), java = exportOpMode(p), ms = (o: Outcome) => { const s = o.sim.spans.get(d)!; return s.end! - s.start; }, [plan, ...rest] = outcomes(p);
+    const longest = Math.max(...rest.map(ms));
+    expect(longest).toBeGreaterThan(ms(plan!) * 1.5);
+    expect(line(java, "drive3.setMaxTime")).toBe(`drive3.setMaxTimeOutMS(${Math.ceil(longest * 1.5 / 100) * 100}); // longest when shoot2 misses 1 ball`);
+    expect(line(java, "drive3.setPlanStart")).not.toContain("//");
+  });
+  it("a shot that would aim at different Cells must be given one", () => {
+    const p = joined(800), shot = id(p, "shoot3"), [q, ...more] = undecided(p, outcomes(p));
+    expect(more).toEqual([]);
+    expect([q!.step.id, q!.aims.map(a => [a.cell, a.from.cause[0]])]).toEqual([shot, [["A", { kind: "asPlanned" }], ["B", { kind: "miss", stepId: id(p, "shoot2"), balls: 1 }]]]);
+    expect(() => exportOpMode(p)).toThrow("KAutos export: shoot3 needs a Cell");
+    const given = updateStep(p, shot, s => ({ ...s, params: { target: "B" } }) as Step);
+    expect(undecided(given, outcomes(given))).toEqual([]);
+    expect(line(exportOpMode(given), "shoot3.setTarget")).toBe("shoot3.setTargetPoint(ShooterConfig.TARGET_POINT_2);");
+  });
+  it("a run where the robot is wrong about the HIVE has no say while another is right", () => {
+    let p = branchAfterTip();
+    p = { ...p, robot: { ...p.robot, hiveLookMaxMm: 5000 } };
+    const pick = id(p, "pickByHive1"), look = id(p, "look1");
+    // Without its look the robot always goes Up: wrongly in the plan, rightly after a miss.
+    p = { ...p, steps: p.steps.filter(s => s.id !== look) };
+    p = updateStep(p, id(p, "shoot2"), s => ({ ...s, params: { target: "auto" } }) as Step); // before the branch, so the plan still counts
+    [p] = add(p, "shoot", {}, pick, "a");
+    const wrong = outcomes(p)[0]!.sim;
+    expect([wrong.picks.get(pick)!.side, wrong.picks.get(pick)!.actual]).toEqual(["a", "B"]);
+    const java = exportOpMode(p);
+    expect(line(java, "shoot3.setTarget")).toBe("shoot3.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target when shoot2 misses 1 ball");
+    expect(line(java, "shoot2.setTarget")).toBe("shoot2.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target, resolved from the sim");
+  });
+  it("no run reaches it: a drive and a flower say so, and a shot must be given its Cell", () => {
+    let p: Project = { ...tipOnce(), startDelayMs: 28000 }, shot: string;
+    [p] = add(p, "flower");
+    const java = exportOpMode(p);
+    expect(line(java, "drive1.setPlanStart")).toBe("drive1.setPlanStartPosition(ROBOT_START_POS); // plan start not simulated");
+    expect(line(java, "drive1.setMaxTime")).toBe("drive1.setMaxTimeOutMS(15000); // not reached in the sim");
+    expect(defaulted(p, outcomes(p)).map(s => s.name)).toEqual(["drive1", "flower1"]);
+    const set = updateStep(p, id(p, "drive1"), s => ({ ...s, params: { ...s.params, planStart: p.start, timeoutMs: 900 } }) as Step);
+    expect(defaulted(set, outcomes(set)).map(s => s.name)).toEqual(["flower1"]);
+    [p, shot] = add(p, "shoot");
+    expect(undecided(p, outcomes(p))).toMatchObject([{ step: { id: shot }, aims: [] }]);
+  });
+  it("a side taken only by assumption, with the robot still on the other half, doesn't settle a Cell; a drive there does", () => {
+    let [p, side] = add(newProject("T"), "pickBySide"), shot: string; // starts at high y
+    [p, shot] = add(p, "shoot", {}, side, "a");
+    expect(outcomes(p).find(o => o.sim.spans.has(shot))!.sim.aims.get(shot)).toBe("A"); // but at low y it would be B
+    expect(undecided(p, outcomes(p))).toMatchObject([{ step: { id: shot }, aims: [] }]);
+    const drive = { ...newStep(p, "drive"), params: { ...newStep(p, "drive").params, ...to(700, 1000) } } as Step, moved = insertStep(p, side, "a", 0, drive);
+    expect(line(exportOpMode(moved), "shoot1.setTarget")).toBe("shoot1.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target assuming the robot is at low y at pickBySide1");
+  });
+  it("only the section's own shots matter to its Java", () => {
+    let [p, group] = add(joined(800), "section");
+    [p] = add(p, "wait", {}, group);
+    expect(undecided(p, outcomes(p))).toHaveLength(1);
+    expect(exportSection(p, group).method).toContain("buildSection1");
+  });
+  it("a side chosen for viewing changes nothing", () => {
+    for (const make of [bothSides, branchInBranch, nested]) {
+      const p = make(), java = exportOpMode(p);
+      walk(p.steps, s => { if (s.kind === "pickByHive" || s.kind === "pickBySide") for (const side of ["a", "b"] as const) expect(exportOpMode(chooseSide(p, s.id, side))).toBe(java); });
+    }
+  });
+  it("aims every auto target as each run does where the robot is right about the HIVE, or asks", () => {
+    let ready = 0, asked = 0, atB = 0;
+    for (let seed = 1; seed <= 60; seed++) {
+      const p = randomAuto(seeded(seed)), shots: Step[] = [];
+      walk(p.steps, s => { if (s.kind === "shoot") { s.params.target = "auto"; shots.push(s); } });
+      const list = outcomes(p);
+      if (undecided(p, list).length) { asked++; expect(() => exportOpMode(p, list)).toThrow(/needs a Cell/); continue; }
+      const java = exportOpMode(p, list);
+      ready++;
+      for (const { sim } of list) {
+        let right = true;
+        walk(p.steps, s => { if (s.kind === "pickByHive" && against(p, sim, s as Branching)) right = false; });
+        if (!right) continue;
+        for (const e of sim.events) {
+          if (e.type !== "shot") continue;
+          const { name } = shots.find(s => s.id === e.stepId)!;
+          expect(java, `seed ${seed}: ${name}`).toContain(`${name}.setTargetPoint(ShooterConfig.TARGET_POINT_${e.cell === "A" ? 1 : 2});`);
+          if (e.cell === "B") atB++;
+        }
+      }
+    }
+    expect(Math.min(ready, asked, atB)).toBeGreaterThan(5);
+  });
 });

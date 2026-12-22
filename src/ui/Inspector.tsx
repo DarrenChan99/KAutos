@@ -1,10 +1,10 @@
 import { useMemo, type CSSProperties, type ReactNode } from "react";
-import { driveTimeoutMs } from "../export/java";
+import { driveTimeoutMs, limitOf } from "../export/values";
 import { samePose } from "../export/fmt";
 import { wrapDeg } from "../field/geom";
 import { addsLoop, INTAKE_MS, LOOK_TIMEOUT_MS, overBefore, posesOf, updateStep, findStep, validateProjectName, validateStepName } from "../model/project";
 import { neighbours, resolveDeps } from "../model/deps";
-import { withCause, withMiss, without, PLAN, type Cause } from "../sim/outcomes";
+import { withCause, withMiss, without, PLAN, type Cause, type Outcome } from "../sim/outcomes";
 import { trips } from "../model/trips";
 import type { After, Branching, Pose, Project, Step, Waypoint } from "../model/types";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
@@ -25,15 +25,15 @@ const MS: Range = { min: 0, max: END_MS };
 const CELLS = [{ value: "A", label: "Cell A" }, { value: "B", label: "Cell B" }] as const;
 const SIDES = [{ value: "front", label: "Front" }, { value: "back", label: "Back" }] as const;
 
-interface Edit { project: Project; sim: SimResult; apply: (fn: (p: Project) => Project) => void; select: (s: Sel) => void; showSide: (s: Branching, side: "a" | "b" | null) => void; test: Cause[] | null; startTest: (cause: Cause[]) => void; problems: Problem[] }
+interface Edit { project: Project; sim: SimResult; list: Outcome[]; apply: (fn: (p: Project) => Project) => void; select: (s: Sel) => void; showSide: (s: Branching, side: "a" | "b" | null) => void; test: Cause[] | null; startTest: (cause: Cause[]) => void; problems: Problem[] }
 type Of<K extends Step["kind"]> = Extract<Step, { kind: K }>;
 
 export function Inspector() {
-  const { project, sim, sel, save, t, apply, select, showSide, tool, test, startTest, problems } = useSession();
+  const { project, sim, sel, save, t, apply, select, showSide, tool, test, startTest, problems, outcomes, fresh } = useSession();
   const saveError = typeof save === "object" ? save.error : null;
   // Kept as one element, so playing doesn't redraw it. `apply` and `select` work on current state.
   const panel = useMemo(() => {
-    const edit: Edit = { project, sim, apply, select, showSide, test, startTest, problems };
+    const edit: Edit = { project, sim, list: fresh ? outcomes!.list : [], apply, select, showSide, test, startTest, problems };
     if (sel.kind === "start") return <StartPanel {...edit} />;
     const step = sel.kind === "none" ? undefined : findStep(project, sel.id)?.step;
     if (step?.kind === "drive" && sel.kind === "waypoint") return <PointPanel key={`${step.id}:${sel.index}`} {...edit} step={step} index={sel.index} />;
@@ -44,7 +44,7 @@ export function Inspector() {
         <Sect><TextField key={project.id} label="Name" value={project.name} check={validateProjectName} error={saveError} onCommit={name => apply(p => ({ ...p, name }))} /></Sect>
       </>
     );
-  }, [project, sim, sel, saveError, tool, test, problems]);
+  }, [project, sim, sel, saveError, tool, test, problems, outcomes, fresh]);
   return (
     <aside className="right" aria-label="Inspector">
       <div className="scroll">{panel}<Readouts project={project} sim={sim} t={t} /></div>
@@ -282,7 +282,7 @@ function LookFields({ step, project, sim, apply }: Edit & { step: Of<"look"> }) 
 }
 
 /** The rarer fields of a kind, or null when it has none. */
-function advanced({ step, project, sim, apply }: Edit & { step: Step }): ReactNode {
+function advanced({ step, project, sim, list, apply }: Edit & { step: Step }): ReactNode {
   const { size } = project.field, { robot } = project;
   const planned = (s: Of<"drive" | "flower">, set: (p: { planStart: Pose | undefined }) => void) => (
     <OptPose label="Plan path from" auto="Simulation" value={s.params.planStart} fallback={startPose(project, sim, s.id)} size={size} onChange={planStart => set({ planStart })} />
@@ -290,7 +290,7 @@ function advanced({ step, project, sim, apply }: Edit & { step: Step }): ReactNo
   switch (step.kind) {
     case "drive": {
       const set = setter(apply, step), q = step.params, span = sim.spans.get(step.id);
-      const limit = span?.end != null && !span.disabled ? driveTimeoutMs(span.end - span.start) : 15000;
+      const limit = limitOf(list, step.id)?.ms ?? (span?.end != null && !span.disabled ? driveTimeoutMs(span.end - span.start) : 15000); // what the Java gets
       return (
         <>
           <OptMs label="Time limit" value={q.timeoutMs} fallback={limit} onChange={n => set({ timeoutMs: n })} />
