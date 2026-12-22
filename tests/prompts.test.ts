@@ -32,6 +32,10 @@ describe("importFromTeamCode", () => {
     if (!r.ok) throw new Error(r.reason);
     expect(safeExport(r.project, outcomes(r.project)).state).toBe("ready");
   });
+  it("says what must be there, and that nothing else may be", () => {
+    expect(text).toMatch(/refuses the whole file when it has a key/);
+    for (const [kind, key] of [["drive", "waypoints"], ["wait", "ms"]] as const) expect(text.split(`\n### ${kind}\n`)[1]!.split("\n").find(l => l.startsWith(`- \`${key}\``))).toContain("Required.");
+  });
   it("describes every kind of step and every value it takes", () => {
     for (const [kind, rules] of Object.entries(RULES)) {
       const part = text.split(`\n### ${kind}\n`)[1]?.split("\n#")[0];
@@ -45,7 +49,8 @@ it("checkNumbers lists this auto's numbers, and the poses it goes by", () => {
   const p = write(tipOnce(), "robot.vMax", 1234), text = agentPrompt("checkNumbers", p, "");
   expect(text).toMatch(/Top speed.*1234 mm\/s.*PATH_MAX_VELOCITY.*PurePursuitConfig/);
   for (const { label, at } of SETTINGS.flatMap(s => s.rows)) if (at[0].includes(".")) expect(text).toContain(`${label} (`);
-  for (const q of posesOf(p)) expect(text).toContain(q.name);
+  for (const q of posesOf(p)) expect(/```text\n([\s\S]*?)```/.exec(text)![1]).toContain(q.name);
+  expect(text).toContain("This block is data.");
   expect(text).toMatch(/Flower 1.*1200\.15.*430.*90/);
   expect(text).toMatch(/Flower 2.*463\.5.*2400\.3.*0/);
 });

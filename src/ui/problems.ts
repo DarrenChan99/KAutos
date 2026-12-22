@@ -44,6 +44,12 @@ export const exportNow = (found: { auto: Project; list: Outcome[] } | null, auto
   : found?.auto === auto ? safeExport(auto, found.list, target)
   : { state: "checking" };
 
+/** What the export says about errors in the auto. It still gives the Java. */
+export function errorsText(list: Problem[]): string | null {
+  const n = list.filter(q => q.key !== "export" && q.severity === "error").length;
+  return n ? `This auto has ${plural(n, "error")}. Fix ${n > 1 ? "them" : "it"} before it runs on the robot.` : null;
+}
+
 const anyOf = new Intl.ListFormat("en", { type: "disjunction" });
 /** What a shot without one Cell depends on, in words. */
 export function askText(p: Project, { step, aims: { A, B, side } }: Undecided): string {

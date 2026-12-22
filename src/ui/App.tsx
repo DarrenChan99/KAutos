@@ -11,7 +11,6 @@ import { Inspector } from "./Inspector";
 import { TestBar } from "./Outcomes";
 import { PathEditor } from "./PathEditor";
 import { entryAt } from "./problems";
-import { autoFile } from "../share/autoFile";
 import { PromptSheet } from "./AgentMenu";
 import { ImportSheet } from "./ImportSheet";
 import { keyAction, openAuto, type KeyCmd } from "./session";
@@ -77,7 +76,7 @@ export function App() {
 
 /** The one thing to say over the field: that work isn't being saved, or that an auto couldn't be opened, or else the problems. */
 function Notice() {
-  const { auto, save, openError, dismissOpenError, problems, showProblem, lookBefore, select } = useSession();
+  const { auto, save, saveFile, openError, dismissOpenError, problems, showProblem, lookBefore, select } = useSession();
   const [was, setWas] = useState({ key: "", at: 0, stepped: false }), at = entryAt(problems, was), q = problems[at];
   if (q && (q.key !== was.key || at !== was.at)) setWas({ key: q.key, at, stepped: was.stepped && q.key === was.key }); // what is being read, for when the list changes
   const go = (by: number) => { const to = (at + by + problems.length) % problems.length; setWas({ key: problems[to]!.key, at: to, stepped: true }); };
@@ -87,7 +86,7 @@ function Notice() {
   if (typeof save === "object") {
     const rename = () => { select({ kind: "none" }); setTimeout(() => document.querySelector<HTMLInputElement>('[aria-label="Inspector"] input')?.focus()); };
     return <Banner severity="error" title="Not saved" detail={`${save.error.replace(/^Could not save: |\.$/g, "")}. ${save.rename ? "Rename this auto to save it" : copy ? "Download both to keep them" : "Download a copy to keep your work"}`} {...alone}
-      actions={[save.rename ? { label: "Rename", onClick: rename } : { label: "Save as file", onClick: () => { const f = autoFile(auto); download(f.name, f.text); } }, ...(copy ? [{ ...copy, label: "Unreadable copy" }] : [])]} />;
+      actions={[save.rename ? { label: "Rename", onClick: rename } : { label: "Save as file", onClick: () => saveFile(auto) }, ...(copy ? [{ ...copy, label: "Unreadable copy" }] : [])]} />;
   }
   if (openError) return <Banner severity="error" title={openError.title} detail={openError.detail} {...alone} actions={[copy!]} onClose={dismissOpenError} />;
   if (!q) return null;

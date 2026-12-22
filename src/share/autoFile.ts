@@ -18,10 +18,10 @@ export const autoFile = (p: Project): { name: string; text: string } =>
 // ---- values. Whatever was written, a value read is one the app could have made itself, or else it is refused and never changed to fit.
 
 class Refusal extends Error {}
-/** Where a value is, for the reason, and what it is held to. */
-interface At { step?: string; part?: string; size: number; poses: Set<string> }
-function refuse(what: string, at?: At): never {
-  throw new Refusal(`${at?.step ? `${at.step}: ` : ""}${what}${at?.part ? ` in ${at.part}` : ""}`);
+/** Where a value is, for the reason, and the poses a point can name. */
+interface At { step?: string; part?: string; poses?: Set<string> }
+function refuse(what: string, at?: At, more = ""): never {
+  throw new Refusal(`${at?.step ? `${at.step}: ` : ""}${what}${at?.part ? ` in ${at.part}` : ""}${more}`);
 }
 
 type Obj = Record<string, unknown>;
@@ -42,16 +42,40 @@ const anyOf = (all: string[]): string => new Intl.ListFormat("en-GB", { type: "d
 /** Someone else's text, to show in a reason. */
 const quoted = (v: unknown): string => { const s = JSON.stringify(v) ?? "nothing"; return s.length > 60 ? `${s.slice(0, 57)}…"` : s; };
 
+const has = (o: Obj, key: string): boolean => Object.hasOwn(o, key);
+
+/** How good a guess the key `b` is for what was written, best first: the same but for capitals, cut short, a letter or two off, with more after it, or no guess at all. */
+function guess(a: string, b: string): number {
+  [a, b] = [a.toLowerCase(), b.toLowerCase()];
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  if (short === long) return 0;
+  if (short.length > 3 && long.startsWith(short)) return short === a ? 1 : 3;
+  if (short.length < 4 || long.length - short.length > 2) return Infinity;
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j); // edits from what is read of `a` to the first j letters of `b`
+  for (let i = 1; i <= a.length; i++) row = row.reduce<number[]>((next, up, j) => [...next, j === 0 ? i : Math.min(up + 1, next[j - 1]! + 1, row[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1))], []);
+  return row[b.length]! <= (short.length < 6 ? 1 : 2) ? 2 : Infinity;
+}
+/** Refuses a key KAutos doesn't know: left out, it could mean another auto. `others`: keys that belong somewhere else, and where. */
+function known(o: Obj, keys: readonly string[], at?: At, ...others: [keys: readonly string[], where: string][]): void {
+  const key = Object.keys(o).find(k => !keys.includes(k));
+  if (key === undefined) return;
+  const where = others.find(([ks]) => ks.includes(key))?.[1], best = Math.min(...keys.map(k => guess(key, k))), like = best < Infinity ? keys.filter(k => guess(key, k) === best) : [];
+  if (where) refuse(`${quoted(key)} belongs ${where}`, at);
+  refuse(`${quoted(key)} isn't a KAutos setting`, at, like.length === 1 ? `. Did you mean ${quoted(like[0])}?` : "");
+}
+function required(o: Obj, key: string, at?: At): unknown {
+  if (!has(o, key)) refuse(`${quoted(key)} is missing`, at);
+  return o[key];
+}
+
 /** `is`: what is allowed, for whoever writes a file. */
 export interface Rule<T = unknown> { is: string; read(v: unknown, key: string, at: At): T }
 
-/** `max` "size": up to the far wall. */
-const num = (unit: string, min: number, max: number | "size"): Rule<number> => ({
-  is: `${unit}, from ${min} to ${max === "size" ? DEFAULT_FIELD.size : max}`,
+const num = (unit: string, min: number, max: number): Rule<number> => ({
+  is: `${unit}, from ${min} to ${max}`,
   read(v, key, at) {
-    const top = max === "size" ? at.size : max;
     if (typeof v !== "number" || !Number.isFinite(v)) refuse(`${key} must be a number`, at);
-    if (v < min || v > top) refuse(`${key} must be between ${min} and ${top}`, at);
+    if (v < min || v > max) refuse(`${key} must be between ${min} and ${max}`, at);
     return v;
   },
 });
@@ -65,20 +89,25 @@ const text: Rule<string> = {
 };
 const ref: Rule<string> = { is: "the name of a step in the same list", read: str };
 
-const MM = num("mm", 0, "size"), DEG = num("degrees", -360, 360);
+/** Places are held to the largest field there is, not to this one: the editor lets a field shrink under them. */
+const MM = num("mm", 0, FIELD_MAX), DEG = num("degrees", -360, 360);
 const pose: Rule<Pose> = {
   is: `\`{ "x", "y", "deg" }\`, with x and y in ${MM.is}, and deg in ${DEG.is}`,
-  read(v, key, at) {
-    const o = obj(v, key, at), here = { ...at, part: key }, deg = DEG.read(o.deg, "deg", here);
-    return { x: MM.read(o.x, "x", here), y: MM.read(o.y, "y", here), deg: Math.abs(deg) > 180 ? wrapDeg(deg) : deg };
-  },
+  read: (v, key, at) => readPose(v, key, at),
 };
+/** `more`: keys beside x, y and deg. */
+function readPose(v: unknown, key: string, at: At, ...more: string[]): Pose {
+  const o = obj(v, key, at), here = { ...at, part: key };
+  known(o, ["x", "y", "deg", ...more], here);
+  const deg = DEG.read(o.deg, "deg", here);
+  return { x: MM.read(o.x, "x", here), y: MM.read(o.y, "y", here), deg: Math.abs(deg) > 180 ? wrapDeg(deg) : deg };
+}
 const points: Rule<Waypoint[]> = {
   is: `a list, in driving order, of ${pose.is}`,
   read: (v, key, at) => list(v, key, MAX_POINTS, at).map((w, i) => {
-    const part = `point ${i + 1}`, out: Waypoint = pose.read(w, part, at), tag = (w as Obj).pose;
+    const part = `point ${i + 1}`, out: Waypoint = readPose(w, part, at, "pose"), tag = (w as Obj).pose;
     if (tag === undefined) return out;
-    if (!at.poses.has(tag as string)) refuse(`there is no pose ${quoted(tag)}`, { ...at, part });
+    if (!at.poses!.has(tag as string)) refuse(`there is no pose ${quoted(tag)}`, { ...at, part });
     return { ...out, pose: tag as string };
   }),
 };
@@ -99,7 +128,12 @@ export const RULES: { [K in StepKind]: { [P in keyof Params<K>]-?: Rule<NonNulla
   pickByHive: { cell: CELL, force: SIDE },
   pickBySide: { force: SIDE },
 };
+/** What a step can't do without. A step list can't either. */
+export const REQUIRED: Partial<Record<StepKind, string>> = { drive: "waypoints", wait: "ms" };
 const KINDS = anyOf(Object.keys(RULES));
+// Records, so that a key added to the type can't be forgotten here.
+const PROJECT_KEYS = Object.keys({ version: 1, id: 1, name: 1, alliance: 1, start: 1, park: 1, forceParkMsLeft: 1, startDelayMs: 1, field: 1, robot: 1, poses: 1, steps: 1, tripColors: 1, updatedAt: 1 } satisfies Record<keyof Project, 1>);
+const STEP_KEYS = Object.keys({ id: 1, name: 1, kind: 1, after: 1, params: 1, color: 1, note: 1, collapsed: 1 } satisfies Record<keyof Step, 1>);
 
 // ---- the parts of an auto
 
@@ -113,8 +147,21 @@ function dig(root: Obj, path: string): unknown {
   }, root);
 }
 
-/** The robot, the field and the auto's times. As in the app, places are held to the largest field there is, not to this one. */
+/** Has `v` only keys that `base` has, all the way down? */
+function sameShape(v: unknown, base: unknown, path: string): void {
+  if (v === undefined || typeof base !== "object" || base === null) return;
+  if (Array.isArray(base)) list(v, path, base.length).forEach((x, i) => sameShape(x, base[i], `${path}.${i}`));
+  else {
+    const o = obj(v, path);
+    known(o, Object.keys(base), { part: path });
+    for (const [k, b] of Object.entries(base)) sameShape(o[k], b, `${path}.${k}`);
+  }
+}
+
+/** The robot, the field and the auto's times. */
 function readSettings(o: Obj): typeof DEFAULT_SETTINGS {
+  sameShape(o.robot, DEFAULT_SETTINGS.robot, "robot");
+  sameShape(o.field, DEFAULT_SETTINGS.field, "field");
   let q = DEFAULT_SETTINGS;
   const rows = SETTINGS.flatMap(s => s.rows).flatMap(row => row.at.map((path, i) => ({ row, path, i, key: `${row.label} (${path})` })));
   for (const { row, path, key } of rows) {
@@ -133,19 +180,20 @@ function readSettings(o: Obj): typeof DEFAULT_SETTINGS {
 }
 
 function readPoses(v: unknown): NamedPose[] {
-  const names = new Set<string>(), at: At = { size: FIELD_MAX, poses: names };
+  const names = new Set<string>();
   return list(v, "poses", MAX_POSES).map((q, i) => {
     const name = str(obj(q, `Pose ${i + 1}`).name, `The name of pose ${i + 1}`);
     const bad = DEFAULT_POSES.some(d => d.name === name) ? null : validatePoseName(name);
     if (bad) refuse(`The pose name ${quoted(name)} can't be used. ${bad}`);
     if (names.has(name)) refuse(`The pose ${quoted(name)} is there twice`);
     names.add(name);
-    return { name, ...pose.read(q, `the pose ${name}`, at) };
+    return { name, ...readPose(q, `the pose ${name}`, {}, "name") };
   });
 }
 
 function readColors(v: unknown): Record<number, string> {
-  return Object.fromEntries(Object.entries(obj(v, "tripColors")).filter(([n]) => /^[1-9]\d{0,2}$/.test(n)).map(([n, c]) => {
+  return Object.fromEntries(Object.entries(obj(v, "tripColors")).map(([n, c]) => {
+    if (!/^[1-9]\d{0,2}$/.test(n)) refuse(`${quoted(n)} isn't a KAutos setting in tripColors`);
     if (typeof c !== "string" || !/^#[\da-f]{6}$/i.test(c)) refuse(`The colour of trip ${n} must be like #a1b2c3`);
     return [n, c];
   }));
@@ -166,18 +214,24 @@ function readSteps(v: unknown, at: At): Step[] {
       const nth = `Step ${i + 1}${inside}`, o = obj(raw, nth), name = o.name === undefined ? "" : str(o.name, "name", { ...at, step: nth });
       const here: At = { ...at, step: name ? `Step ${quoted(name)}` : nth }, { kind } = o;
       if (typeof kind !== "string" || !Object.hasOwn(RULES, kind)) refuse(`${kind === undefined ? "it has no kind" : `there is no kind ${quoted(kind)}`}. Use ${KINDS}`, here);
-      const step = { ...newStep(NO_STEPS, kind as StepKind), name }, params = o.params === undefined ? {} : obj(o.params, "params", here);
+      const step = { ...newStep(NO_STEPS, kind as StepKind), name }, params = o.params === undefined ? {} : obj(o.params, "params", here), values = Object.keys(RULES[step.kind]);
+      const holds = step.kind === "section" ? "children" : step.kind === "pickByHive" || step.kind === "pickBySide" ? "branches" : null, keys = holds ? [...STEP_KEYS, holds] : STEP_KEYS;
+      known(o, keys, here, [values, 'inside "params"']);
+      known(params, values, here, [keys, 'beside "params"']);
+      const needs = REQUIRED[step.kind];
+      if (needs) required(params, needs, here);
       for (const [key, rule] of Object.entries<Rule>(RULES[step.kind])) if (params[key] !== undefined) (step.params as Obj)[key] = rule.read(params[key], key, here);
-      if (typeof o.id === "string" && UUID.test(o.id) && !ids.has(o.id)) step.id = o.id;
+      if (o.id !== undefined && UUID.test(str(o.id, "id", here)) && !ids.has(o.id as string)) step.id = o.id as string;
       ids.add(step.id);
       if (o.color !== undefined) { step.color = str(o.color, "color", here); if (!/^#[\da-f]{6}$/i.test(step.color)) refuse("color must be like #a1b2c3", here); }
       if (o.note !== undefined) step.note = text.read(o.note, "note", here);
       if (o.collapsed !== undefined) step.collapsed = FLAG.read(o.collapsed, "collapsed", here);
       const within = name ? ` in ${quoted(name)}` : ` in step ${i + 1}${inside}`;
-      if (step.kind === "section" && o.children !== undefined) step.children = readList(o.children, "children", within, depth + 1, here);
-      if ((step.kind === "pickByHive" || step.kind === "pickBySide") && o.branches !== undefined) {
-        const sides = obj(o.branches, "branches", here);
-        for (const k of ["a", "b"] as const) if (sides[k] !== undefined) step.branches[k] = readList(sides[k], `branches.${k}`, `${within}, side ${k}`, depth + 1, here);
+      if (step.kind === "section") step.children = readList(required(o, "children", here), "children", within, depth + 1, here);
+      if (step.kind === "pickByHive" || step.kind === "pickBySide") {
+        const sides = obj(required(o, "branches", here), "branches", here), part = { ...here, part: "branches" };
+        known(sides, ["a", "b"], part);
+        for (const k of ["a", "b"] as const) step.branches[k] = readList(required(sides, k, part), `branches.${k}`, `${within}, side ${k}`, depth + 1, here);
       }
       return { step, id: o.id, after: o.after, here };
     });
@@ -199,6 +253,8 @@ function readSteps(v: unknown, at: At): Step[] {
 
 function readAfter(v: unknown, at: At, find: (ref: string) => string): After {
   const o = obj(v, "after", at), mode = oneOf("prev", "withPrev", "custom", "none").read(o.mode, "after.mode", at);
+  known(o, ["mode", "ids"], { ...at, part: "after" });
+  if (mode !== "custom" && has(o, "ids")) refuse('after.ids is only for the mode "custom"', at);
   return mode === "custom" ? { mode, ids: [...new Set(list(o.ids, "after.ids", Infinity, at).map(id => str(id, "after.ids", at)))].map(find) } : { mode };
 }
 
@@ -220,7 +276,19 @@ function jsonIn(text: string): string {
 
 const message = (e: unknown): string => e instanceof Error ? e.message : String(e);
 
-function readAuto(input: string, taken: string[]): Project {
+const names = (all: string[]): string => new Intl.ListFormat("en-GB").format(all);
+
+/** What whoever wrote the file may not expect of the auto. */
+function noteOn({ park, poses }: Project, parkGiven: boolean): string | undefined {
+  // A named pose is shared by being the same in every auto; the start and the park are the auto's own.
+  const moved = poses.filter(q => !["ROBOT_START_POS", "PARK_POSITION"].includes(q.name) && DEFAULT_POSES.some(d => d.name === q.name && (d.x !== q.x || d.y !== q.y || d.deg !== q.deg))).map(q => q.name);
+  return [
+    !parkGiven && `The file has no park position, so this auto has the usual one: x ${park.x}, y ${park.y}, heading ${park.deg}.`,
+    moved.length > 0 && `${names(moved)} ${moved.length > 1 ? "aren't where they are" : "isn't where it is"} on this computer. This auto keeps the numbers from the file.`,
+  ].filter(Boolean).join(" ") || undefined;
+}
+
+function readAuto(input: string, taken: string[]): { project: Project; note?: string } {
   if (input.length > MAX_BYTES) refuse(TOO_BIG);
   const json = jsonIn(input.replace(/^\uFEFF/, "")).trim();
   if (!json) refuse("There is nothing to import");
@@ -231,14 +299,17 @@ function readAuto(input: string, taken: string[]): Project {
   if (typeof file.version === "number" && file.version > VERSION) refuse("This file is from a newer KAutos. Reload this page and try again");
   if (file.version !== VERSION) refuse(`version must be ${VERSION}`);
 
+  known(file, ["app", "version", "project"], undefined, [PROJECT_KEYS, 'inside "project"']);
   const o = obj(file.project, "project"), fresh = newProject(), name = o.name === undefined ? fresh.name : str(o.name, "name"), bad = validateProjectName(name);
   if (bad) refuse(`The name ${quoted(name)} can't be used. ${bad}`);
+  known(o, PROJECT_KEYS, undefined, [Object.keys(DEFAULT_SETTINGS.robot), 'inside "robot"'], [Object.keys(DEFAULT_FIELD), 'inside "field"']);
+  if (o.version !== undefined && o.version !== VERSION) refuse(`version must be ${VERSION} in project`);
   const settings = readSettings(o), poses = o.poses === undefined ? fresh.poses : readPoses(o.poses);
-  const at: At = { size: settings.field.size, poses: new Set([...DEFAULT_POSES, ...poses].map(q => q.name)) };
+  const at: At = { poses: new Set([...DEFAULT_POSES, ...poses].map(q => q.name)) };
   const p: Project = {
     ...fresh, ...settings, name: freeName(new Set(taken), name), poses,
     ...(o.alliance !== undefined && { alliance: oneOf("RED", "BLUE").read(o.alliance, "alliance", at) }),
-    ...(o.start !== undefined && { start: pose.read(o.start, "start", at) }),
+    start: pose.read(required(o, "start"), "start", at),
     ...(o.park !== undefined && { park: pose.read(o.park, "park", at) }),
     ...(o.steps !== undefined && { steps: readSteps(o.steps, at) }),
     ...(o.tripColors !== undefined && { tripColors: readColors(o.tripColors) }),
@@ -252,11 +323,11 @@ function readAuto(input: string, taken: string[]): Project {
     if (s.kind === "intake" && s.params.stopAfter !== stops.get(s.id)) refuse(`Step ${quoted(s.name)}: it can't stop when ${quoted(names.get(s.params.stopAfter!))} ends, because the intake doesn't run until then`);
   });
   try { simulate(q); } catch (e) { refuse(`KAutos can't run this auto: ${message(e)}`); }
-  return q;
+  return { project: q, note: noteOn(q, o.park !== undefined) };
 }
 
-/** An auto from a file or a pasted text, which nobody has checked. It is a new one: `taken` has the names it can't have. Never throws. */
-export function parseAuto(text: string, taken: string[]): { ok: true; project: Project } | { ok: false; reason: string } {
-  try { return { ok: true, project: readAuto(text, taken) }; }
+/** An auto from a file or a pasted text, which nobody has checked. It is a new one: `taken` has the names it can't have. `note`: what to tell about it. Never throws. */
+export function parseAuto(text: string, taken: string[]): { ok: true; project: Project; note?: string } | { ok: false; reason: string } {
+  try { return { ok: true, ...readAuto(text, taken) }; }
   catch (e) { return { ok: false, reason: e instanceof Refusal ? e.message : `KAutos couldn't read this: ${message(e)}` }; }
 }

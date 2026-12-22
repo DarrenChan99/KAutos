@@ -67,15 +67,15 @@ export class Desk {
     return r.ok ? {} : { reason: r.reason };
   }
 
-  /** Stores an auto from a file or a pasted text as a new one, and opens it. The reason when it can't: then nothing has changed. */
-  import(text: string): string | null {
-    if (!this.leave()) return `"${this.auto.name}" isn't saved, so nothing was imported`;
+  /** Stores an auto from a file or a pasted text as a new one, and opens it. When it can't, nothing has changed. */
+  import(text: string): Saved {
+    if (!this.leave()) return { ok: false, reason: `"${this.auto.name}" isn't saved, so nothing was imported` };
     const read = parseAuto(text, listAutos(this.st).map(a => a.name)); // after the save, which can change the names in use
-    if (!read.ok) return read.reason;
+    if (!read.ok) return read;
     const r = restoreAuto(this.st, read.project); // takes the next free name if another tab was quicker
-    if (!r.ok) return `Nothing was imported. ${r.reason}`;
+    if (!r.ok) return { ok: false, reason: `Nothing was imported. ${r.reason}` };
     this.put(r.project, r.text);
-    return null;
+    return { ok: true, note: read.note };
   }
 
   /** In place of the open auto, another one opens before it is deleted. If another tab had changed it too, only the version here goes. */

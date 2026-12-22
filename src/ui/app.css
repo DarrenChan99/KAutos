@@ -555,6 +555,7 @@ body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }
 .pop.agents .mi { height: auto; padding: 8px 12px; display: grid; gap: 0; white-space: normal; }
 .pop.agents .mi.on { background: var(--raised-2); }
 .pop.agents .does { color: var(--text-2); font-size: var(--t-sm); line-height: var(--lh-sm); overflow-wrap: anywhere; }
+.pop.agents .does.bad-ink { color: var(--problem-ink); text-wrap: balance; }
 .pop.agents .off .lbl { color: var(--text-3); }
 .sheet.small { width: min(680px, 100vw - 48px); height: min(520px, 100dvh - 48px); }
 .sheet.small h2 { font: 500 var(--t-lg)/var(--lh-lg) var(--font); }

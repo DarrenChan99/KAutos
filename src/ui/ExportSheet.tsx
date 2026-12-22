@@ -8,7 +8,7 @@ import { LIMIT } from "../sim/outcomes";
 import { COPIED } from "./AgentMenu";
 import { Icon } from "./Icon";
 import { plural } from "../sim/words";
-import { askText, exportNow } from "./problems";
+import { askText, errorsText, exportNow } from "./problems";
 import { Button, download, Key } from "./ui";
 import { useSession } from "./useSession";
 
@@ -136,7 +136,7 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
-      {errors > 0 && <p className="sh-err" role="status"><Icon name="alert" />This auto has {plural(errors, "error")}. Fix {errors > 1 ? "them" : "it"} before it runs on the robot.</p>}
+      {errors > 0 && <p className="sh-err" role="status"><Icon name="alert" />{errorsText(problems)}</p>}
       <div className="sh-f">
         <span className={copied === "refused" ? "bad-ink" : "muted"} role="status">{copied === "refused" ? "The browser didn't allow copying. The Java is selected: press ⌘C" : copied === "prompt" ? COPIED : section ? "" : `Package ${PACKAGE}`}</span>
         <Button className="lg" disabled={!java || !!section} title={section ? "A prompt is for the whole auto" : "A prompt that adds this Java to TeamCode"} onClick={async () => setCopied(await copyPrompt("addToTeamCode") ? "prompt" : null)}><Icon name="terminal" />Copy agent prompt</Button>

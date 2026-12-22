@@ -5,6 +5,7 @@ import { holds, optsOf, PLAN, unforced, type Cause } from "../sim/outcomes";
 import { simulate } from "../sim/simulate";
 import { debounce, dismiss, KEYS, nameProblem, renameAuto, type Store } from "../store/library";
 import { chooseSide, visibleSel } from "./branch";
+import { autoFile, parseAuto } from "../share/autoFile";
 import { agentPrompt, type PromptKind } from "../share/prompts";
 import { causeText } from "../sim/words";
 import { exportNow, othersNow, problems as allProblems, runProblems, survey, worthSaying, type Problem } from "./problems";
@@ -13,7 +14,7 @@ import { THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "
 import { endT, stopT } from "./blocks";
 import { testing, type Found, type TestAction, type Testing } from "./testing";
 import { insertTarget, insertTime, shownSide, startOf, type Spot } from "./tree";
-import type { ToastMsg } from "./ui";
+import { download, type ToastMsg } from "./ui";
 
 /** Looks localStorage up on every call: with storage blocked, merely naming it throws, and library.ts handles a throwing store. */
 export const store: Store = {
@@ -218,13 +219,19 @@ function useSessionState(boot: Boot) {
     const r = desk.duplicate(id);
     if (!r) stays(); else if (r.reason) showToast({ text: `Couldn't duplicate it: ${r.reason}` }); else replaced();
   };
+  const saveFile = (p: Project) => {
+    const { name, text } = autoFile(p), back = parseAuto(text, []);
+    download(name, text);
+    if (!back.ok) showToast({ text: `Saved "${name}", but KAutos can't import it: ${back.reason}` }); // the editor allows more than a file may hold
+  };
   /** The reason when it can't be imported. The sheet closes itself. */
   const importAuto = (text: string): string | null => {
     endDraw();
-    const reason = desk.import(text);
-    if (reason) return reason;
+    const r = desk.import(text);
+    if (!r.ok) return r.reason;
     replaced();
-    showToast({ text: `Imported "${desk.auto.name}"`, brief: true });
+    const done = `Imported "${desk.auto.name}"`;
+    if (r.note) { showToast(null); owe({ text: `${done}. ${r.note}` }); } else showToast({ text: done, brief: true });
     return null;
   };
   const remove = (id: string) => {
@@ -335,7 +342,7 @@ function useSessionState(boot: Boot) {
     tab, setTab, test, shown: test ?? (isForced ? null : PLAN), startTest, tour, playAll, outcomes, fresh, failed: failedOn === auto, retry: () => setFailedOn(null),
     exp, problems, showProblem, lookBefore, openError, dismissOpenError: () => { dismiss(store, openError!); setOpenError(null); },
     auto, save, openId, newAuto, duplicate, remove, rename, library, setLibrary, libraryVersion,
-    importing, setImporting, importAuto, copyPrompt, uncopied, dismissUncopied: () => setUncopied(null),
+    importing, setImporting, importAuto, saveFile, copyPrompt, uncopied, dismissUncopied: () => setUncopied(null),
     startConfirmed, confirmStart: () => setStartConfirmed(true),
     theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },
     tool, setTool, settings, setSettings, exporting, setExporting, toast: toast ?? owed.at(-1) ?? null, showToast, closeToast,

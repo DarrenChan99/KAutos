@@ -365,7 +365,7 @@ describe("importing an auto", () => {
   it("stores the open one's edits first, then opens the file beside what is there", () => {
     const { st, x } = setup("Yankee"), a = tab(st, x.id), { text } = autoFile(auto("Zulu", { startDelayMs: 7 }));
     edit(a, 11); rename(a, "Zulu"); // the name in the file, taken by an edit that isn't stored yet
-    expect(a.import(text)).toBeNull();
+    expect(a.import(text)).toEqual({ ok: true });
     expect(a.auto).toMatchObject({ name: "Zulu2", startDelayMs: 7 });
     expect(names(st)).toEqual(["Yankee", "Zulu", "Zulu2"]);
     expect(loadAuto(st, x.id)).toMatchObject({ name: "Zulu", startDelayMs: 11 });
@@ -375,11 +375,11 @@ describe("importing an auto", () => {
   });
   it("changes nothing when the file is refused, storage is full, or the open auto can't be stored", () => {
     const { st, d, x } = setup(), a = tab(st, x.id), { text } = autoFile(auto("Zulu"));
-    expect(a.import("{}")).toBe("This isn't a KAutos auto");
+    expect(a.import("{}")).toEqual({ ok: false, reason: "This isn't a KAutos auto" });
     d.before = op => { if (op === "set") throw new Error("quota"); };
-    expect(a.import(text)).toBe("Nothing was imported. Could not save: quota");
+    expect(a.import(text)).toEqual({ ok: false, reason: "Nothing was imported. Could not save: quota" });
     edit(a, 11);
-    expect(a.import(text)).toBe('"Xray" isn\'t saved, so nothing was imported');
+    expect(a.import(text)).toEqual({ ok: false, reason: '"Xray" isn\'t saved, so nothing was imported' });
     expect(a.auto).toMatchObject({ id: x.id, startDelayMs: 11 });
     d.before = () => {};
     expect(names(st)).toEqual(["Xray"]);

@@ -3,7 +3,6 @@ import { listAutos, nameProblem, unreadables, type Listed, type Unreadable } fro
 import { plural } from "../sim/words";
 import { ago } from "./ago";
 import { Icon, type IconName } from "./Icon";
-import { autoFile } from "../share/autoFile";
 import { copyName, openAuto } from "./session";
 import { Button, download, Key, Popover } from "./ui";
 import { store, useSession } from "./useSession";
@@ -14,7 +13,7 @@ const NEW = "new", IMPORT = "import";
 
 /** The autos stored in this browser. Focus stays in the search box, but for a rename and a row's menu. */
 export function Library({ button, onClose }: { button: RefObject<HTMLButtonElement | null>; onClose: () => void }) {
-  const { auto, openId, newAuto, setImporting, duplicate, remove, rename, showToast, libraryVersion } = useSession();
+  const { auto, openId, newAuto, setImporting, saveFile, duplicate, remove, rename, showToast, libraryVersion } = useSession();
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState<string | null>(null);     // the auto whose menu is open
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -49,8 +48,7 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
       back();
       const p = id === auto.id ? auto : openAuto(store, id).project; // with the edits that aren't stored yet
       if (p.id !== id) return showToast({ text: "That auto can't be opened, so there is no file of it" });
-      const { name, text } = autoFile(p);
-      download(name, text);
+      saveFile(p);
     },
     remove: (id: string) => {
       const i = rows.findIndex(o => o.key === id);

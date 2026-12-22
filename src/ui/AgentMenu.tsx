@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { PromptKind } from "../share/prompts";
 import { Icon } from "./Icon";
-import type { Exported } from "./problems";
+import { errorsText, type Exported } from "./problems";
 import { Button, Popover } from "./ui";
 import { useSession } from "./useSession";
 
@@ -23,8 +23,9 @@ const noJava = (steps: number, exp: Exported): string | null =>
 
 /** Copies a prompt for a coding agent. */
 export function AgentMenu({ button, onClose }: { button: RefObject<HTMLButtonElement | null>; onClose: () => void }) {
-  const { auto, exp, copyPrompt, showToast, setImporting } = useSession();
-  const why = noJava(auto.steps.length, exp), items = ITEMS.map(m => ({ ...m, off: m.java ? why : null }));
+  const { auto, exp, problems, copyPrompt, showToast, setImporting } = useSession();
+  const why = noJava(auto.steps.length, exp), errors = why ? null : errorsText(problems);
+  const items = ITEMS.map(m => ({ ...m, off: m.java ? why : null, errors: m.java ? errors : null }));
   const [on, setOn] = useState(() => why ? 2 : 0), list = useRef<HTMLDivElement>(null);
   useEffect(() => { list.current!.focus(); }, []);
 
@@ -47,7 +48,7 @@ export function AgentMenu({ button, onClose }: { button: RefObject<HTMLButtonEle
       <div ref={list} className="items" role="menu" tabIndex={-1} aria-label="Agent prompts" aria-activedescendant={`agent-${items[on]!.kind}`} onKeyDown={onKeyDown}>
         {items.map((m, i) => (
           <div key={m.kind} id={`agent-${m.kind}`} role="menuitem" aria-disabled={!!m.off} className={`mi${i === on ? " on" : ""}${m.off ? " off" : ""}`} onPointerMove={() => setOn(i)} onClick={() => void pick(m)}>
-            <span className="lbl">{m.label}</span><span className="does">{m.off ?? m.does}</span>
+            <span className="lbl">{m.label}</span><span className="does">{m.off ?? m.does}</span>{m.errors && <span className="does bad-ink">{m.errors}</span>}
           </div>
         ))}
       </div>
