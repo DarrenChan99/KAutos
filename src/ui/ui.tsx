@@ -27,6 +27,15 @@ export function Stepper({ label, value, max, of, onChange }: { label: string; va
   );
 }
 
+/** Saves a text as a file. No type is given, so no browser adds an ending of its own to the name. */
+export function download(name: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text])), a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url));
+}
+
 export const Key = ({ children }: { children: ReactNode }) => <kbd className="key">{children}</kbd>;
 
 export function Disclosure({ label, children }: { label: string; children: ReactNode }) {

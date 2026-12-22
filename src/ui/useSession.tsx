@@ -30,7 +30,7 @@ const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "
 export type Tab = "steps" | "outcomes";
 
 /** What the app opens with. The optional parts come from dev fixture URLs. */
-export interface Boot { project: Project; error: OpenError | null; note?: string; sel?: Sel; t?: number; adding?: boolean; tool?: Tool; settings?: boolean; theme?: ThemePref; test?: Cause[]; tab?: Tab }
+export interface Boot { project: Project; error: OpenError | null; note?: string; sel?: Sel; t?: number; adding?: boolean; tool?: Tool; settings?: boolean; exporting?: boolean; theme?: ThemePref; test?: Cause[]; tab?: Tab }
 
 /** What Add step is open for: the gap that was pressed, or wherever the selection says. */
 export type Adding = "selection" | Spot & { gap: string };
@@ -48,6 +48,7 @@ function useSessionState(boot: Boot) {
   const [tool, setToolOnly] = useState<Tool>(boot.tool ?? "select");
   const [adding, setAddingOnly] = useState<Adding | null>(boot.adding ? "selection" : null);
   const [settings, setSettingsOnly] = useState(boot.settings ?? false); // shown in place of the inspector
+  const [exporting, setExportingOnly] = useState(!!boot.exporting && boot.project.steps.length > 0);
   const [startConfirmed, setStartConfirmed] = useState(false);
   const [toast, showToast] = useState<ToastMsg | null>(boot.note ? { text: boot.note } : null);
   const [openError, setOpenError] = useState(boot.error);
@@ -151,6 +152,12 @@ function useSessionState(boot: Boot) {
   };
   const select = useCallback((next: Sel) => { endDraw(); setSel(next); setSettingsOnly(false); }, [draft]); // stable while playing
   const setSettings = (open: boolean) => { endDraw(); setSettingsOnly(open); };
+  /** An empty auto has nothing to export. */
+  const setExporting = (open: boolean) => {
+    if (open && !draft.shown.steps.length) return;
+    if (open) { endDraw(); show({ type: "play", on: false }); }
+    setExportingOnly(open);
+  };
   const setAdding = (at: Adding | null) => { if (at !== null) { endDraw(); setTab("steps"); } setAddingOnly(at); };
 
   const step = (dir: "undo" | "redo") => {
@@ -267,7 +274,7 @@ function useSessionState(boot: Boot) {
     auto, save, openId, newAuto, libraryVersion,
     startConfirmed, confirmStart: () => setStartConfirmed(true),
     theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },
-    tool, setTool, settings, setSettings, toast, showToast,
+    tool, setTool, settings, setSettings, exporting, setExporting, toast, showToast,
   };
 }
 

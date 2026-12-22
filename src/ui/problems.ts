@@ -38,7 +38,7 @@ export function safeExport(p: Project, list: Outcome[], target: ExportTarget = "
 
 /** The export of the auto as it is now, never of an earlier version: `found` may be from before the last edit. `failed`: its runs couldn't be worked out. */
 export const exportNow = (found: { auto: Project; list: Outcome[] } | null, auto: Project, failed: boolean, target?: ExportTarget): Exported =>
-  failed ? { state: "failed", reason: "KAutos couldn't check every route this auto can take. Try again from Export Java" }
+  failed ? { state: "failed", reason: "KAutos couldn't check every route this auto can take" }
   : found?.auto === auto ? safeExport(auto, found.list, target)
   : { state: "checking" };
 

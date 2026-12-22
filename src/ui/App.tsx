@@ -5,6 +5,7 @@ import type { Project } from "../model/types";
 import { optsOf, type Cause } from "../sim/outcomes";
 import { simulate } from "../sim/simulate";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
+import { ExportSheet } from "./ExportSheet";
 import { Field } from "./Field";
 import { Inspector } from "./Inspector";
 import { TestBar } from "./Outcomes";
@@ -15,7 +16,7 @@ import { Settings } from "./Settings";
 import { StepTree } from "./StepTree";
 import { Timeline } from "./Timeline";
 import { TopBar } from "./TopBar";
-import { Toast } from "./ui";
+import { download, Toast } from "./ui";
 import { recall, remember, SessionProvider, store, useSession, type Boot } from "./useSession";
 
 const params = new URLSearchParams(location.search);
@@ -27,7 +28,7 @@ const TEXT = "input:not([type=range], [type=checkbox])";
 /** Commands a held key gives only once. */
 const ONCE: KeyCmd[] = ["play", "deleteStep", "deleteNode"];
 
-/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add|settings&tab=outcomes&tool=draw&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
+/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add|settings|export&tab=outcomes&tool=draw&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
 async function bootFixture(name: string): Promise<Boot> {
   const makers: Record<string, () => Project> = await import("../../tests/fixtures/projects");
   const stored = (make: () => Project): Project => {
@@ -47,6 +48,7 @@ async function bootFixture(name: string): Promise<Boot> {
   if (theme === "light" || theme === "dark") boot.theme = theme;
   boot.adding = params.get("open") === "add";
   boot.settings = params.get("open") === "settings";
+  boot.exporting = params.get("open") === "export";
   if (params.get("tool") === "draw") boot.tool = "draw";
   boot.t = Number(params.get("t")) || 0;
   if (params.get("tab") === "outcomes") boot.tab = "outcomes";
@@ -67,14 +69,6 @@ export function App() {
   const [boot, setBoot] = useState<Boot | null>(() => (fixture ? null : openAuto(store, recall(KEYS.open))));
   useEffect(() => { if (fixture) void bootFixture(fixture).then(setBoot); }, []);
   return boot && <SessionProvider boot={boot}><Shell /></SessionProvider>;
-}
-
-function download(name: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: "application/json" })), a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url));
 }
 
 /** The one thing to say over the field: that work isn't being saved, or that an auto couldn't be opened, or else the problems. */
@@ -99,7 +93,7 @@ function Notice() {
 }
 
 function Shell() {
-  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, setAdding, settings, toast, showToast } = useSession();
+  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, setAdding, settings, exporting, setExporting, toast, showToast } = useSession();
 
   // Space presses a button reached with Tab, but plays after a click on one. Read at focus time:
   // Chrome turns :focus-visible on for a clicked button as soon as any key goes down.
@@ -134,6 +128,7 @@ function Shell() {
       back100: () => setT(t - 100),
       fwd100: () => setT(t + 100),
       undo, redo,
+      export: () => setExporting(true),
       addStep: () => setAdding("selection"),
       deleteStep, deleteNode,
       drawUndoPoint: () => { if (sel.kind === "step") apply(p => setPoints(p, sel.id, was => was.slice(0, -1)), "live"); },
@@ -167,6 +162,7 @@ function Shell() {
         <Timeline />
       </main>
       {settings ? <Settings /> : <Inspector />}
+      {exporting && <ExportSheet onClose={() => setExporting(false)} />}
       <Toast msg={toast} onClose={() => showToast(null)} />
     </>
   );
