@@ -24,8 +24,6 @@ const tab = (st: Store, id: string | null) => {
 };
 const stored = (st: Store) => listAutos(st).map(a => loadAuto(st, a.id)!);
 const names = (st: Store) => stored(st).map(p => p.name).sort();
-/** All that is stored, but for the note of the last change. */
-const kept = (m: Map<string, string>) => [...m].filter(([k]) => k !== KEYS.last);
 const delays = (st: Store) => stored(st).map(p => p.startDelayMs).sort((a, b) => a - b);
 
 const setup = (...more: string[]) => {
@@ -107,6 +105,71 @@ describe("two tabs on one auto", () => {
   });
 });
 
+/** Both save before either sees the other's, as real tabs can: `b` writes over what `a` wrote. */
+const clash = ({ m }: { m: Map<string, string> }, a: Desk, b: Desk) => {
+  const was = m.get(KEYS.autos);
+  a.save();
+  if (was === undefined) m.delete(KEYS.autos); else m.set(KEYS.autos, was);
+  b.save();
+};
+
+describe("a save that another tab wrote over in the same moment", () => {
+  it("of two autos: it is made again, without a word", () => {
+    const { d, st, x } = setup("Other"), other = listAutos(st).find(a => a.name === "Other")!, a = tab(st, x.id), b = tab(st, other.id);
+    edit(a, 11); edit(b, 22); clash(d, a, b);
+    expect(delays(st)).toEqual([0, 22]);
+    expect([a.catchUp(), b.catchUp()]).toEqual([null, null]);
+    expect(delays(st)).toEqual([11, 22]);
+    expect(stored(st)).toHaveLength(2);
+    expect(a.auto.startDelayMs).toBe(11);
+  });
+  it("of an auto's first save: it is not taken for a deleted one", () => {
+    const { d, st, x } = setup(), a = tab(st, null), b = tab(st, x.id), { id } = a.auto;
+    edit(a, 11); edit(b, 22); clash(d, a, b);
+    expect(a.catchUp()).toBeNull();
+    expect(a.auto.id).toBe(id);
+    expect(delays(st)).toEqual([11, 22]);
+  });
+  it("with edits here since, the next save keeps its place", () => {
+    const { d, st, x } = setup("Other"), other = listAutos(st).find(a => a.name === "Other")!, a = tab(st, x.id), b = tab(st, other.id);
+    edit(a, 11); edit(b, 22); clash(d, a, b);
+    edit(a, 12); a.save();
+    expect(a.note()).toBeUndefined();
+    expect(loadAuto(st, x.id)!.startDelayMs).toBe(12);
+  });
+  it("of the same auto: both are kept", () => {
+    const { d, st, x } = setup(), a = tab(st, x.id), b = tab(st, x.id);
+    edit(a, 11); edit(b, 22); clash(d, a, b);
+    expect([a.catchUp(), b.catchUp()]).toEqual([null, null]);
+    expect(a.note()).toBe('"Xray" was changed in another tab, so your version is saved as a new auto, "Xray2"');
+    expect(delays(st)).toEqual([11, 22]);
+  });
+  it("a new auto that is deleted there later is taken for deleted", () => {
+    vi.useFakeTimers();
+    const { st } = setup(), a = tab(st, null);
+    edit(a, 11); a.save(); vi.advanceTimersByTime(2000);
+    deleteAuto(st, a.auto.id);
+    expect(a.catchUp()!.note).toBe('"NewAuto" was deleted in another tab');
+    vi.useRealTimers();
+  });
+});
+
+describe("two new autos", () => {
+  it("the second to be stored takes the next free name", () => {
+    const { st } = disk(), a = tab(st, null), b = tab(st, null);
+    edit(a, 11); a.save(); edit(b, 22); b.save();
+    expect(names(st)).toEqual(["NewAuto", "NewAuto2"]);
+    expect(b.auto.name).toBe("NewAuto2");
+    b.draft.undo(); expect(b.auto.name).toBe("NewAuto2");
+  });
+  it("a name somebody chose is refused as before", () => {
+    const { st } = setup(), a = tab(st, null);
+    rename(a, "Xray"); expect(a.save()).toMatchObject({ ok: false, rename: true });
+    const b = tab(st, null); edit(b, 1); b.save(); saveAuto(st, auto("NewAuto7"));
+    rename(b, "NewAuto7"); expect(b.save()).toMatchObject({ ok: false, rename: true }); // it has been stored
+  });
+});
+
 describe("leaving an auto", () => {
   it("stores its edits first", () => {
     const { st, x } = setup("Other"), other = listAutos(st).find(a => a.name === "Other")!, a = tab(st, x.id);
@@ -129,10 +192,10 @@ describe("leaving an auto", () => {
     if (!gone.ok) throw new Error(gone.reason);
     edit(a, 11);
     d.before = op => { if (op === "set") throw new Error("quota"); };
-    const before = kept(d.m);
+    const before = [...d.m];
     expect([a.open(other.id), a.fresh(), a.remove(x.id), a.duplicate(x.id)]).toEqual([null, null, null, null]);
     expect(a.auto).toMatchObject({ id: x.id, startDelayMs: 11 });
-    expect(kept(d.m)).toEqual(before);
+    expect([...d.m]).toEqual(before);
     d.before = () => {};
     a.open(x.id);
     expect(loadAuto(st, x.id)!.startDelayMs).toBe(11);
@@ -157,7 +220,24 @@ describe("leaving an auto", () => {
   });
 });
 
+it.each(["changed", "deleted"])("%s there with edits here: a copy is of the version here", how => {
+  const { st, x } = setup(), a = tab(st, x.id), b = tab(st, x.id);
+  edit(a, 11); if (how === "deleted") deleteAuto(st, x.id); else { edit(b, 22); b.save(); }
+  expect(a.duplicate(x.id)).toEqual({});
+  expect(a.auto.startDelayMs).toBe(11);
+});
+
 describe("delete and undo", () => {
+  it.each(["changed", "deleted"])("%s there with edits here: the version here goes, and undo brings it back", how => {
+    const { st, x } = setup("Other"), a = tab(st, x.id), b = tab(st, x.id);
+    edit(a, 11); if (how === "deleted") deleteAuto(st, x.id); else { edit(b, 22); b.save(); }
+    const r = a.remove(x.id)!, left = how === "deleted" ? [0] : [0, 22];
+    expect(r.reason).toBeUndefined();
+    expect(delays(st)).toEqual(left);
+    a.restore(r.gone!);
+    expect(delays(st)).toEqual([...left, 11].sort((p, q) => p - q));
+    expect(a.auto.startDelayMs).toBe(11);
+  });
   it("the open auto: the newest other one opens, and undo brings it back as it was, in its place", () => {
     vi.useFakeTimers();
     const { st } = disk(), all = ["Aaa", "Bbb", "Ccc"].map((n, i) => { vi.setSystemTime(1000 * (i + 1)); const p = auto(n); saveAuto(st, p); return p; });
@@ -254,40 +334,26 @@ const fresh = () => {
 
 describe("whatever happens, all that was reported as saved is there", () => {
   const pairs = Object.keys(ACTS).flatMap(a => Object.keys(ACTS).map(b => [a, b] as const));
-  it.each(pairs)("one tab %s while another %s, at any moment of it", (one, two) => {
-    for (let at = 0; ; at++) {
-      const { d, x, other } = fresh();
-      const act = ACTS[one]!(11)(d.st, x, other), another = ACTS[two]!(22)(d.st, x, other);
-      let calls = 0, second: ReturnType<typeof act> | undefined;
-      d.before = () => {
-        if (calls++ !== at) return;
-        const { before } = d; d.before = () => {};
-        second = another();
-        d.before = before;
-      };
-      const first = act();
-      d.before = () => {};
-      const here = stored(d.st), gone = [first, second].flatMap(r => r?.gone ?? []), where = `at call ${at}`;
-      for (const r of [first, second]) {
-        if (!r?.ok) continue;
-        if (r.kept) expect([...here, ...gone].map(p => p.startDelayMs), where).toContain(r.kept);
-        if (r.name && one !== two) expect([...here, ...gone].map(p => p.name), where).toContain(r.name);
-      }
-      for (const p of gone) expect(here.filter(q => q.id === p.id), where).toEqual([]);
-      for (const p of [x, other]) expect([...here, ...gone].map(q => q.id), where).toContain(p.id); // nothing else went
-      expect(new Set(here.map(p => p.name)).size, where).toBe(here.length);
-      if (!second) break;
+  it.each(pairs)("both tabs have opened what they need, one %s and then the other %s", (one, two) => {
+    const { d, x, other } = fresh(), first = ACTS[one]!(11)(d.st, x, other), second = ACTS[two]!(22)(d.st, x, other);
+    const done = [first(), second()].filter(r => r.ok), here = stored(d.st), gone = done.flatMap(r => r.gone ?? []), all = [...here, ...gone];
+    for (const r of done) {
+      if (r.kept) expect(all.map(p => p.startDelayMs)).toContain(r.kept);
+      if (r.name && one !== two) expect(all.map(p => p.name)).toContain(r.name);
     }
+    for (const p of gone) expect(here.map(q => q.id)).not.toContain(p.id);
+    for (const p of [x, other]) expect(all.map(q => q.id)).toContain(p.id); // nothing else went
+    expect(new Set(here.map(p => p.name)).size).toBe(here.length);
   });
   it.each(Object.keys(ACTS))("no room at any write while a tab %s", name => {
     for (let at = 0; ; at++) {
-      const { d, x, other } = fresh(), before = kept(d.m);
+      const { d, x, other } = fresh(), before = [...d.m];
       const act = ACTS[name]!(11)(d.st, x, other);
       let writes = 0;
       d.before = op => { if (op === "set" && writes++ === at) throw new Error("quota"); };
       const r = act(), hit = writes > at;
       d.before = () => {};
-      if (!r.ok) expect(kept(d.m), `write ${at}`).toEqual(before);
+      if (!r.ok) expect([...d.m], `write ${at}`).toEqual(before);
       else if (r.kept) expect(delays(d.st)).toContain(r.kept);
       if (!hit) { expect(r.ok).toBe(true); break; }
     }

@@ -1,5 +1,5 @@
 import { freshProject, keyAction, openAuto, sameAuto, validSel, type Sel } from "../src/ui/session";
-import { dismiss, KEYS, listAutos, saveAuto, type Store } from "../src/store/library";
+import { dismiss, KEYS, listAutos, saveAuto, unreadables, type Store } from "../src/store/library";
 import { INTAKE_MS, newProject, updateStep } from "../src/model/project";
 import { tipOnce } from "./fixtures/projects";
 
@@ -124,7 +124,7 @@ describe("what can't be read stays stored and in reach", () => {
     expect(openAuto(st, p.id)).toMatchObject({ opened: true, project: { id: p.id } });
     dismiss(st, openAuto(st, p.id).error!);
     expect(openAuto(st, p.id).error).toBeNull();
-    expect(kept("{oops")).toBe(true);
+    expect(unreadables(st)).toMatchObject([{ name: null, text: "{oops" }]); // still in the library
   });
   it("two corruptions, even at the same moment, are both kept and shown one after the other", () => {
     vi.useFakeTimers();
@@ -168,12 +168,12 @@ describe("what can't be read stays stored and in reach", () => {
     expect(kept("{oops")).toBe(true);
   });
   it("a failed main write leaves an earlier backup and the way to it alone", () => {
-    const { m, st, box } = make("{first"), kept = () => [...m].filter(([k]) => k !== KEYS.last);
+    const { m, st, box } = make("{first");
     saveAuto(st, p); m.set(KEYS.autos, "{second");
-    const before = kept();
+    const before = [...m];
     box.full = k => k === KEYS.autos;
     saveAuto(st, p);
-    expect(kept()).toEqual(before);
+    expect([...m]).toEqual(before);
   });
   it("dismissed before the first save, it is still backed up", () => {
     const { st, kept } = make("{oops");

@@ -13,9 +13,8 @@ const NEW = "new";
 
 /** The autos stored in this browser. Focus stays in the search box, but for a rename and a row's menu. */
 export function Library({ button, onClose }: { button: RefObject<HTMLButtonElement | null>; onClose: () => void }) {
-  const { auto, openId, newAuto, duplicate, remove, rename, libraryVersion } = useSession();
+  const { auto, openId, newAuto, duplicate, remove, rename, showToast, libraryVersion } = useSession();
   const [query, setQuery] = useState("");
-  const [on, setOn] = useState<string | null>(auto.id);
   const [menu, setMenu] = useState<string | null>(null);     // the auto whose menu is open
   const [renaming, setRenaming] = useState<string | null>(null);
   const [now] = useState(Date.now);
@@ -25,11 +24,13 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
     ...listAutos(store).map(a => ({ key: a.id, name: a.name, auto: a })),
     ...unreadables(store).map((bad, i) => ({ key: `unread${i}`, name: bad.name ?? "Unreadable autos", bad })),
   ], [libraryVersion]).map(o => o.key === auto.id ? { ...o, name: auto.name } : o); // renamed, but not stored yet
+  const [picked, setOn] = useState<string | null>(() => (all.find(o => o.key === auto.id) ?? all[0])?.key ?? NEW); // a new auto isn't stored yet
   const matches = (text: string) => all.filter(o => o.name.toLowerCase().includes(text.trim().toLowerCase()));
   const found = matches(query), rows = found.filter(o => o.auto), bad = found.filter(o => o.bad), count = all.filter(o => o.auto).length;
+  const on = picked === NEW || found.some(o => o.key === picked) ? picked : null; // another tab may have deleted it
 
   const show = (key: string | null) => { setOn(key); if (key) document.getElementById(`lib-${key}`)?.scrollIntoView({ block: "nearest" }); };
-  useLayoutEffect(() => { input.current!.focus(); show(auto.id); }, []);
+  useLayoutEffect(() => { input.current!.focus(); show(on); }, []);
   const back = () => { setMenu(null); setRenaming(null); input.current!.focus(); };
   const leave = () => { onClose(); button.current?.focus(); };
 
@@ -77,7 +78,7 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
         <div className="items">
           <div className="group-h">{plural(count, "auto")} on this computer</div>
           {rows.map(({ key, name, auto: a }) => key === renaming
-            ? <Rename key={key} of={a!} name={name} problem={to => nameProblem(store, key, to)} onRename={to => { if (to !== name) { const why = rename(key, to); if (why) return why; } back(); return null; }} onCancel={back} />
+            ? <Rename key={key} of={a!} name={name} problem={to => nameProblem(store, key, to)} onRename={to => rename(key, to)} onLeft={why => { setRenaming(was => was === key ? null : was); if (why) showToast({ text: `Couldn't rename "${name}": ${why}` }); }} onDone={back} />
             : (
               <div key={key} {...option(key)} className={`ar${key === auto.id ? " cur" : ""}${key === on ? " on" : ""}`} onClick={() => choose(key)}>
                 <span className="ck">{key === auto.id && <Icon name="check" />}</span>
@@ -109,20 +110,25 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
 
 const Side = ({ of }: { of: Listed }) => <span className="swatch" style={{ background: of.alliance === "RED" ? "var(--tape-red)" : "var(--tape-blue)" }} />;
 
-function Rename({ of, name, problem, onRename, onCancel }: { of: Listed; name: string; problem: (to: string) => string | null; onRename: (to: string) => string | null; onCancel: () => void }) {
+/** Enter keeps the name, Esc drops it. Leaving it any other way keeps a name that can be used. */
+function Rename({ of, name, problem, onRename, onDone, onLeft }: { of: Listed; name: string; problem: (to: string) => string | null; onRename: (to: string) => string | null; onDone: () => void; onLeft: (why: string | null) => void }) {
   const [to, setTo] = useState(name), [refused, setRefused] = useState<string | null>(null);
   const why = to === name ? null : problem(to) ?? refused, input = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => { input.current!.select(); }, []);
+  const over = useRef(false), left = useRef(() => {});
+  const keep = () => { const no = to === name ? null : onRename(to); over.current = !no; setRefused(no); if (!no) onDone(); };
+  useLayoutEffect(() => { left.current = () => { if (!over.current) { over.current = true; onLeft(to === name || why ? null : onRename(to)); } }; });
+  useLayoutEffect(() => () => left.current(), []); // a press outside takes the whole list away, without a blur
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing || (e.key !== "Enter" && e.key !== "Escape" && e.key !== "Tab")) return;
     e.preventDefault();
     e.stopPropagation(); // Esc leaves the name, not the list
-    if (e.key === "Escape") onCancel(); else if (e.key === "Enter" && !why) setRefused(onRename(to));
+    if (e.key === "Escape") { over.current = true; onDone(); } else if (e.key === "Enter" && !why) keep();
   };
   return (
     <div className="ren">
       <Side of={of} />
-      <span className={why ? "input bad" : "input"}><input ref={input} aria-label={`New name for ${name}`} aria-invalid={!!why} value={to} onChange={e => { setTo(e.target.value); setRefused(null); }} onKeyDown={onKeyDown} spellCheck={false} autoComplete="off" /></span>
+      <span className={why ? "input bad" : "input"}><input ref={input} aria-label={`New name for ${name}`} aria-invalid={!!why} value={to} onChange={e => { setTo(e.target.value); setRefused(null); }} onKeyDown={onKeyDown} onBlur={() => left.current()} spellCheck={false} autoComplete="off" /></span>
       {why && <span className="why" role="alert">{why}</span>}
     </div>
   );

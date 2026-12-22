@@ -3,7 +3,7 @@ import { validateProjectName } from "../model/project";
 import { settingsFrom, type Settings } from "../model/settings";
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-export const KEYS = { autos: "kautos.v1.autos", poses: "kautos.v1.poses", defaults: "kautos.v1.defaults", open: "kautos.v1.open", corrupt: "kautos.v1.corrupt", dismissed: "kautos.v1.dismissed", last: "kautos.v1.last" }; // corrupt: the keys of backups to tell about; dismissed: the ids of unreadable autos not to; last: the last change, see `change`
+export const KEYS = { autos: "kautos.v1.autos", poses: "kautos.v1.poses", defaults: "kautos.v1.defaults", open: "kautos.v1.open", corrupt: "kautos.v1.corrupt", dismissed: "kautos.v1.dismissed" }; // corrupt: the keys of backups to tell about; dismissed: the unreadable autos not to, and the backups, by key
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isPose = (v: unknown) => isObj(v) && ["x", "y", "deg"].every(k => Number.isFinite(v[k]));
@@ -47,8 +47,8 @@ export function loadAuto(st: Store, id: string): Project | null {
   return isProject(p) ? p : null;
 }
 
-/** Stored text that isn't an auto: one entry's, or with no name everything that was stored. */
-export interface Unreadable { name: string | null; text: string; id?: string }
+/** Stored text that isn't an auto: one entry's, or with no name everything that was stored. `backup`: the key it was copied to. */
+export interface Unreadable { name: string | null; text: string; id?: string; backup?: string }
 
 const entryOf = (map: Autos, id: string): Unreadable => { const v = map[id]; return { id, name: isObj(v) && typeof v.name === "string" ? v.name : "Untitled", text: JSON.stringify(v) }; };
 
@@ -69,25 +69,25 @@ function strings(st: Store, key: string): string[] {
   try { const v: unknown = JSON.parse(st.getItem(key) ?? "[]"); return Array.isArray(v) ? v.filter(x => typeof x === "string") : []; } catch { return []; }
 }
 
-/** Everything stored that can't be read. A backup that was dismissed is left out. */
+/** Everything stored that can't be read, dismissed or not. */
 export function unreadables(st: Store): Unreadable[] {
   const { map, bad, failed } = read(st);
   if (failed) return [];
-  const backups = strings(st, KEYS.corrupt).flatMap(key => st.getItem(key) ?? []);
-  return [...(bad === null ? [] : [bad]), ...backups].map((text): Unreadable => ({ name: null, text })).concat(Object.keys(map).filter(k => !isProject(map[k])).map(k => entryOf(map, k)));
+  const backups = strings(st, KEYS.corrupt).flatMap((backup): Unreadable[] => { const text = st.getItem(backup); return text === null ? [] : [{ name: null, text, backup }]; });
+  return [...(bad === null ? [] : [{ name: null, text: bad }]), ...backups, ...Object.keys(map).filter(k => !isProject(map[k])).map(k => entryOf(map, k))];
 }
 
 /** The first thing stored that can't be read and wasn't dismissed. */
 export function unreadable(st: Store): Unreadable | null {
   const dismissed = strings(st, KEYS.dismissed);
-  return unreadables(st).find(u => u.id === undefined || !dismissed.includes(u.id)) ?? null;
+  return unreadables(st).find(u => !dismissed.includes(u.id ?? u.backup ?? "")) ?? null;
 }
 
 /** Stops telling about it. The data itself stays. */
 export function dismiss(st: Store, { id, text }: Pick<Unreadable, "id" | "text">): void {
   try {
-    if (id !== undefined) st.setItem(KEYS.dismissed, JSON.stringify([...new Set([...strings(st, KEYS.dismissed), id])]));
-    else st.setItem(KEYS.corrupt, JSON.stringify(strings(st, KEYS.corrupt).filter(key => st.getItem(key) !== text)));
+    const keys = id !== undefined ? [id] : strings(st, KEYS.corrupt).filter(key => st.getItem(key) === text);
+    st.setItem(KEYS.dismissed, JSON.stringify([...new Set([...strings(st, KEYS.dismissed), ...keys])]));
   } catch { /* it is told again next time */ }
 }
 
@@ -109,54 +109,37 @@ export interface Refused { ok: false; reason: string; rename?: true }
 interface Change { id: string; entry: unknown }
 
 const textOf = (v: unknown): string | null => v === undefined ? null : JSON.stringify(v);
-const using = (map: Autos, { id, entry }: Change): string => JSON.stringify({ ...map, [id]: entry });
-const holds = (map: Autos, { id, entry }: Change): boolean => textOf(map[id]) === textOf(entry);
-
-function lastChange(st: Store): Change & { by: string } | null {
-  try { const v: unknown = JSON.parse(st.getItem(KEYS.last) ?? "null"); return isObj(v) && typeof v.id === "string" && typeof v.by === "string" ? { by: v.by, id: v.id, entry: v.entry } : null; } catch { return null; }
-}
 
 /**
- * Makes one change to the stored autos; `plan` works it out from what is stored now, and may be asked again.
- * localStorage has no lock: another tab can save after this one read the autos, and be written over. So each tab first notes its change under KEYS.last,
- * and one that finds another's note there after writing puts that change back and starts over.
- * ponytail: the note holds one change, so of two that another tab makes within the same few microseconds the first is lost. A key per auto would cure that.
+ * Makes one change to the stored autos: `plan` works it out from what is stored now.
+ * ponytail: localStorage has no lock, and a tab sees another's write only once its own save is over. Of two tabs saving within the same few milliseconds
+ * the last one wins, whichever autos they save; `Desk.catchUp` notices some of it afterwards. A storage key per auto would stop different autos clashing.
  */
 function change(st: Store, verb: "save" | "delete", plan: (now: Read) => Change | Refused): { ok: true } & Change | Refused {
-  const by = crypto.randomUUID();
-  for (;;) {
-    const now = read(st);
-    if (now.failed) return { ok: false, reason: UNREADABLE };
-    const next = plan(now);
-    if ("ok" in next) return next;
-    const old = now.map[next.id], lost = now.bad ?? (old === undefined || isProject(old) ? null : JSON.stringify(old));
-    let unBackUp = () => {};
-    if (lost !== null) {
-      try { unBackUp = backUp(st, lost); }
-      catch (e) { return { ok: false, reason: `Couldn't back up the unreadable autos (${why(e).replace(/\.$/, "")})` }; }
-    }
-    const undo = () => { unBackUp(); st.removeItem(KEYS.last); }; // each try would leave another backup
-    try {
-      try { st.setItem(KEYS.last, JSON.stringify({ by, ...next })); }
-      catch (e) { if (next.entry !== undefined) throw e; st.removeItem(KEYS.last); } // deleting makes room, so it must work without any
-      if (st.getItem(KEYS.autos) !== now.raw) { undo(); continue; }
-      st.setItem(KEYS.autos, using(now.map, next));
-      const last = lastChange(st);
-      if (last?.by === by) return { ok: true, ...next };
-      const { map } = read(st);
-      if (last && !holds(map, last)) st.setItem(KEYS.autos, using(now.map, last));
-      else if (holds(map, next)) return { ok: true, ...next };
-    } catch (e) {
-      try { if (st.getItem(KEYS.autos) === now.raw) undo(); } catch { /* one backup too many */ }
-      return { ok: false, reason: `Could not ${verb}: ${why(e)}` };
-    }
+  const now = read(st);
+  if (now.failed) return { ok: false, reason: UNREADABLE };
+  const next = plan(now);
+  if ("ok" in next) return next;
+  const old = now.map[next.id], lost = now.bad ?? (old === undefined || isProject(old) ? null : JSON.stringify(old));
+  let undo = () => {};
+  if (lost !== null) {
+    try { undo = backUp(st, lost); }
+    catch (e) { return { ok: false, reason: `Couldn't back up the unreadable autos (${why(e).replace(/\.$/, "")})` }; }
+  }
+  try {
+    st.setItem(KEYS.autos, JSON.stringify({ ...now.map, [next.id]: next.entry }));
+    return { ok: true, ...next };
+  } catch (e) {
+    try { if (st.getItem(KEYS.autos) === now.raw) undo(); } catch { /* one backup too many */ } // each try would leave another
+    return { ok: false, reason: `Could not ${verb}: ${why(e)}` };
   }
 }
 
-const free = (map: Autos, name: string): string => {
+/** The name, or the first free one of `base`2, `base`3, … */
+const free = (map: Autos, name: string, base = name): string => {
   const taken = new Set(projects(map).map(p => p.name));
   let out = name;
-  for (let n = 2; taken.has(out); n++) out = `${name}${n}`;
+  for (let n = 2; taken.has(out); n++) out = `${base}${n}`;
   return out;
 };
 const refusedName = (map: Autos, id: string, name: string): string | null =>
@@ -173,13 +156,15 @@ export const nameProblem = (st: Store, id: string, name: string): string | null 
 
 /**
  * Stores an auto, and returns it as it is stored. `was`: the text it was opened from or last saved as, or null if it never was. When another tab has changed or
- * deleted it since, that stands, and this one is stored beside it with an id of its own and a free name.
+ * deleted it since, that stands, and this one is stored beside it with an id of its own and a free name. One that never was stored and still has a default name
+ * takes the next free one: another tab may have started a new auto too.
  */
 export function saveAuto(st: Store, p: Project, was?: string | null): Stored {
   return stored(change(st, "save", ({ map, bad }) => {
     if (was !== undefined && bad === null && textOf(map[p.id]) !== was && !validateProjectName(p.name)) return stamped(beside(map, p));
-    const reason = refusedName(map, p.id, p.name);
-    return reason ? { ok: false, reason, rename: true } : stamped(p);
+    const q = was === null && /^NewAuto\d*$/.test(p.name) ? { ...p, name: free(map, p.name, "NewAuto") } : p;
+    const reason = refusedName(map, q.id, q.name);
+    return reason ? { ok: false, reason, rename: true } : stamped(q);
   }));
 }
 
@@ -196,7 +181,7 @@ export function deleteAuto(st: Store, id: string): { ok: true; auto: Project } |
 
 /** Puts a deleted auto back just as it was, or under a free name when its own is taken. If its id is back already with something else in it, both stay. */
 export const restoreAuto = (st: Store, p: Project): Stored => stored(change(st, "save", ({ map }) => {
-  if (map[p.id] !== undefined && !holds(map, { id: p.id, entry: p })) return stamped(beside(map, p));
+  if (map[p.id] !== undefined && textOf(map[p.id]) !== textOf(p)) return stamped(beside(map, p));
   const { [p.id]: _, ...others } = map;
   return { id: p.id, entry: { ...p, name: free(others, p.name) } };
 }));

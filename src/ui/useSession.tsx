@@ -129,7 +129,7 @@ function useSessionState(boot: Boot) {
     const follow = () => {
       const was = desk.auto, r = desk.catchUp();
       setLibraryVersion(v => v + 1);
-      if (desk.auto.id !== was.id) replaced();
+      if (r?.gone) replaced();
       else if (desk.auto !== was) setProject(desk.auto);
       if (r?.gone) owe({ text: r.note, onUndo: () => restore(r.gone!) }); else if (r) showToast({ text: r.note, brief: true });
     };
