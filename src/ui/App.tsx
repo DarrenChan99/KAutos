@@ -137,11 +137,13 @@ function Shell() {
       drawUndoPoint: () => { if (sel.kind === "step") apply(p => setPoints(p, sel.id, was => was.slice(0, -1)), "live"); },
       drawFinish: () => setTool("select"),
       drawCancel: discard,
+      deselect: () => select({ kind: "none" }),
     };
     const onKey = (e: KeyboardEvent) => {
       const at = document.activeElement, combo = e.metaKey || e.ctrlKey;
       if (e.altKey || (tabbed.current && (e.key === " " || e.key === "Enter"))) return;
       if (e.key === "Enter" && at instanceof HTMLElement && at.dataset.row && sel.kind === "step" && at.dataset.row !== sel.id) return; // picks that row
+      if (e.key === "Escape" && settings) return; // closes them
       const cmd = keyAction(
         { key: e.key, meta: combo, shift: e.shiftKey, typing: !!at?.matches(combo ? TEXT : `${TEXT}, input, select`) },
         { tool, sel, overlay: document.querySelector("[data-overlay]") !== null },

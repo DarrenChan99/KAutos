@@ -43,6 +43,12 @@ describe("keyAction", () => {
     expect(press("a", { overlay: true })).toBeNull();
     expect(press("Escape", { overlay: true, tool: "draw" })).toBeNull();
   });
+  it("lets go of what is selected on Escape", () => {
+    for (const sel of [step, node, { kind: "start" } as Sel]) expect(press("Escape", { sel })).toBe("deselect");
+    expect(press("Escape")).toBeNull();
+    expect(press("Escape", { sel: step, tool: "draw" })).toBe("drawCancel");
+    expect(press("Escape", { sel: step, typing: true })).toBeNull();
+  });
   it("tells undo from redo whatever case the key arrives in", () => {
     expect(press("z", { meta: true })).toBe("undo");
     expect(press("Z", { meta: true, shift: true })).toBe("redo");

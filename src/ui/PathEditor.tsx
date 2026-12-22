@@ -34,7 +34,7 @@ const at = (e: PointerEvent | MouseEvent): At => {
 /** Picks steps by their path, and draws and edits the selected drive. A child of `Field`. */
 export function PathEditor() {
   const { project, sim, sel, tool, select, apply } = useSession();
-  const { s, toField } = useFieldSpace();
+  const { s, toField } = useFieldSpace(), { size } = project.field;
   const tm = useMemo(() => trips(project), [project]);
   const lines = useMemo(() => [...sim.trails].filter(([id]) => id !== "forcePark").map(([id, pts]) => ({ id, d: polyD(pts) })), [sim]);
   const pressed = useRef<Vec | null>(null), armed = useRef<string | null>(null); // armed: the path that was selected before the first click of a double-click
@@ -55,7 +55,7 @@ export function PathEditor() {
   const insert = (e: MouseEvent) => {
     if (!drive || armed.current !== drive.id) return;
     const { waypoints } = drive.params, p = toField(client(e)), index = insertIndex(start, waypoints, p);
-    const { size } = project.field, to = waypoints[index];
+    const to = waypoints[index];
     if (!to) return;
     const { w } = placeAt(p, { poses: [], prev: null, seam: size, size }, false, to.deg); // turns as it did before
     apply(q => setPoints(q, drive.id, was => was.toSpliced(index, 0, w)));
@@ -64,6 +64,7 @@ export function PathEditor() {
 
   return (
     <>
+      {tool === "select" && <rect x={-5 * size} y={-5 * size} width={11 * size} height={11 * size} fill="transparent" onClick={() => select({ kind: "none" })} />}
       {tool === "select" && hits.map(l => (
         <path key={l.id} className="pathhit" d={l.d} style={{ strokeWidth: HIT / s }}
           onPointerDown={e => { pressed.current = client(e); }} onClick={e => onClick(e, l.id)} onDoubleClick={insert} />

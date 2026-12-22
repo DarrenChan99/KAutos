@@ -54,7 +54,7 @@ export function validSel(p: Project, sel: Sel): Sel {
   return sel;
 }
 
-export type KeyCmd = "play" | "back100" | "fwd100" | "undo" | "redo" | "export" | "addStep" | "deleteStep" | "deleteNode" | "drawUndoPoint" | "drawFinish" | "drawCancel";
+export type KeyCmd = "play" | "back100" | "fwd100" | "undo" | "redo" | "export" | "addStep" | "deleteStep" | "deleteNode" | "drawUndoPoint" | "drawFinish" | "drawCancel" | "deselect";
 
 const PLAIN: Record<string, KeyCmd> = { " ": "play", ArrowLeft: "back100", ArrowRight: "fwd100", a: "addStep" };
 const DRAW: Record<string, KeyCmd> = { Backspace: "drawUndoPoint", Delete: "drawUndoPoint", Enter: "drawFinish", Escape: "drawCancel" };
@@ -69,5 +69,6 @@ export function keyAction(e: { key: string; meta: boolean; shift: boolean; typin
   }
   if (ctx.tool === "draw" && DRAW[key]) return DRAW[key];
   if (key === "Delete" || key === "Backspace") return ctx.sel.kind === "waypoint" ? "deleteNode" : ctx.sel.kind === "step" ? "deleteStep" : null;
+  if (key === "Escape") return ctx.sel.kind === "none" ? null : "deselect";
   return PLAIN[key] ?? null;
 }
