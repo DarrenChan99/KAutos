@@ -356,7 +356,7 @@ body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }
 .drawpad { cursor: crosshair; }
 .pathhit { fill: none; stroke: transparent; stroke-linecap: round; stroke-linejoin: round; pointer-events: stroke; cursor: pointer; }
 .nodes, .knob { cursor: grab; }
-.nodes:active, .knob:active { cursor: grabbing; }
+.held, .held * { cursor: grabbing; }
 .node rect { fill: var(--mark-fill); stroke: currentColor; }
 .node:hover rect, .node.on rect { fill: currentColor; }
 .ink-chip { gap: 8px; }

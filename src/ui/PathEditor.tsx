@@ -89,7 +89,7 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
   const [pointer, setPointer] = useState<At | null>(null); // over the field while drawing, or dragging
   const [held, setHeld] = useState<Pick<Drag, "part" | "i"> | null>(null);
   const [guides, setGuides] = useState<Guide[]>([]);
-  const drag = useRef<Drag | null>(null), pressed = useRef<Vec | null>(null);
+  const drag = useRef<Drag | null>(null), pressed = useRef<Vec | null>(null), root = useRef<SVGGElement>(null);
 
   // ---- dragging a node, or the knob that turns it
   const onDown = (part: Drag["part"], pick: (p: Vec) => number) => (e: PointerEvent) => {
@@ -98,7 +98,7 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
     finish(); // the same pointer pressing again: its release was lost
     const p = toField(client(e)), i = pick(p), was = waypoints[i];
     if (!was) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    root.current!.setPointerCapture(e.pointerId); // not what was pressed: the knob goes when the tool changes
     drag.current = { part, pointer: e.pointerId, i, from: client(e), grab: { x: was.x - p.x, y: was.y - p.y }, turn: was.deg - bearing(was, p), was, moved: false, wrote: false };
     setHeld({ part, i });
   };
@@ -170,7 +170,7 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
   const shownGuides = next?.guides ?? guides;
 
   return (
-    <g data-overlay={held ? "" : undefined /* a drag owns the keys */}>
+    <g ref={root} className={held ? "held" : undefined} data-overlay={held ? "" : undefined /* a drag owns the keys */} {...grip}>
       <g pointerEvents="none" fill="none" strokeLinecap="round" strokeLinejoin="round">
         {shownGuides.map(g => <line key={g.axis} {...(g.axis === "x" ? { x1: g.at, x2: g.at, y1: 0, y2: size } : { x1: 0, x2: size, y1: g.at, y2: g.at })} style={{ stroke: "var(--text)", strokeWidth: px(1) }} />)}
         <path d={plan} style={{ stroke: color, strokeOpacity: 0.5, strokeWidth: px(1) }} />
@@ -182,7 +182,7 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
         {live?.pose && <circle cx={live.x} cy={live.y} r={px(14)} style={{ stroke: "var(--ink)", strokeWidth: px(1.5) }} />}
         {knob && <Stick {...knob} px={px} />}
       </g>
-      <g className="nodes" pointerEvents={editing ? undefined : "none"} {...grip}
+      <g className="nodes" pointerEvents={editing ? undefined : "none"}
         onPointerDown={onDown("node", p => waypoints.reduce((best, w, i) => dist(w, p) < dist(waypoints[best]!, p) ? i : best, 0))}>
         {waypoints.map((w, i) => (
           <g key={i} className={i === chosen || i === held?.i ? "node on" : "node"} style={{ color }}>
@@ -192,7 +192,7 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
         ))}
         {next && <g className="node on" style={{ color }}><rect x={next.w.x - px(NODE / 2)} y={next.w.y - px(NODE / 2)} width={px(NODE)} height={px(NODE)} style={{ strokeWidth: px(1.5) }} /></g>}
       </g>
-      {editing && knob && <circle className="knob" {...tip(knob, px(STICK))} r={px(HIT / 2)} fill="transparent" {...grip} onPointerDown={onDown("knob", () => turned)} />}
+      {editing && knob && <circle className="knob" {...tip(knob, px(STICK))} r={px(HIT / 2)} fill="transparent" onPointerDown={onDown("knob", () => turned)} />}
       {live && pointer && (
         <Chip p={live} s={s} left={pointer.left} below={pointer.below || live.deg < 0}>
           {held?.part === "knob" ? <span className="num">{fmtNum(live.deg, 1)}°</span> : <>
