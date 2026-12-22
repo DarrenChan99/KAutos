@@ -6,6 +6,7 @@ import type { Branching, Project, Step } from "../model/types";
 import { picksWithoutLook, PLAN, sameCause, search, unreached, type Cause, type Outcome } from "../sim/outcomes";
 import { looksBefore } from "../sim/build";
 import type { SimResult } from "../sim/simulate";
+import type { SimEvent } from "../sim/world";
 import { frameAt } from "./fieldGeom";
 import { fmtS, pathLength } from "./format";
 import { plural, sideName, whenText } from "./labels";
@@ -61,6 +62,28 @@ function unseen(p: Project, sim: SimResult, cause: Cause[], s: Branching): Pick<
   return { detail: assumes(s), fix: "look" };
 }
 
+/** The HIVE branch a step is in that took the wrong side for the Cell really up, or null. */
+function wrongPick(p: Project, sim: SimResult, id: string): Branching | null {
+  for (let s = findStep(p, id)!.parent; s; s = findStep(p, s.id)!.parent) {
+    const pick = s.kind === "pickByHive" && sim.picks.get(s.id);
+    if (s.kind === "pickByHive" && pick) return (pick.side === "a") === (pick.actual === s.params.cell) ? null : s;
+  }
+  return null;
+}
+
+/** What to do about a shot into the down Cell, or null when that is said of the branch that chose wrongly. */
+function wastedFix(p: Project, sim: SimResult, cause: Cause[], e: SimEvent, told: Problem[]): string | null {
+  if (e.wasted! + (e.missed ?? 0) < e.balls!) return "The HIVE tips first, so shoot with fewer balls"; // some went in
+  const wrong = wrongPick(p, sim, e.stepId), nameOf = (id: string) => findStep(p, id)!.step.name;
+  if (wrong) {
+    if (told.some(q => q.key === `${wrong.id}:blind`)) return null;
+    const { look } = sim.picks.get(wrong.id)!, unseen = cause.filter(c => c.kind === "blind" && c.stepId === wrong.id).at(-1);
+    if (unseen?.kind === "blind") return `Check on the robot that ${nameOf(unseen.look)} can see the HIVE`;
+    if (look && sim.events.some(x => x.stepId === look && x.misread)) return `Drive within ${num(p.robot.hiveLookMaxMm)} mm before ${nameOf(look)}`;
+  }
+  return sameCause(cause, PLAN) ? `Set its target to Cell ${e.cell === "A" ? "B" : "A"}` : "Add a look and a HIVE branch just before it";
+}
+
 /** What goes wrong in one run. A step that only suffers from another's problem is left out. */
 export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): Problem[] {
   const out: Problem[] = [], steps = new Map<string, Step>(), when = sameCause(cause, PLAN) ? null : whenText(p, cause);
@@ -111,8 +134,8 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
     }
     if (e.type !== "shot" || !s) continue;
     if (e.wasted) {
-      const all = e.wasted + (e.missed ?? 0) === e.balls, fix = when ? "Add a look and a HIVE branch just before it" : all ? `Set its target to Cell ${e.cell === "A" ? "B" : "A"}` : "The HIVE tips first, so shoot with fewer balls";
-      add("wasted", s, e.t, "shoots into the down Cell", `${plural(e.wasted, "ball")} wasted at ${fmtS(e.t)}. ${fix}`);
+      const fix = wastedFix(p, sim, cause, e, out);
+      if (fix) add("wasted", s, e.t, "shoots into the down Cell", `${plural(e.wasted, "ball")} wasted at ${fmtS(e.t)}. ${fix}`);
     }
     if (e.balls) continue;
     if (!dry && !noBalls.some(t => t >= since && t <= e.t)) add("empty", s, e.t, "shoots with no balls", `At ${fmtS(e.t)} the robot holds nothing. Collect balls before it, or delete it`);

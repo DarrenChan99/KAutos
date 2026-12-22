@@ -98,7 +98,10 @@ describe("openAuto", () => {
     const st = mem(), p = tipOnce();
     saveAuto(st, p);
     expect(openAuto(st, p.id)).toMatchObject({ project: { id: p.id }, error: null });
-    expect(openAuto(st, "gone")).toMatchObject({ project: { name: "NewAuto", steps: [] }, error: null });
+    expect(openAuto(st, "gone")).toMatchObject({ project: { name: "NewAuto", steps: [] }, opened: false, missing: true, error: null });
+    st.setItem(KEYS.autos, JSON.stringify({ x: { name: "Half" } }));
+    expect(openAuto(st, "gone")).toMatchObject({ missing: true, error: { id: "x" } }); // about another one
+    expect(openAuto(st, "x").missing).toBe(false);
   });
 });
 

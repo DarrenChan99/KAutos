@@ -172,8 +172,9 @@ function useSessionState(boot: Boot) {
   };
   const openId = (id: string) => {
     if (!settled()) return;
-    const { project: next, opened, error } = openAuto(store, id);
+    const { project: next, opened, missing, error } = openAuto(store, id);
     if (opened) replace(next);
+    if (missing) { showToast({ text: `That auto could not be found, so "${draft.shown.name}" stays open` }); setLibraryVersion(v => v + 1); }
     setOpenError(was => error ?? was);
   };
   const newAuto = () => { if (settled()) replace(freshProject(store)); };

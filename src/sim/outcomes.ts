@@ -1,5 +1,5 @@
 import { reach, resolveDeps } from "../model/deps";
-import { isBranch, otherSide, walk } from "../model/project";
+import { findStep, isBranch, otherSide, walk } from "../model/project";
 import type { Branching, Project, Step } from "../model/types";
 import { looksBefore, type SimOptions } from "./build";
 import { simulate, type SimResult } from "./simulate";
@@ -257,13 +257,17 @@ export function* unreached(p: Project, list: Outcome[], count: (s: Step) => bool
 }
 export const neverRuns = (p: Project, list: Outcome[]): Step[] => drain(unreached(p, list));
 
-/** The HIVE branches with no look to go by, from the steps alone: none before it, and none that it waits for. */
+/** The HIVE branches with no look to go by, from the steps alone: none before it, and none that it or a group around it waits for. */
 export function picksWithoutLook(p: Project): Branching[] {
   const looks = looksBefore(p.steps), out: Branching[] = [];
-  walk(p.steps, (s, list) => {
+  walk(p.steps, s => {
     if (s.kind !== "pickByHive" || looks.get(s.id)!.length) return;
-    const waits = reach(resolveDeps(list), [s.id]);
-    if (!list.some(o => o.kind === "look" && waits.has(o.id))) out.push(s);
+    let seen = false;
+    for (let hit = findStep(p, s.id); hit; hit = hit.parent && findStep(p, hit.parent.id)) {
+      const { step, list } = hit, waits = reach(resolveDeps(list), [step.id]);
+      walk(list.filter(o => o !== step && waits.has(o.id)), o => { seen ||= o.kind === "look"; });
+    }
+    if (!seen) out.push(s);
   });
   return out;
 }

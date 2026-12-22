@@ -25,16 +25,19 @@ const openError = (was: Unreadable | null): OpenError | null => was && {
   detail: "Nothing was deleted. Download a copy to have it repaired", file: `${was.name ?? "saved-autos"}.json`, text: was.text, ...(was.id !== undefined && { id: was.id }),
 };
 
-/** Never writes, though an old auto may come back repaired. A stored auto that can't be read or simulated stays stored, and a fresh project comes back in its place (`opened` is false).
+/** Never writes, though an old auto may come back repaired. A stored auto that can't be read or simulated stays stored, and a fresh project comes back in its place (`opened` is false; `missing`: nothing is stored under that id).
  *  `error` is about that auto, or else about anything stored that can't be read. */
-export function openAuto(st: Store, id: string | null): { project: Project; opened: boolean; error: OpenError | null } {
+export function openAuto(st: Store, id: string | null): { project: Project; opened: boolean; missing: boolean; error: OpenError | null } {
   const stored = id === null ? null : loadAuto(st, id);
-  const failed = () => ({ project: freshProject(st), opened: false, error: openError(storedText(st, id) ?? unreadable(st)) });
+  const failed = () => {
+    const was = storedText(st, id);
+    return { project: freshProject(st), opened: false, missing: was === null, error: openError(was ?? unreadable(st)) };
+  };
   if (!stored) return failed();
   try {
     const project = repair(stored);
     simulate(project);
-    return { project, opened: true, error: openError(unreadable(st)) };
+    return { project, opened: true, missing: false, error: openError(unreadable(st)) };
   } catch { return failed(); }
 }
 

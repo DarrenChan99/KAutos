@@ -124,6 +124,18 @@ describe("one run", () => {
     const base = clear(branchAfterTip()), bare = { ...removeStep(base, id(base, "look1")), startDelayMs: 28000 };
     expect(say(all(bare))).toContain('warning: "pickByHive1" picks without looking at the HIVE. The robot assumes Cell A is up, so it takes the Up side');
     expect(titles(all({ ...base, startDelayMs: 28000 })).filter(t => t.includes("looking"))).toEqual([]);
+    const pick = findStep(base, id(base, "pickByHive1"))!.step, look = findStep(base, id(base, "look1"))!.step;
+    const grouped = (ids: string[], last: Step): Project => {
+      const inner = { ...newStep(base, "section"), name: "inner", children: [pick] } as Step, outer = { ...inner, id: "outer", name: "outer", after: { mode: "custom", ids }, children: [inner] } as Step;
+      return { ...base, startDelayMs: 28000, steps: [outer, last] };
+    };
+    const blind = (p: Project) => titles(all(p)).filter(t => t.includes("looking"));
+    expect(blind(grouped([look.id], look))).toEqual([]); // a group around it waits
+    expect(blind(grouped([], look))).toHaveLength(1);
+    const holder = { ...newStep(base, "section"), id: "holder", name: "holder", children: [look] } as Step;
+    expect(blind(grouped(["holder"], holder))).toEqual([]);
+    const own = updateStep(removeStep(base, look.id), pick.id, s => ({ ...s, branches: { a: [look], b: [] } }) as Step);
+    expect(blind({ ...own, startDelayMs: 28000 })).toHaveLength(1); // a look inside the branch comes too late
   });
   it("a HIVE branch with no look before it", () => {
     const p = clear(branchAfterTip()), bare = removeStep(p, id(p, "look1"));
@@ -305,6 +317,57 @@ describe("the banner's entry", () => {
 it("problemsIn counts what is inside groups and both sides of a branch", () => {
   const p = nested(), list = all(p), at = (name: string) => problemsIn(list, [findStep(p, id(p, name))!.step]).length;
   expect([at("trip"), at("hive"), at("cycA"), at("shoot1")]).toEqual([1, 1, 1, 0]);
+});
+
+describe("advice for a shot into the down Cell removes the warning in the run it names", () => {
+  const wasted = (list: Problem[]) => list.filter(q => q.key.endsWith(":wasted"));
+  const again = (p: Project, q: Problem) => wasted(runProblems(p, simulate(p, optsOf(q.cause!)), q.cause!));
+  /** After the trip a fifth garden ball is left, for one ball to shoot; a flower gives four. */
+  const base = (): Project => { const p = clear(branchAfterTip()), { gardenBalls } = p.field; return { ...p, field: { ...p.field, gardenBalls: [...gardenBalls, gardenBalls.at(-1)!] } }; };
+  const load = (p: Project, balls: 1 | 4, owner: string | null = null, side: Side = null) => balls === 4 ? add(p, "flower", {}, owner, side)[0] : add(p, "intake", { side: "back", timeMs: 500 }, owner, side)[0];
+  const upShot = (from: Project, balls: 1 | 4) => { const pick = id(from, "pickByHive1"); return add(load(from, balls, pick, "a"), "shoot", { target: "A" }, pick, "a")[0]; };
+  const asked = (from: Project) => {
+    const [p, pick] = add(add(from, "look")[0], "pickByHive");
+    return add(add(p, "shoot", { target: "A" }, pick, "a")[0], "shoot", { target: "B" }, pick, "b")[0];
+  };
+
+  it("one that tips the HIVE itself, though the branch before it was right", () => {
+    const [q] = wasted(all(upShot(base(), 4)));
+    expect(q!.detail).toMatch(/^When shoot2 misses 1 ball: 3 balls wasted at \d+\.\d s\. The HIVE tips first, so shoot with fewer balls$/);
+    expect(again(upShot(base(), 1), q!)).toEqual([]);
+  });
+  it("one that tips it in the plan", () => {
+    const p = robot(shootOnly(), { tipThreshold: 3 }), [q] = wasted(all(p));
+    expect(q).toMatchObject({ cause: PLAN, detail: expect.stringMatching(/The HIVE tips first, so shoot with fewer balls$/) });
+    expect(again(robot(p, { capacity: 3 }), q!)).toEqual([]);
+  });
+  it("one at the wrong Cell in the plan", () => {
+    const p = params(shootOnly(), "shoot1", { target: "B" }), [q] = wasted(all(p));
+    expect(q!.detail).toMatch(/Set its target to Cell A$/);
+    expect(again(params(p, "shoot1", { target: "A" }), q!)).toEqual([]);
+  });
+  it("one that is right in the plan, but not after a miss", () => {
+    const p = load(base(), 1), [q] = wasted(all(add(p, "shoot", { target: "B" })[0]));
+    expect(q!.detail).toMatch(/^When shoot2 misses 1 ball: 1 ball wasted at \d+\.\d s\. Add a look and a HIVE branch just before it$/);
+    expect(again(asked(p), q!)).toEqual([]);
+  });
+  it("one where the camera saw nothing: another look could be as blind", () => {
+    const p = upShot(base(), 1), [q] = wasted(all(p));
+    expect(q!.detail).toMatch(/^When the camera can't see the HIVE: 1 ball wasted at \d+\.\d s\. Check on the robot that look1 can see the HIVE$/);
+    expect(wasted(runProblems(p, simulate(p)))).toEqual([]);
+  });
+  it("one where the look was too far away to tell", () => {
+    const make = (mm: number) => { const p = robot(base(), { hiveLookMaxMm: mm, tipThreshold: 20 }), pick = id(p, "pickByHive1"); return add(load(p, 4, pick, "b"), "shoot", { target: "B" }, pick, "b")[0]; };
+    const [q] = wasted(all(make(1350)));
+    expect(q!.detail).toMatch(/^When .* reads Cell A as down: 4 balls wasted at \d+\.\d s\. Drive within 1350 mm before look1$/);
+    expect(again(make(5000), q!)).toEqual([]);
+  });
+  it("one where the branch had no look is not said: the branch is", () => {
+    const p = upShot(base(), 4), bare = removeStep(p, id(p, "look1")), list = problems(bare);
+    expect(simulate(bare).events).toContainEqual(expect.objectContaining({ type: "shot", wasted: 4 }));
+    expect(list).toMatchObject([{ key: `${id(p, "pickByHive1")}:blind` }]);
+    expect(wasted(problems(addLook(bare, id(p, "pickByHive1"))))).toEqual([]);
+  });
 });
 
 describe("addLook", () => {
