@@ -46,6 +46,11 @@ describe("importFromTeamCode", () => {
   });
 });
 
+it("checkNumbers leaves out a start that nobody chose", () => {
+  const p = newProject("New"), has = (q: typeof p) => agentPrompt("checkNumbers", q, "").includes("ROBOT_START_POS");
+  expect([has(p), has({ ...p, unplaced: true })]).toEqual([true, false]);
+});
+
 it("checkNumbers lists this auto's numbers, and the poses it goes by", () => {
   const p = write(tipOnce(), "robot.vMax", 1234), text = agentPrompt("checkNumbers", p, "");
   expect(text).toMatch(/Top speed.*1234 mm\/s.*PATH_MAX_VELOCITY.*PurePursuitConfig/);

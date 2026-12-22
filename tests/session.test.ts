@@ -119,6 +119,12 @@ describe("openAuto", () => {
   });
 });
 
+it("an auto from a newer version asks for a reload, not a repair", () => {
+  const st = mem(), p = { ...tipOnce(), version: 2 };
+  st.setItem(KEYS.autos, JSON.stringify({ [p.id]: p }));
+  expect(openAuto(st, p.id).error).toMatchObject({ title: '"TipOnce" is from a newer KAutos', detail: "Reload this page to open it. Nothing was deleted" });
+});
+
 describe("what can't be read stays stored and in reach", () => {
   const half = { name: "Half", steps: [] }, HALF = JSON.stringify(half);
   /** `full`: which writes the browser refuses. */

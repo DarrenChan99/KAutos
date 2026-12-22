@@ -129,10 +129,12 @@ function useSessionState(boot: Boot) {
   // ---- storage
   const [save, setSave] = useState<"saved" | "saving" | { error: string; rename?: true }>("saved");
   const [libraryVersion, setLibraryVersion] = useState(0); // counts what changes the list of autos
+  const kept = useRef(false);
   const [autosave] = useState(() => debounce(() => desk.leave(), 500));
   useEffect(() => {
     told.current = r => {
       if (r.ok) remember(KEYS.open, desk.auto.id);
+      if (r.ok && !kept.current) { kept.current = true; void navigator.storage?.persist?.().catch(() => {}); } // asks the browser not to clear them by itself
       setProject(desk.auto); // it has a new id when another tab changed the auto too
       setSave(r.ok ? "saved" : { error: r.reason, rename: r.rename });
       setLibraryVersion(v => v + 1);
@@ -252,7 +254,9 @@ function useSessionState(boot: Boot) {
     if (!r) return stays();
     if (desk.auto.id !== was) replaced();
     setLibraryVersion(v => v + 1);
-    showToast(r.gone ? { text: `Deleted "${r.gone.auto.name}"`, onUndo: () => restore(r.gone!), stays: true, brief: true } : { text: `Nothing was deleted: ${r.reason}` });
+    if (!r.gone) return showToast({ text: `Nothing was deleted: ${r.reason}` });
+    showToast(null); owe({ text: `Deleted "${r.gone.auto.name}"`, onUndo: () => restore(r.gone!) });
+    if (desk.dirty) autosave(); // there may be room for it now
   };
   const restore = (gone: Gone) => {
     const was = desk.auto.id, r = desk.restore(gone);

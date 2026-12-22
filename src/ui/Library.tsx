@@ -3,6 +3,7 @@ import { listAutos, nameProblem, unreadables, type Listed, type Unreadable } fro
 import { plural } from "../sim/words";
 import { ago } from "./ago";
 import { Icon, type IconName } from "./Icon";
+import { isSafari } from "./platform";
 import { copyName, openAuto } from "./session";
 import { Button, download, Key, Popover } from "./ui";
 import { store, useSession } from "./useSession";
@@ -105,6 +106,7 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
             </div>
           ))}
         </div>
+        {isSafari(navigator.userAgent) && <p className="safari">Safari may delete these after 7 days without a visit. Save them as files, or use Chrome</p>}
         <div className="foot">
           <div {...option(NEW)} className={on === NEW ? "mi on" : "mi"} onClick={() => choose(NEW)}><Icon name="plus" /><span className="lbl">New auto</span></div>
           <div {...option(IMPORT)} className={on === IMPORT ? "mi on" : "mi"} onClick={() => choose(IMPORT)}><Icon name="import" /><span className="lbl">Import</span></div>

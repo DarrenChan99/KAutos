@@ -120,8 +120,8 @@ export function PlaceStart() {
       <rect className="veil" x={field.midlineX} width={field.size - field.midlineX} height={field.size} />
       {presets.map(({ label, pose: p }, i) => (
         <g key={label} role="button" tabIndex={0} aria-label={`Start spot: ${label}`} className="spot"
-          // Hover and Tab bring the robot here, at once. During a press it would come between the press and its click.
-          onPointerEnter={e => { if (!drag.current && e.pointerType !== "touch") flushSync(() => setAt(i)); }} onClick={() => place(p)}
+          // Hover and Tab bring the robot here, at once; a finger or a pen only taps. During a press it would come between the press and its click, and Chrome sends a mouse's enter during a pen's.
+          onPointerEnter={e => { if (!e.buttons && e.pointerType === "mouse") flushSync(() => setAt(i)); }} onClick={() => place(p)}
           onFocus={e => { if (e.currentTarget.matches(":focus-visible")) { setAt(i); setNear(true); } }} onBlur={() => setNear(false)}
           onKeyDown={e => {
             if ((e.key !== "Enter" && e.key !== " ") || e.repeat) return;

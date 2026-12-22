@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { PromptKind } from "../share/prompts";
 import { Icon } from "./Icon";
+import { combo } from "./platform";
 import { errorsText, type Exported } from "./problems";
 import { Button, Popover } from "./ui";
 import { useSession } from "./useSession";
@@ -71,7 +72,7 @@ export function PromptSheet({ text, onClose }: { text: string; onClose: () => vo
         <Button className="ghost icon" aria-label="Close" title="Close" onClick={() => sheet.current!.close()}><Icon name="x" /></Button>
       </div>
       <textarea ref={area} className="text" aria-label="The prompt" value={text} readOnly spellCheck={false} />
-      <div className="sh-f"><span className="bad-ink" role="status">The browser didn't allow copying. The prompt is selected: press ⌘C, then paste it into your coding agent</span></div>
+      <div className="sh-f"><span className="bad-ink" role="status">The browser didn't allow copying. The prompt is selected: press {combo("C")}, then paste it into your coding agent</span></div>
     </dialog>
   );
 }

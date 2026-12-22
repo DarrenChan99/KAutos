@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { MAX_BYTES, TOO_BIG } from "../share/autoFile";
 import { Icon } from "./Icon";
+import { combo } from "./platform";
 import { Button, Key } from "./ui";
 import { useSession } from "./useSession";
 
@@ -50,7 +51,7 @@ export function ImportSheet({ onClose }: { onClose: () => void }) {
         <span className="muted">Opens as a new auto. Your other autos stay as they are</span>
         <input ref={file} type="file" accept={TYPES.join()} hidden onChange={e => { const { files } = e.target; if (files?.length) void readFiles(files).finally(() => { if (file.current) file.current.value = ""; /* so the same file can be chosen again */ }); }} />
         <Button className="lg" onClick={() => file.current!.click()}><Icon name="file" />Choose file</Button>
-        <Button className="primary lg" disabled={!text.trim()} onClick={() => take(text)}>Import<Key>⌘↵</Key></Button>
+        <Button className="primary lg" disabled={!text.trim()} onClick={() => take(text)}>Import<Key>{combo("↵")}</Key></Button>
       </div>
     </dialog>
   );

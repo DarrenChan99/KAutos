@@ -1,6 +1,6 @@
 import { DEFAULT_FIELD, DEFAULT_POSES } from "../field/field";
 import { wrapDeg } from "../field/geom";
-import { freeName, newProject, newStep, repair, validatePoseName, validateProjectName, validateStepName, walk } from "../model/project";
+import { freeName, LIMITS, newProject, newStep, repair, validatePoseName, validateProjectName, validateStepName, walk } from "../model/project";
 import { DEFAULT_SETTINGS, FIELD_MAX, rangeOf, read, SETTINGS, write } from "../model/settings";
 import type { After, NamedPose, Pose, Project, Step, StepKind, Waypoint } from "../model/types";
 import { simulate } from "../sim/simulate";
@@ -71,7 +71,7 @@ function required(o: Obj, key: string, at?: At): unknown {
 /** `is`: what is allowed, for whoever writes a file. */
 export interface Rule<T = unknown> { is: string; read(v: unknown, key: string, at: At): T }
 
-const num = (unit: string, min: number, max: number): Rule<number> => ({
+const num = (unit: string, { min, max }: { min: number; max: number }): Rule<number> => ({
   is: `${unit}, from ${min} to ${max}`,
   read(v, key, at) {
     if (typeof v !== "number" || !Number.isFinite(v)) refuse(`${key} must be a number`, at);
@@ -90,7 +90,7 @@ const text: Rule<string> = {
 const ref: Rule<string> = { is: "the name of a step in the same list", read: str };
 
 /** Places are held to the largest field there is, not to this one: the editor lets a field shrink under them. */
-const MM = num("mm", 0, FIELD_MAX), DEG = num("degrees", -360, 360);
+const MM = num("mm", { min: 0, max: FIELD_MAX }), DEG = num("degrees", { min: -360, max: 360 });
 const pose: Rule<Pose> = {
   is: `\`{ "x", "y", "deg" }\`, with x and y in ${MM.is}, and deg in ${DEG.is}`,
   read: (v, key, at) => readPose(v, key, at),
@@ -111,12 +111,12 @@ const points: Rule<Waypoint[]> = {
     return { ...out, pose: tag as string };
   }),
 };
-const MS = num("ms", 0, 30000), CELL = oneOf("A", "B"), SIDE = oneOf("a", "b"), FLAG = oneOf(true, false);
+const MS = num("ms", LIMITS.ms), CELL = oneOf("A", "B"), SIDE = oneOf("a", "b"), FLAG = oneOf(true, false);
 
 type Params<K extends StepKind> = Extract<Step, { kind: K }>["params"];
 /** Every value each kind of step takes, with what the inspector allows. A shot's `gateMs` may pass its `readyTimeoutMs`: the inspector lets that one be lowered later. */
 export const RULES: { [K in StepKind]: { [P in keyof Params<K>]-?: Rule<NonNullable<Params<K>[P]>> } } = {
-  drive: { waypoints: points, follower: oneOf("adaptive", "legacy"), timeoutMs: MS, finalRadiusMm: num("mm", 5, 500), angleLockDeg: num("degrees", 1, 180), planStart: pose },
+  drive: { waypoints: points, follower: oneOf("adaptive", "legacy"), timeoutMs: MS, finalRadiusMm: num("mm", LIMITS.finalRadiusMm), angleLockDeg: num("degrees", LIMITS.angleLockDeg), planStart: pose },
   shoot: { target: oneOf("auto", "A", "B"), readyTimeoutMs: MS, shootTimeMs: MS, gateMs: MS },
   intake: { side: oneOf("front", "back", "both"), stopAfter: ref, timeMs: MS },
   flower: { flower: oneOf(1, 2), intakeTimeMs: MS, intakePose: pose, flowerSideOnly: FLAG, planStart: pose },
@@ -130,6 +130,10 @@ export const RULES: { [K in StepKind]: { [P in keyof Params<K>]-?: Rule<NonNulla
 };
 /** What a step can't do without. A step list can't either. */
 export const REQUIRED: Partial<Record<StepKind, string>> = { drive: "waypoints", wait: "ms" };
+/** Choices that a file may leave out, but whoever wrote it should hear what they became. */
+const CHOICES = ["target", "side", "cell", "pos"];
+/** A choice left out, and the step it is for. */
+interface Left { step: Step; key: string }
 const KINDS = anyOf(Object.keys(RULES));
 // Records, so that a key added to the type can't be forgotten here.
 const PROJECT_KEYS = Object.keys({ version: 1, id: 1, name: 1, alliance: 1, start: 1, unplaced: 1, park: 1, forceParkMsLeft: 1, startDelayMs: 1, field: 1, robot: 1, poses: 1, steps: 1, tripColors: 1, updatedAt: 1 } satisfies Record<keyof Project, 1>);
@@ -203,8 +207,8 @@ function readColors(v: unknown): Record<number, string> {
 const NO_STEPS: Project = { ...newProject(), steps: [] };
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/;
 
-/** Every step of an auto. The names of steps without one stay empty. */
-function readSteps(v: unknown, at: At): Step[] {
+/** Every step of an auto. The names of steps without one stay empty. `left` gets the choices left out. */
+function readSteps(v: unknown, at: At, left: Left[]): Step[] {
   const ids = new Set<string>();
   let count = 0;
   /** `inside`: the step this list belongs to, in words. */
@@ -221,7 +225,10 @@ function readSteps(v: unknown, at: At): Step[] {
       known(params, values, here, [keys, 'belongs beside "params"'], OTHER_KIND);
       const needs = REQUIRED[step.kind];
       if (needs) required(params, needs, here);
-      for (const [key, rule] of Object.entries<Rule>(RULES[step.kind])) if (params[key] !== undefined) (step.params as Obj)[key] = rule.read(params[key], key, here);
+      for (const [key, rule] of Object.entries<Rule>(RULES[step.kind])) {
+        if (params[key] !== undefined) (step.params as Obj)[key] = rule.read(params[key], key, here);
+        else if (CHOICES.includes(key)) left.push({ step, key });
+      }
       if (o.id !== undefined && UUID.test(str(o.id, "id", here)) && !ids.has(o.id as string)) step.id = o.id as string;
       ids.add(step.id);
       if (o.color !== undefined) { step.color = str(o.color, "color", here); if (!/^#[\da-f]{6}$/i.test(step.color)) refuse("color must be like #a1b2c3", here); }
@@ -289,17 +296,25 @@ function noRepeats(json: string): void {
   }
 }
 
+/** Made by a version of KAutos that came after this one? */
+export const isNewer = (v: unknown): boolean => typeof v === "object" && v !== null && "version" in v && typeof v.version === "number" && v.version > VERSION;
+
 const message = (e: unknown): string => e instanceof Error ? e.message : String(e);
 
 const names = (all: string[]): string => new Intl.ListFormat("en-GB").format(all);
 
 /** What whoever wrote the file may not expect of the auto. */
-function noteOn({ park, poses }: Project, parkGiven: boolean): string | undefined {
+function noteOn({ park, poses, alliance }: Project, given: Obj, left: Left[]): string | undefined {
+  const chosen = new Map<string, string[]>(); // each choice, with the steps it was made for
+  for (const { step, key } of left) { const what = `${key} ${(step.params as Obj)[key]}`; chosen.set(what, [...(chosen.get(what) ?? []), step.name]); }
+  const choices = [...(given.alliance === undefined ? [`alliance ${alliance === "RED" ? "Red" : "Blue"}`] : []),
+    ...[...chosen].map(([what, of]) => `${what} (${names(of.length > 3 ? [...of.slice(0, 2), `${of.length - 2} more`] : of)})`)];
   // A named pose is shared by being the same in every auto; the start and the park are the auto's own.
   const moved = poses.filter(q => !["ROBOT_START_POS", "PARK_POSITION"].includes(q.name) && DEFAULT_POSES.some(d => d.name === q.name && (d.x !== q.x || d.y !== q.y || d.deg !== q.deg))).map(q => q.name);
   return [
-    !parkGiven && `The file has no park position, so this auto has the usual one: x ${park.x}, y ${park.y}, heading ${park.deg}.`,
+    given.park === undefined && `The file has no park position, so this auto has the usual one: x ${park.x}, y ${park.y}, heading ${park.deg}.`,
     moved.length > 0 && `${names(moved)} ${moved.length > 1 ? "aren't where they are" : "isn't where it is"} on this computer. This auto keeps the numbers from the file.`,
+    choices.length > 0 && `The file leaves out some choices, so check them: ${names(choices)}.`,
   ].filter(Boolean).join(" ") || undefined;
 }
 
@@ -311,7 +326,7 @@ function readAuto(input: string, taken: string[]): { project: Project; note?: st
   try { root = JSON.parse(json); } catch (e) { refuse(`This isn't valid JSON: ${message(e)}`); }
   const file = root as Obj | null;
   if (typeof file !== "object" || file?.app !== APP) refuse("This isn't a KAutos auto");
-  if (typeof file.version === "number" && file.version > VERSION) refuse("This file is from a newer KAutos. Reload this page and try again");
+  if (isNewer(file) || isNewer(file.project)) refuse("This file is from a newer KAutos. Reload this page and try again");
   if (file.version !== VERSION) refuse(`version must be ${VERSION}`);
 
   noRepeats(json);
@@ -321,14 +336,14 @@ function readAuto(input: string, taken: string[]): { project: Project; note?: st
   known(o, PROJECT_KEYS, undefined, [Object.keys(DEFAULT_SETTINGS.robot), 'belongs inside "robot"'], [Object.keys(DEFAULT_FIELD), 'belongs inside "field"']);
   if (o.version !== undefined && o.version !== VERSION) refuse(`version must be ${VERSION} in project`);
   const settings = readSettings(o), poses = o.poses === undefined ? fresh.poses : readPoses(o.poses);
-  const at: At = { poses: new Set([...DEFAULT_POSES, ...poses].map(q => q.name)) };
+  const left: Left[] = [], at: At = { poses: new Set([...DEFAULT_POSES, ...poses].map(q => q.name)) };
   const p: Project = {
     ...fresh, ...settings, name: freeName(new Set(taken), name), poses,
     ...(o.alliance !== undefined && { alliance: oneOf("RED", "BLUE").read(o.alliance, "alliance", at) }),
     start: pose.read(required(o, "start"), "start", at),
     ...(o.unplaced !== undefined && { unplaced: oneOf<true>(true).read(o.unplaced, "unplaced", at) }),
     ...(o.park !== undefined && { park: pose.read(o.park, "park", at) }),
-    steps: readSteps(required(o, "steps"), at),
+    steps: readSteps(required(o, "steps"), at, left),
     ...(o.tripColors !== undefined && { tripColors: readColors(o.tripColors) }),
   };
   if (p.unplaced && p.steps.length) refuse('This auto has steps, but its robot isn\'t placed yet. Leave out "unplaced" if start is right');
@@ -341,7 +356,7 @@ function readAuto(input: string, taken: string[]): { project: Project; note?: st
     if (s.kind === "intake" && s.params.stopAfter !== stops.get(s.id)) refuse(`Step ${quoted(s.name)}: it can't stop when ${quoted(names.get(s.params.stopAfter!))} ends, because the intake doesn't run until then`);
   });
   try { simulate(q); } catch (e) { refuse(`KAutos can't run this auto: ${message(e)}`); }
-  return { project: q, note: noteOn(q, o.park !== undefined) };
+  return { project: q, note: noteOn(q, o, left) };
 }
 
 /** An auto from a file or a pasted text, which nobody has checked. It is a new one: `taken` has the names it can't have. `note`: what to tell about it. Never throws. */

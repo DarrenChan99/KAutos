@@ -156,6 +156,7 @@
 
 /* ---------- v4 flows additions ---------- */
 .btn[disabled], .btn.is-off { color: var(--text-3); background: var(--raised); border-color: var(--line); box-shadow: none; }
+.btn.ghost[disabled] { background: none; border-color: transparent; }
 .btn.primary.is-off { background: var(--raised-2); color: var(--text-3); border-color: transparent; }
 .crumb .title-btn { border: 0; background: none; font: inherit; display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; margin-left: -4px; border-radius: var(--r-ctl); font-weight: 500; color: var(--text); }
 .crumb .title-btn svg.i { color: var(--text-3); }
@@ -200,12 +201,6 @@
 .pop .foot .key:nth-of-type(n + 3) { margin-left: 8px; }
 
 /* Callout on the field */
-.callout { position: absolute; width: 320px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); box-shadow: var(--shadow-pop); padding: 16px; z-index: 4; }
-.callout h4 { font-size: 14px; font-weight: 500; line-height: 20px; }
-.callout p { color: var(--text-2); margin-top: 4px; }
-.callout .fix { margin-top: 12px; padding: 12px; border-radius: var(--r-ctl); background: var(--raised); }
-.callout .fix b { font-weight: 500; }
-.callout .acts { display: flex; gap: 8px; margin-top: 12px; }
 
 /* Sheet */
 .sheet::backdrop { background: var(--scrim); }
@@ -271,6 +266,7 @@ button:not(.gap):focus-visible, summary:focus-visible { outline: 2px solid var(-
 .save { font-size: var(--t-sm); color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .save.error { color: var(--problem-ink); }
 .top > :not(.save) { flex-shrink: 0; }
+.top .pair { display: flex; }
 
 .disc > summary { display: flex; align-items: center; gap: 4px; height: var(--row); border-radius: var(--r-ctl); color: var(--text-2); font-size: var(--t-sm); font-weight: 500; list-style: none; }
 .disc > summary::-webkit-details-marker { display: none; }
@@ -530,6 +526,7 @@ body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }
 .lib .foot { flex: none; height: 48px; padding: 0 4px; }
 .lib .foot .mi { flex: 1; height: 36px; font-size: var(--t-md); }
 .lib .group-h { flex: none; }
+.lib .safari { padding: 8px 12px 12px; color: var(--text-2); font-size: var(--t-sm); line-height: 20px; }
 .lib .empty-note { padding: 8px 8px 16px; }
 .ar { flex: none; height: 40px; display: flex; align-items: center; gap: 12px; padding: 0 8px 0 12px; border-radius: var(--r-ctl); color: var(--text); }
 .ar.on, .lib .mi.on { background: var(--raised-2); }
@@ -597,3 +594,9 @@ body:has(.settings) { grid-template-columns: 280px minmax(0, 1fr) 360px; }
 .start-chip { text-align: center; pointer-events: none; }
 .track.empty { pointer-events: none; }
 .track.empty .lane { display: flex; align-items: center; padding: 0 12px; border: 1px dashed var(--line-strong); border-radius: 8px; color: var(--text-3); font-size: var(--t-sm); }
+
+/* In place of the app when drawing it failed */
+.crash { grid-column: 1 / -1; grid-row: 1 / -1; place-self: center; width: min(440px, calc(100vw - 32px)); }
+.crash h1 { font-size: 16px; font-weight: 500; line-height: 24px; }
+.crash p { margin-top: 8px; color: var(--text-2); }
+.crash .acts { display: flex; gap: 8px; margin-top: 20px; }

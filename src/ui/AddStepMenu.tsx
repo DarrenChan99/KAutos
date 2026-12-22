@@ -71,7 +71,7 @@ export function AddStepMenu({ spot, button, onChoose, onClose }: { spot: Spot; b
         <Icon name="search" />
         <input ref={input} className="q" value={query} onChange={e => { setQuery(e.target.value); setOn(0); }} onKeyDown={onKeyDown} spellCheck={false} autoComplete="off"
           role="combobox" aria-label="Find a step to add" aria-expanded aria-controls="add-items" aria-autocomplete="list" aria-activedescendant={found[on] && `add-${found[on].kind}`} />
-        {query === "" && <span className="hint">Type or press a key</span>}
+        {query === "" && <span className="hint">Press a letter, or up/down</span>}
       </div>
       <div ref={items} className="items" id="add-items" role="listbox" aria-label="Steps">
         {found.map((m, i) => (

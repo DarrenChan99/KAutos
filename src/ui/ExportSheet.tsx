@@ -7,6 +7,7 @@ import type { Step } from "../model/types";
 import { LIMIT } from "../sim/outcomes";
 import { COPIED } from "./AgentMenu";
 import { Icon } from "./Icon";
+import { combo } from "./platform";
 import { plural } from "../sim/words";
 import { askText, errorsText, exportNow } from "./problems";
 import { Button, download, Key } from "./ui";
@@ -140,10 +141,10 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
 
       {errors > 0 && <p className="sh-err" role="status"><Icon name="alert" />{errorsText(problems)}</p>}
       <div className="sh-f">
-        <span className={copied === "refused" ? "bad-ink" : "muted"} role="status">{copied === "refused" ? "The browser didn't allow copying. The Java is selected: press ⌘C" : copied === "prompt" ? COPIED : section ? "" : `Package ${PACKAGE}`}</span>
+        <span className={copied === "refused" ? "bad-ink" : "muted"} role="status">{copied === "refused" ? "The browser didn't allow copying. The Java is selected: press " + combo("C") : copied === "prompt" ? COPIED : section ? "" : `Package ${PACKAGE}`}</span>
         <Button className="lg" disabled={!java || !!section} title={section ? "A prompt is for the whole auto" : "A prompt that adds this Java to TeamCode"} onClick={async () => setCopied(await copyPrompt("addToTeamCode") ? "prompt" : null)}><Icon name="terminal" />Copy agent prompt</Button>
-        <Button className="lg" disabled={!java} onClick={save}><Icon name="save" />Save<Key>⌘S</Key></Button>
-        <Button className="primary lg copy" disabled={!java} onClick={copy}><Icon name={copied === "yes" ? "check" : "copy"} />{copied === "yes" ? "Copied" : "Copy Java"}<Key>⇧⌘C</Key></Button>
+        <Button className="lg" disabled={!java} onClick={save}><Icon name="save" />Save<Key>{combo("S")}</Key></Button>
+        <Button className="primary lg copy" disabled={!java} onClick={copy}><Icon name={copied === "yes" ? "check" : "copy"} />{copied === "yes" ? "Copied" : "Copy Java"}<Key>{combo("C", true)}</Key></Button>
       </div>
     </dialog>
   );

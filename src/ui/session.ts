@@ -1,6 +1,7 @@
 import { findStep, freeName, newProject, repair } from "../model/project";
 import type { Pose, Project } from "../model/types";
 import { simulate } from "../sim/simulate";
+import { isNewer } from "../share/autoFile";
 import { isGone, listAutos, loadAuto, loadDefaults, storedText, unreadable, type Store, type Unreadable } from "../store/library";
 
 export type Sel = { kind: "none" } | { kind: "start" } | { kind: "step"; id: string } | { kind: "waypoint"; id: string; index: number };
@@ -24,8 +25,9 @@ export interface OpenError { title: string; detail: string; file: string; text: 
 export const copyName = (u: Unreadable): string => `${u.name ?? "saved-autos"}.json`;
 
 const openError = (was: Unreadable | null): OpenError | null => was && {
-  title: was.name === null ? "Couldn't read the saved autos" : `Couldn't open "${was.name}"`,
-  detail: "Nothing was deleted. Download a copy to have it repaired", file: copyName(was), text: was.text, ...(was.id !== undefined && { id: was.id }),
+  ...(was.name !== null && isNewer(JSON.parse(was.text)) ? { title: `"${was.name}" is from a newer KAutos`, detail: "Reload this page to open it. Nothing was deleted" }
+    : { title: was.name === null ? "Couldn't read the saved autos" : `Couldn't open "${was.name}"`, detail: "Nothing was deleted. Download a copy to have it repaired" }),
+  file: copyName(was), text: was.text, ...(was.id !== undefined && { id: was.id }),
 };
 
 /** Never writes, though an old auto may come back repaired. A stored auto that can't be read or simulated stays stored, and a fresh project comes back in its place (`opened` is false; `missing`: nothing is stored under that id).

@@ -14,6 +14,8 @@ const RESERVED = new Set([...JAVA_KEYWORDS, ...TEMPLATE_IDENTIFIERS]);
 export const INTAKE_MS = 1500;
 /** How long a look waits for the camera unless the step says. */
 export const LOOK_TIMEOUT_MS = 2000;
+/** What the inspector and an imported file allow. */
+export const LIMITS = { ms: { min: 0, max: 30000 }, finalRadiusMm: { min: 5, max: 500 }, angleLockDeg: { min: 1, max: 180 } };
 
 export type Hit = { step: Step; list: Step[]; parent: Step | null };
 type Branch = "a" | "b" | null;

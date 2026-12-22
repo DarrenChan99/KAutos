@@ -2,7 +2,7 @@ import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { driveTimeoutMs, limitOf } from "../export/values";
 import { samePose } from "../export/fmt";
 import { wrapDeg } from "../field/geom";
-import { addsLoop, INTAKE_MS, LOOK_TIMEOUT_MS, overBefore, posesOf, updateStep, findStep, validateProjectName, validateStepName } from "../model/project";
+import { addsLoop, INTAKE_MS, LIMITS, LOOK_TIMEOUT_MS, overBefore, posesOf, updateStep, findStep, validateProjectName, validateStepName } from "../model/project";
 import { neighbours, resolveDeps } from "../model/deps";
 import { withCause, withMiss, without, PLAN, type Cause, type Outcome } from "../sim/outcomes";
 import { trips } from "../model/trips";
@@ -24,7 +24,7 @@ import { placeInTrip, shownSide, startOf } from "./tree";
 import { Button, Disclosure, Seg, Stepper } from "./ui";
 import { END_MS, useSession } from "./useSession";
 
-const MS: Range = { min: 0, max: END_MS };
+const MS: Range = LIMITS.ms;
 const CELLS = [{ value: "A", label: "Cell A" }, { value: "B", label: "Cell B" }] as const;
 const SIDES = [{ value: "front", label: "Front" }, { value: "back", label: "Back" }] as const;
 
@@ -33,7 +33,7 @@ type Of<K extends Step["kind"]> = Extract<Step, { kind: K }>;
 
 export function Inspector() {
   const { project, sim, sel, save, t, apply, select, showSide, tool, test, startTest, problems, outcomes, fresh, placing } = useSession();
-  const saveError = typeof save === "object" ? save.error : null;
+  const nameError = typeof save === "object" && save.rename ? save.error : null;
   // Kept as one element, so playing doesn't redraw it. `apply` and `select` work on current state.
   const panel = useMemo(() => {
     const edit: Edit = { project, sim, list: fresh ? outcomes!.list : [], apply, select, showSide, test, startTest, problems };
@@ -44,11 +44,11 @@ export function Inspector() {
     return (
       <>
         <Head title={project.name}>Select a step to edit it</Head>
-        <Sect><TextField key={project.id} label="Name" value={project.name} check={validateProjectName} error={saveError} onCommit={name => apply(p => ({ ...p, name }))} /></Sect>
+        <Sect><TextField key={project.id} label="Name" value={project.name} check={validateProjectName} error={nameError} onCommit={name => apply(p => ({ ...p, name }))} /></Sect>
         <Checklist />
       </>
     );
-  }, [project, sim, sel, saveError, tool, test, problems, outcomes, fresh]);
+  }, [project, sim, sel, nameError, tool, test, problems, outcomes, fresh]);
   return (
     <aside className="right" aria-label="Inspector">
       <div className="scroll">{placing ? <Checklist /> : <>{panel}<Readouts project={project} sim={sim} t={t} /></>}</div>
@@ -298,8 +298,8 @@ function advanced({ step, project, sim, list, apply }: Edit & { step: Step }): R
       return (
         <>
           <OptMs label="Time limit" value={q.timeoutMs} fallback={limit} onChange={n => set({ timeoutMs: n })} />
-          <Kv label="Close enough"><NumField label="Close enough" value={q.finalRadiusMm} unit="mm" range={{ min: 5, max: 500 }} onCommit={finalRadiusMm => set({ finalRadiusMm })} /></Kv>
-          <Kv label="Heading within"><NumField label="Heading within" value={q.angleLockDeg} unit="°" range={{ min: 1, max: 180 }} onCommit={angleLockDeg => set({ angleLockDeg })} /></Kv>
+          <Kv label="Close enough"><NumField label="Close enough" value={q.finalRadiusMm} unit="mm" range={LIMITS.finalRadiusMm} onCommit={finalRadiusMm => set({ finalRadiusMm })} /></Kv>
+          <Kv label="Heading within"><NumField label="Heading within" value={q.angleLockDeg} unit="°" range={LIMITS.angleLockDeg} onCommit={angleLockDeg => set({ angleLockDeg })} /></Kv>
           {planned(step, set)}
         </>
       );

@@ -20,10 +20,6 @@ export function obbCorners(cx: number, cy: number, deg: number, length: number, 
   }));
 }
 
-export function pointInRect(p: Vec, r: Rect): boolean {
-  return p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1;
-}
-
 /** Separating-axis test: oriented rect (4 corners) vs axis-aligned rect. Touching counts as overlap. */
 export function obbOverlapsRect(corners: Vec[], r: Rect): boolean {
   const xs = corners.map(p => p.x), ys = corners.map(p => p.y);

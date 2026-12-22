@@ -93,10 +93,10 @@ describe("a short file", () => {
   });
   it("says what it got that whoever wrote it may not expect", () => {
     const park = { x: 1, y: 2, deg: 3 }, at = (name: string, x: number) => ({ name, x, y: 3401.89, deg: 0 });
-    expect(note(file({}))).toBe("The file has no park position, so this auto has the usual one: x 309.12, y 1271.89, heading 180.");
-    expect(note(file({ park }))).toBeUndefined();
-    expect(note(file({ park, poses: [at("GARDEN_POS", 259.12), at("MINE", 5)] }))).toBeUndefined();
-    expect(note(file({ park, poses: [at("GARDEN_POS", 300)] }))).toBe("GARDEN_POS isn't where it is on this computer. This auto keeps the numbers from the file.");
+    expect(note(file({ alliance: "RED" }))).toBe("The file has no park position, so this auto has the usual one: x 309.12, y 1271.89, heading 180.");
+    expect(note(file({ park, alliance: "RED" }))).toBeUndefined();
+    expect(note(file({ park, alliance: "RED", poses: [at("GARDEN_POS", 259.12), at("MINE", 5)] }))).toBeUndefined();
+    expect(note(file({ park, alliance: "RED", poses: [at("GARDEN_POS", 300)] }))).toBe("GARDEN_POS isn't where it is on this computer. This auto keeps the numbers from the file.");
     expect(note(file({ poses: [at("GARDEN_POS", 300), at("GARDEN_APPROACH_POS", 5)] }))).toMatch(/^The file has no park position.* GARDEN_POS and GARDEN_APPROACH_POS aren't where they are on this computer\. This auto/);
   });
   it("has its texts on one line, without marks that hide what is written", () => {
@@ -106,6 +106,15 @@ describe("a short file", () => {
   it("may turn past half a circle, which is the same heading", () => {
     expect(good(file({ start: { x: 1, y: 2, deg: 270 } })).start.deg).toBe(-90);
   });
+});
+
+it("the note says which choices the file left to KAutos, by step", () => {
+  const park = { x: 1, y: 2, deg: 3 }, left = (...list: object[]) => note(file({ park, alliance: "BLUE", steps: list }));
+  expect(note(file({ park }))).toBe("The file leaves out some choices, so check them: alliance Red.");
+  expect(left({ kind: "shoot" }, { kind: "shoot" }, { kind: "pivot", name: "lift", params: { pos: "up" } }, { kind: "pickByHive", branches: { a: [{ kind: "look" }], b: [] } }))
+    .toBe("The file leaves out some choices, so check them: target auto (shoot1 and shoot2), side back (lift) and cell A (pickByHive1 and look1).");
+  expect(left(...Array.from({ length: 5 }, () => ({ kind: "arm" })))).toBe("The file leaves out some choices, so check them: pos DOWN (arm1, arm2 and 3 more).");
+  expect(left({ kind: "shoot", params: { target: "auto" } })).toBeUndefined();
 });
 
 describe("what is refused, and why", () => {
@@ -118,6 +127,7 @@ describe("what is refused, and why", () => {
     ["two code blocks", "```json\n{}\n```\nor\n```json\n{}\n```", "There are 2 code blocks. Paste only the one with the auto"],
     ["other JSON", '{"name":"package","version":"1.0.0"}', "This isn't a KAutos auto"],
     ["a list", "[]", "This isn't a KAutos auto"],
+    ["a newer auto in a file", file({ version: 2 }), "This file is from a newer KAutos. Reload this page and try again"],
     ["a newer file", file({}, { version: 2 }), "This file is from a newer KAutos. Reload this page and try again"],
     ["over 1 MB", " ".repeat(1024 * 1024 + 1), "This is over 1 MB, which is too big for an auto"],
     ["a name", file({ name: "my auto" }), 'The name "my auto" can\'t be used. Use UpperCamelCase letters and digits'],

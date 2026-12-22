@@ -286,7 +286,7 @@ ${([1, 2] as const).map(n => `- Flower ${n}: ${at(DEFAULT_INTAKE_POSE[n])}.`).jo
 ### Named positions
 The start and the park position are this auto's own, so another auto may have others. ${DATA}
 
-${fenced("text", posesOf(p).map(q => `${q.name}: ${at(q)}`).join("\n"))}
+${fenced("text", posesOf(p).filter(q => !p.unplaced || q.name !== "ROBOT_START_POS").map(q => `${q.name}: ${at(q)}`).join("\n"))}
 `;
 
 /** A prompt for a coding agent that has never seen KAutos. `java`: the whole OpMode, for the first two. */
