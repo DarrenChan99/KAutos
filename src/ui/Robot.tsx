@@ -57,7 +57,7 @@ function NumberPlate({ cy, s, upsideDown }: { cy: number; s: number; upsideDown:
     <g transform={`translate(0 ${cy})`}>
       <rect x={-120} y={-h / 2} width={240} height={h} rx={6} style={{ fill: c("plate-accent") }} />
       {size * s >= MIN_TEXT_PX && (
-        <text transform={upsideDown ? "rotate(180)" : undefined} y={size * 0.36} textAnchor="middle" fontSize={size} fontWeight={600} letterSpacing={3} style={{ fill: c("plate-ink") }}>{TEAM_NUMBER}</text>
+        <text transform={upsideDown ? "rotate(180)" : undefined} y={size * 0.36} textAnchor="middle" fontSize={size} fontWeight={600} letterSpacing={3} style={{ fill: c("housing") }}>{TEAM_NUMBER}</text>
       )}
     </g>
   );

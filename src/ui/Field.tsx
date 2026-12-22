@@ -220,13 +220,13 @@ function Flowers({ project, tm, selTrip, s }: Omit<Layer, "sim">) {
   const visited = new Set<number>();
   walk(project.steps, st => { if (st.kind === "flower" && tm.get(st.id) === selTrip) visited.add(st.params.flower); });
   return flowers.map(({ id, p }) => {
-    const m = wallMount(p, size), on = visited.has(id), color = on ? tripColor(project, selTrip!) : "var(--flower-line)";
+    const m = wallMount(p, size), on = visited.has(id), color = on ? tripColor(project, selTrip!) : "var(--flower)";
     return (
       <g key={id}>
         <g transform={`translate(${m.x} ${m.y}) rotate(${m.deg})`}>
           <path d={`M${-w * 0.5},0L${-w * 0.42},${w * 0.72}L${-w * 0.23},${w}H${w * 0.23}L${w * 0.42},${w * 0.72}L${w * 0.5},0Z`} strokeLinejoin="round"
             style={{ fill: "var(--flower-fill)", stroke: color, strokeWidth: (on ? 2 : 1.25) / s }} />
-          <circle cy={w / 2} r={w * 0.22} style={{ fill: "var(--flower-core)" }} />
+          <circle cy={w / 2} r={w * 0.22} style={{ fill: "var(--flower)" }} />
         </g>
         {id <= 2 && <Label x={m.deg === 0 ? m.x + clear + 8 / s : 8 / s} y={m.deg === 0 ? 18 / s : m.y - clear - 8 / s} s={s} color={on ? color : undefined} strong={on}>Flower {id}</Label>}
       </g>
@@ -250,10 +250,10 @@ const Trips = memo(function Trips({ project, sim, tm, selTrip, s }: Layer) {
       {chosen.length > 0 && <path d={chosen.map(p => p.d).join(" ")} {...line} style={{ stroke: tripColor(project, selTrip!), strokeOpacity: "var(--trip-band)", strokeWidth: robot.width }} />}
       {last(paths).map(p => {
         const on = p.trip === selTrip;
-        return <path key={p.stepId} d={p.d} {...line} style={{ stroke: tripColor(project, p.trip), strokeOpacity: on ? 1 : "var(--trip-quiet)", strokeWidth: (on ? 3 : 2) / s }} />;
+        return <path key={p.stepId} d={p.d} {...line} style={{ stroke: tripColor(project, p.trip), strokeOpacity: on ? 1 : "var(--trip-quiet)", strokeWidth: (on ? 3.5 : 2) / s }} />;
       })}
       {chosen.flatMap(p => chevrons(p.pts, 64 / s, 20 / s).map((c, i) => (
-        <path key={`${p.stepId}${i}`} d={`M${-4.5 / s},${-4.5 / s}L0,0L${-4.5 / s},${4.5 / s}`} transform={`translate(${c.x} ${c.y}) rotate(${c.deg})`} {...line} style={{ stroke: "var(--on-trip)", strokeWidth: 1.75 / s }} />
+        <path key={`${p.stepId}${i}`} d={`M${-5 / s},${-5 / s}L0,0L${-5 / s},${5 / s}`} transform={`translate(${c.x} ${c.y}) rotate(${c.deg})`} {...line} style={{ stroke: tripColor(project, p.trip), strokeWidth: 2.25 / s }} />
       )))}
       {last(shots).map(({ stepId, trip, at, cell, shift }) => {
         const on = trip === selTrip, color = tripColor(project, trip), to = cell === "A" ? field.cellA : field.cellB;
@@ -261,9 +261,9 @@ const Trips = memo(function Trips({ project, sim, tm, selTrip, s }: Layer) {
         const k = Math.max(0, 1 - Math.min(CELL.w / 2 / Math.abs(dx), CELL.h / 2 / Math.abs(dy))); // stop at the Cell's edge, clear of its label
         return (
           <g key={stepId}>
-            <line x1={at.x} y1={at.y} x2={at.x + dx * k} y2={at.y + dy * k} strokeDasharray={`${2 / s} ${4 / s}`} style={{ stroke: color, strokeOpacity: on ? 0.9 : 0.45, strokeWidth: 1.25 / s }} />
+            <line x1={at.x} y1={at.y} x2={at.x + dx * k} y2={at.y + dy * k} strokeDasharray={`${2 / s} ${4 / s}`} style={{ stroke: color, strokeWidth: (on ? 1.5 : 1.25) / s }} />
             <circle cx={at.x} cy={at.y} r={(on ? 7 : 5) / s} style={{ fill: "var(--mark-fill)", stroke: color, strokeOpacity: on ? 1 : "var(--trip-quiet)", strokeWidth: (on ? 2 : 1.5) / s }} />
-            <g transform={`translate(${at.x + 200 + shift} ${at.y - 200})`} opacity={on ? 1 : 0.8}>
+            <g transform={`translate(${at.x + 200 + shift} ${at.y - 200})`}>
               <rect width={tag} height={tag} rx={5 / s} style={{ fill: color }} />
               <text x={tag / 2} y={tag / 2 + 4.6 / s} fontSize={13 / s} fontWeight={500} textAnchor="middle" style={{ fill: "var(--on-trip)" }}>{trip}</text>
             </g>
@@ -279,8 +279,8 @@ function Park({ project: { park }, sim, s }: Pick<Layer, "project" | "sim" | "s"
   const trail = sim.trails.get("forcePark");
   return (
     <>
-      {trail && <path d={polyD(trail)} fill="none" strokeLinecap="round" strokeDasharray={`${1 / s} ${5 / s}`} style={{ stroke: "var(--park)", strokeOpacity: 0.6, strokeWidth: 2 / s }} />}
-      <g opacity={0.7} style={{ color: "var(--park)" }}><Robot ghost {...park} s={s} /></g>
+      {trail && <path d={polyD(trail)} fill="none" strokeLinecap="round" strokeDasharray={`${1 / s} ${5 / s}`} style={{ stroke: "var(--park)", strokeWidth: 2 / s }} />}
+      <g style={{ color: "var(--park)" }}><Robot ghost {...park} s={s} /></g>
       <Label x={park.x - 230} y={park.y + 168.5 + 18 / s} s={s}>Park</Label>
     </>
   );

@@ -1,6 +1,4 @@
-/* Started as a copy of design v4 and has since diverged (flowers, zones, robot number plate).
-   KAutos v4 design system. Direction B (Linear), light and dark on one semantic token set.
-   Names are B's v3 names plus additions, so screens built on B pick this up unchanged.
+/* KAutos tokens: design v4's scale, names and motion with the v5 Carbon palette, light and dark on one semantic token set.
    Theme: <html data-theme="light|dark">. Any element can also carry data-theme to scope a theme (used by the robot sheet).
    No attribute → light. The app sets data-theme from the user's setting or matchMedia('(prefers-color-scheme: dark)'). */
 
@@ -31,23 +29,23 @@
   --dur-move: 320ms;   /* panel and timeline layout changes, playhead seek */
 }
 
-/* ---------- Light (default) ---------- */
+/* ---------- Light (default): Carbon ---------- */
 :root, [data-theme="light"] {
   color-scheme: light;
-  /* Chrome: one graphite ramp */
-  --bg: #fcfcfc;          /* sidebars, top bar, timeline */
-  --canvas: #f4f4f5;      /* editor canvas behind the field */
+  /* Chrome: one neutral ramp */
+  --bg: #ffffff;          /* sidebars, top bar, timeline */
+  --canvas: #f0f0f0;      /* editor canvas behind the field */
   --surface: #ffffff;     /* cards, inputs, popovers, selected row */
-  --raised: #f1f1f2;      /* hover, open trip group */
-  --raised-2: #e8e8ea;    /* pressed, active tool */
+  --raised: #f3f3f3;      /* hover, open trip group */
+  --raised-2: #e6e6e6;    /* pressed, active tool */
   --selected: #ffffff;    /* selected row: one step above its group */
-  --line: rgba(20, 21, 24, 0.08);
-  --line-strong: rgba(20, 21, 24, 0.14);
-  --text: #1c1d20;        /* primary */
-  --text-2: #5a5e66;      /* secondary */
-  --text-3: #6d7179;      /* muted: meta and icons (B had #737780, 4.37:1 on --bg) */
-  --ink: #1c1d20;         /* the one chrome accent: primary button, playhead, focus */
-  --ink-hover: #33353a;
+  --line: rgba(28, 28, 28, 0.09);
+  --line-strong: rgba(28, 28, 28, 0.16);
+  --text: #1c1c1c;        /* primary */
+  --text-2: #525252;      /* secondary */
+  --text-3: #656565;
+  --ink: #161616;         /* the one chrome accent: primary button, playhead, focus */
+  --ink-hover: #262626;
   --on-ink: #ffffff;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
@@ -55,48 +53,46 @@
   --highlight: 0 0 #0000; /* top highlight on raised controls (dark only). Shadow tokens use 0 0 #0000, never none, so they compose in lists */
 
   /* Field */
-  --field: #e9eaec;
-  --field-seam: #dcdde0;
-  --field-wall: #c4c6ca;
-  --hive-leg: #c9cbcf;
+  --field: #fafafa;
+  --field-seam: #e6e6e6;
+  --field-wall: #b1b1b1;
+  --hive-leg: #bababa;
   --cell-up: #ffffff;
-  --cell-down: #dfe0e3;
+  --cell-down: #ededed;
   --mark-fill: #ffffff;   /* waypoint nodes, shot rings, flower fill */
-  --flower-fill: #e7dcb9;
-  --flower-line: #a58c4e;
-  --flower-core: #c6a43c;
-  --zone-tint: 0.08;      /* opacity of the loading zone fill */
-  --tape-red: #c25b45;
-  --tape-blue: #5b7bae;
+  --tape-red: #ad5e5c;
+  --tape-blue: #5b79c6;
+  --flower: #b5983b;   /* wall flower pip and outline */
+  --flower-fill: #ebdaaa;
+  --zone-tint: 0.12;      /* opacity of the loading zone fill */
 
   /* Trips: the only hues on screen */
-  --trip-1: #6e546b;      /* mauve */
-  --trip-2: #6a7f37;      /* moss  */
-  --trip-3: #2e7d76;      /* teal  */
-  --trip-4: #a65a88;      /* berry */
-  --park:   #7c7f86;      /* not a trip */
-  --on-trip: #ffffff;     /* text and chevrons on a trip colour */
-  --trip-quiet: 0.55;     /* opacity of unselected trips */
+  --trip-1: #005f87; /* cyan */
+  --trip-2: #6d6200; /* khaki */
+  --trip-3: #065534; /* emerald */
+  --trip-4: #962b61; /* magenta */
+  --park:   #777777; /* not a trip */
+  --on-trip: #ffffff;     /* text on a trip colour */
+  --trip-quiet: 0.9;     /* opacity of unselected trips */
   --trip-band: 0.09;      /* opacity of the swept band */
   --trip-tint: 14%;       /* timeline block fill: trip mixed into --surface */
   --trip-tint-sel: 24%;
 
   /* Problem: the only semantic colour */
-  --problem: #b4690e;
-  --problem-ink: #8a4f06;
-  --problem-text-2: #6f5a3d;
-  --problem-bg: #fbf4e8;
-  --problem-line: rgba(180, 105, 14, 0.28);
+  --problem: #c26e00;
+  --problem-ink: #7a420a;
+  --problem-text-2: #695037;
+  --problem-bg: #fef1e2;
+  --problem-line: rgba(194, 110, 0, 0.34);
 
   /* Robot */
   --robot-chassis: #2b2e33;   /* dark anodised aluminium */
   --robot-plate: #363a40;     /* top plate, one step up */
+  --robot-plate-accent: #a48adf; /* number plates; their digits use --robot-housing */
   --robot-rim: rgba(255, 255, 255, 0.10);
   --robot-housing: #1f2226;   /* intake housings, turret base */
   --robot-metal: #d4d8dd;     /* bare aluminium: turret cap and barrel, rollers, flower arm, heading notch */
   --robot-metal-2: #9aa0a8;   /* shaded aluminium: raised intake outline, arm link */
-  --robot-plate-accent: #6d5aa8;  /* number plates */
-  --robot-plate-ink: #ffffff;
   --robot-ball: #f2efe8;
   --robot-shadow: rgba(16, 17, 20, 0.22);
 }
@@ -104,68 +100,135 @@
 /* ---------- Dark ---------- */
 [data-theme="dark"] {
   color-scheme: dark;
-  /* Deep neutral greys, not black. Depth = surface steps + hairlines; no drop shadows on chrome. */
-  --bg: #17181a;
-  --canvas: #101113;
-  --surface: #1d1e21;
-  --raised: #222326;
-  --raised-2: #2b2c30;
-  --selected: #2f3034;
-  --line: rgba(255, 255, 255, 0.07);
-  --line-strong: rgba(255, 255, 255, 0.12);
-  --text: #ededef;
-  --text-2: #a3a6ad;
-  --text-3: #868991;
-  --ink: #e6e7e9;             /* off-white primary, dark text on it */
+  /* Depth = surface steps + hairlines; no drop shadows on chrome. */
+  --bg: #121212;
+  --canvas: #0b0b0b;
+  --surface: #171717;
+  --raised: #1e1e1e;
+  --raised-2: #2a2a2a;
+  --selected: #323232;
+  --line: rgba(237, 237, 237, 0.08);
+  --line-strong: rgba(237, 237, 237, 0.14);
+  --text: #ededed;
+  --text-2: #afafaf;
+  --text-3: #a3a3a3;
+  --ink: #f5f5f5;
   --ink-hover: #ffffff;
-  --on-ink: #141517;
+  --on-ink: #141414;
   --shadow-sm: 0 0 #0000;
   --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);   /* floating menus only */
   --shadow-field: none;
   --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 
-  --field: #202124;
-  --field-seam: #292a2e;
-  --field-wall: #3a3c41;
-  --hive-leg: #35373c;
-  --cell-up: #2a2c30;
-  --cell-down: #1a1b1e;
-  --mark-fill: #202124;
-  --flower-fill: #5c5038;
-  --flower-line: #9a8453;
-  --flower-core: #d0b65a;
-  --zone-tint: 0.10;
-  --tape-red: #b66757;
-  --tape-blue: #6785ad;
+  --field: #1c1c1c;
+  --field-seam: #2a2a2a;
+  --field-wall: #484848;
+  --hive-leg: #525252;
+  --cell-up: #252525;
+  --cell-down: #0e0e0e;
+  --mark-fill: #1c1c1c;
+  --tape-red: #b3463e;
+  --tape-blue: #546ca5;
+  --flower: #cfad4e;   /* wall flower pip and outline */
+  --flower-fill: #615434;
+  --zone-tint: 0.12;      /* opacity of the loading zone fill */
 
-  --trip-1: #9a7192;
-  --trip-2: #9dad6c;
-  --trip-3: #58a39f;
-  --trip-4: #d591a9;
-  --park:   #6f7176;
+  --trip-1: #80c8f2; /* cyan */
+  --trip-2: #d6d4ab; /* khaki */
+  --trip-3: #71c096; /* emerald */
+  --trip-4: #c67593; /* magenta */
+  --park:   #8c8c8c; /* not a trip */
   --on-trip: #141517;
-  --trip-quiet: 0.5;
+  --trip-quiet: 0.9;
   --trip-band: 0.10;
-  --trip-tint: 16%;
-  --trip-tint-sel: 26%;
+  --trip-tint: 13%;
+  --trip-tint-sel: 20%;
 
-  --problem: #e3a757;
-  --problem-ink: #edb96f;
-  --problem-text-2: #c6a37a;
-  --problem-bg: #2a2219;
-  --problem-line: rgba(227, 167, 87, 0.30);
+  --problem: #ec823e;
+  --problem-ink: #f7be83;
+  --problem-text-2: #cbae93;
+  --problem-bg: #2f261a;
+  --problem-line: rgba(236, 130, 62, 0.34);
 
   --robot-chassis: #3a3d44;
   --robot-plate: #454951;
+  --robot-plate-accent: #a493e9; /* number plates; their digits use --robot-housing */
   --robot-rim: rgba(255, 255, 255, 0.16);
   --robot-housing: #26282d;
   --robot-metal: #d7dbe0;
   --robot-metal-2: #a3a9b1;
-  --robot-plate-accent: #7b68b8;
-  --robot-plate-ink: #ffffff;
   --robot-ball: #f2efe8;
   --robot-shadow: rgba(0, 0, 0, 0.50);
 }
+/* ---------- Sage: dev preview, `&palette=sage` ----------
+   Only what differs from Carbon. Both blocks name the theme, so neither leaks into the other. */
+[data-palette="sage"][data-theme="light"] {
+  --bg: #f3f7f3;
+  --canvas: #e7ebe7;
+  --surface: #fafefa;
+  --raised: #ebefeb;
+  --raised-2: #dfe3df;
+  --selected: #fafefa;
+  --line: rgba(23, 30, 23, 0.09);
+  --line-strong: rgba(23, 30, 23, 0.16);
+  --text: #171e17;
+  --text-2: #4d554c;
+  --text-3: #5f685e;
+  --ink: #612e4d;
+  --ink-hover: #764160;
+  --field: #ecf0ec;
+  --field-seam: #d9dfd9;
+  --field-wall: #afb4af;
+  --hive-leg: #b5bbb5;
+  --cell-up: #fafffa;
+  --cell-down: #e1e5e1;
+  --tape-red: #bb5757;
+  --tape-blue: #637ec1;
+  --flower: #b49942;
+  --trip-1: #2e503f; /* pine */
+  --trip-2: #755f19; /* ochre */
+  --trip-3: #056f87; /* sky */
+  --trip-4: #56250e; /* clay */
+  --park:   #757975;
+  --problem: #c26e02;
+  --problem-line: rgba(194, 110, 2, 0.34);
+  --robot-plate-accent: #9f89d7;
+}
+[data-palette="sage"][data-theme="dark"] {
+  --bg: #191e19;
+  --canvas: #101510;
+  --surface: #202520;
+  --raised: #262b26;
+  --raised-2: #2f352f;
+  --selected: #2f342f;
+  --line: rgba(231, 240, 231, 0.08);
+  --line-strong: rgba(231, 240, 231, 0.14);
+  --text: #e7f0e7;
+  --text-2: #aab2aa;
+  --text-3: #9ea69e;
+  --ink: #d2a0bb;
+  --ink-hover: #e3afcb;
+  --on-ink: #111511;
+  --field: #202520;
+  --field-seam: #2d322d;
+  --field-wall: #484e48;
+  --hive-leg: #505650;
+  --cell-up: #292e29;
+  --cell-down: #151a15;
+  --mark-fill: #202520;
+  --tape-red: #a65654;
+  --tape-blue: #586e9e;
+  --flower: #cfad51;
+  --trip-1: #a2bfae; /* pine */
+  --trip-2: #e8ce9d; /* ochre */
+  --trip-3: #68a5b9; /* sky */
+  --trip-4: #b88680; /* clay */
+  --park:   #888e88;
+  --problem: #e98232;
+  --problem-line: rgba(233, 130, 50, 0.34);
+  --robot-plate-accent: #a794ef;
+}
+
 /* Alliance is data, not theme */
 /* Declared after both themes so it recomputes inside every theme scope */
 :root, [data-theme] { --alliance-own: var(--tape-red); --alliance-other: var(--tape-blue); }
