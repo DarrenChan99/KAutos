@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { walk } from "../model/project";
+import { findStep, removeStep, walk } from "../model/project";
 import type { Project } from "../model/types";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
 import { Field } from "./Field";
 import { keyAction, openAuto, type KeyCmd } from "./session";
+import { StepTree } from "./StepTree";
 import { Timeline } from "./Timeline";
 import { TopBar } from "./TopBar";
 import { Toast } from "./ui";
@@ -12,7 +13,7 @@ import { recall, remember, SessionProvider, store, useSession, type Boot } from 
 const params = new URLSearchParams(location.search);
 const fixture = import.meta.env.DEV ? params.get("fixture") : null;
 
-/** Dev only: `?fixture=<name>|all&select=<stepName>&t=<ms>&theme=light|dark`. `all` stores every fixture and opens the first. */
+/** Dev only: `?fixture=<name>|all&select=<stepName>&t=<ms>&theme=light|dark&open=add`. `all` stores every fixture and opens the first. */
 async function bootFixture(name: string): Promise<Boot> {
   const makers: Record<string, () => Project> = await import("../../tests/fixtures/projects");
   const stored = (make: () => Project): Project => {
@@ -30,6 +31,7 @@ async function bootFixture(name: string): Promise<Boot> {
   const boot: Boot = openAuto(store, id);
   const theme = params.get("theme");
   if (theme === "light" || theme === "dark") boot.theme = theme;
+  boot.adding = params.get("open") === "add";
   boot.t = Number(params.get("t")) || 0;
   walk(boot.project.steps, s => { if (s.name === params.get("select")) boot.sel = { kind: "step", id: s.id }; });
   return boot;
@@ -42,7 +44,7 @@ export function App() {
 }
 
 function Shell() {
-  const { sel, tool, setTool, t, setT, togglePlay, undo, redo, toast, showToast } = useSession();
+  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, setAdding, toast, showToast } = useSession();
 
   // Space presses a button reached with Tab, but plays after a click on one. Read at focus time:
   // Chrome turns :focus-visible on for a clicked button as soon as any key goes down.
@@ -55,12 +57,21 @@ function Shell() {
     return () => { removeEventListener("focusin", onFocus); removeEventListener("focusout", onBlur); };
   }, []);
 
+  const deleteStep = () => {
+    const hit = sel.kind === "step" && findStep(project, sel.id);
+    if (!hit) return;
+    apply(p => removeStep(p, hit.step.id));
+    showToast({ text: `Deleted "${hit.step.name}"`, onUndo: undo });
+  };
+
   useEffect(() => {
     const run: Partial<Record<KeyCmd, () => void>> = {
       play: togglePlay,
       back100: () => setT(t - 100),
       fwd100: () => setT(t + 100),
       undo, redo,
+      addStep: () => setAdding("selection"),
+      deleteStep,
       drawFinish: () => setTool("select"),
       drawCancel: () => setTool("select"),
     };
@@ -84,7 +95,7 @@ function Shell() {
   return (
     <>
       <TopBar />
-      <aside className="left" />
+      <StepTree />
       <main>
         <div className="canvas"><Field tool={tool} /></div>
         <Timeline />

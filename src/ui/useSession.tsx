@@ -1,10 +1,12 @@
-import { createContext, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { History } from "../model/history";
+import { findStep } from "../model/project";
 import type { Project } from "../model/types";
 import { simulate } from "../sim/simulate";
 import { debounce, KEYS, saveAuto, type Store } from "../store/library";
 import { freshProject, openAuto, THEME_KEY, validSel, type Sel, type ThemePref, type Tool } from "./session";
 import { endT } from "./blocks";
+import { insertTarget, insertTime, shownSide, type Spot } from "./tree";
 import type { ToastMsg } from "./ui";
 
 /** Looks localStorage up on every call: with storage blocked, merely naming it throws, and library.ts handles a throwing store. */
@@ -21,7 +23,10 @@ export const remember = (key: string, value: string): void => { try { store.setI
 const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "light" || v === "dark" ? v : "system"; };
 
 /** What the app opens with. The optional parts come from dev fixture URLs. */
-export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; theme?: ThemePref }
+export interface Boot { project: Project; error: string | null; sel?: Sel; t?: number; adding?: boolean; theme?: ThemePref }
+
+/** What Add step is open for: the gap that was pressed, or wherever the selection says. */
+export type Adding = "selection" | Spot & { gap: string };
 
 export const END_MS = 30000;
 export const TICK_MS = 20;
@@ -30,12 +35,19 @@ function useSessionState(boot: Boot) {
   const [hist, setHist] = useState(() => new History(boot.project));
   const [project, setProject] = useState(boot.project);
   const shown = useRef(project); // same as `project`, but current between renders
-  const [rawSel, select] = useState<Sel>(boot.sel ?? { kind: "none" });
+  const [rawSel, setSel] = useState<Sel>(boot.sel ?? { kind: "none" });
   const [t, setTime] = useState(boot.t ?? 0);
   const [playing, setPlaying] = useState(false);
-  const [tool, setTool] = useState<Tool>("select");
+  const [rawTool, setTool] = useState<Tool>("select");
+  const [adding, setAdding] = useState<Adding | null>(boot.adding ? "selection" : null);
   const [startConfirmed, setStartConfirmed] = useState(false);
   const [toast, showToast] = useState<ToastMsg | null>(boot.error === null ? null : { text: boot.error });
+
+  const sel = useMemo(() => validSel(project, rawSel), [project, rawSel]);
+  // Drawing belongs to the selected drive: it ends when the selection moves on, or when undo takes the drive away.
+  const select = useCallback((next: Sel) => { setSel(next); setTool(was => was === "draw" ? "select" : was); }, []);
+  const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
+  const tool = rawTool === "draw" && (selId === null || findStep(project, selId)?.step.kind !== "drive") ? "select" : rawTool;
 
   // ---- storage
   const [save, setSave] = useState<"saved" | "saving" | { error: string }>("saved");
@@ -57,7 +69,10 @@ function useSessionState(boot: Boot) {
 
   // ---- project
   const show = (p: Project) => { shown.current = p; setProject(p); };
-  const edit = (p: Project) => { show(p); setSave("saving"); autosave(p); };
+  const edit = (p: Project) => {
+    show(p); setSave("saving"); autosave(p);
+    showToast(was => was?.onUndo ? null : was); // its Undo would now undo something else
+  };
   /** "live" shows an uncommitted project (drags); the next "push" commits it as one entry. */
   const apply = (fn: (p: Project) => Project, mode: "push" | "live" = "push") => {
     const next = fn(shown.current);
@@ -72,7 +87,7 @@ function useSessionState(boot: Boot) {
 
   const replace = (p: Project) => {
     remember(KEYS.open, p.id);
-    show(p); setHist(new History(p)); select({ kind: "none" }); setTime(0); setPlaying(false); setTool("select"); setStartConfirmed(false);
+    show(p); setHist(new History(p)); select({ kind: "none" }); setTime(0); setPlaying(false); setTool("select"); setAdding(null); setStartConfirmed(false);
   };
   /** Leaving a project drops it from memory, so its edits must be stored first. */
   const settled = () => {
@@ -90,6 +105,10 @@ function useSessionState(boot: Boot) {
 
   const simmed = useDeferredValue(project);
   const sim = useMemo(() => simulate(simmed), [simmed]);
+
+  const addTarget = useMemo(() => insertTarget(project, sel, s => shownSide(s, sim)), [project, sel, sim]);
+  const addAt = adding === "selection" ? addTarget : adding;
+  const ghostAt = addAt && insertTime(project, sim, addAt); // when a step added there would start
 
   /** Playing again from the end starts over. An empty auto has nothing to play. Pausing lands on a sim tick. */
   const togglePlay = () => {
@@ -114,7 +133,7 @@ function useSessionState(boot: Boot) {
   return {
     project, sim, apply, undo: () => step("undo"), redo: () => step("redo"),
     canUndo: hist.canUndo || dragging, canRedo: hist.canRedo && !dragging,
-    sel: validSel(project, rawSel), select,
+    sel, select, adding, setAdding, addTarget, addAt, ghostAt,
     t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, setPlaying, togglePlay,
     save, openId, newAuto, libraryVersion,
     startConfirmed, confirmStart: () => setStartConfirmed(true),

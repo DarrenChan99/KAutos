@@ -3,7 +3,7 @@ import type { FieldParams } from "../field/field";
 import type { Rect, Vec } from "../field/geom";
 import { walk } from "../model/project";
 import { trips } from "../model/trips";
-import type { Project } from "../model/types";
+import type { Pose, Project } from "../model/types";
 import type { SimResult } from "../sim/simulate";
 import { aimCell, axisTicks, ballsAt, chevrons, frameAt, polyD, poseAt, robotState, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "./fieldGeom";
 import { Icon, type IconName } from "./Icon";
@@ -37,7 +37,7 @@ export function useFieldSpace(): FieldSpace {
 
 /** The field in mm. `children` are extra SVG layers, above the paths and below the robot; they read `useFieldSpace`. */
 export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) {
-  const { project, sim, sel, t, setTool } = useSession();
+  const { project, sim, sel, t, setTool, ghostAt } = useSession();
   const { field } = project;
   const fit = useMemo(() => fitView(field.size), [field.size]);
   const [view, setView] = useState(fit);
@@ -109,6 +109,7 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
             <Space value={space}>{children}</Space>
             <Park project={project} sim={sim} s={s} />
             <Robot {...at} state={robotState(f)} turret={turretDeg(at, aimCell(project, sim, f) === "A" ? field.cellA : field.cellB)} s={s} />
+            {ghostAt !== null && <NewStep at={poseAt(sim, ghostAt)} t={ghostAt} size={field.size} s={s} />}
           </>}
         </svg>
       </div>
@@ -273,6 +274,19 @@ const Trips = memo(function Trips({ project, sim, tm, selTrip, s }: Layer) {
     </>
   );
 });
+
+/** Where the robot will be when the step being added starts. */
+function NewStep({ at, t, size, s }: { at: Pose; t: number; size: number; s: number }) {
+  const left = at.x > size * 0.6; // keep the chip over the field
+  return (
+    <g style={{ color: "var(--ink)", pointerEvents: "none" }}>
+      <Robot ghost {...at} s={s} />
+      <foreignObject width={240} height={24} transform={`translate(${at.x + (left ? -320 : 320)} ${at.y - 120}) scale(${1 / s})`} x={left ? -240 : 0} style={{ textAlign: left ? "right" : "left" }}>
+        <span className="chip ink-chip">New step starts here <span className="num">{(t / 1000).toFixed(1)} s</span></span>
+      </foreignObject>
+    </g>
+  );
+}
 
 /** Where the robot goes when time runs out. */
 function Park({ project: { park }, sim, s }: Pick<Layer, "project" | "sim" | "s">) {
