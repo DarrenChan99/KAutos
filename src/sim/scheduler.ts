@@ -37,6 +37,8 @@ function dependsOnDisabled(a: SimAction, seen = new Set<SimAction>()): boolean {
 }
 
 export function spreadDisabled(children: SimAction[]): void {
+  const seen = new Set<SimAction>(); // shared, so the usual case of nothing disabled costs one walk: this runs twice every tick
+  if (!children.some((c) => c.disabled || dependsOnDisabled(c, seen))) return;
   for (const c of children) if (!c.disabled && dependsOnDisabled(c)) c.disabled = true;
 }
 

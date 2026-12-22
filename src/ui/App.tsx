@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { findStep, removeStep, walk } from "../model/project";
+import { findStep, removeStep, setPoints, walk } from "../model/project";
 import type { Project } from "../model/types";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
 import { Field } from "./Field";
 import { Inspector } from "./Inspector";
+import { PathEditor } from "./PathEditor";
 import { keyAction, openAuto, type KeyCmd } from "./session";
 import { Settings } from "./Settings";
 import { StepTree } from "./StepTree";
@@ -18,7 +19,10 @@ const fixture = import.meta.env.DEV ? params.get("fixture") : null;
 /** Has its own undo. The other controls only need the plain keys. */
 const TEXT = "input:not([type=range], [type=checkbox])";
 
-/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add|settings&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
+/** Commands a held key gives only once. */
+const ONCE: KeyCmd[] = ["play", "deleteStep", "deleteNode"];
+
+/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add|settings&tool=draw&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
 async function bootFixture(name: string): Promise<Boot> {
   const makers: Record<string, () => Project> = await import("../../tests/fixtures/projects");
   const stored = (make: () => Project): Project => {
@@ -38,6 +42,7 @@ async function bootFixture(name: string): Promise<Boot> {
   if (theme === "light" || theme === "dark") boot.theme = theme;
   boot.adding = params.get("open") === "add";
   boot.settings = params.get("open") === "settings";
+  if (params.get("tool") === "draw") boot.tool = "draw";
   boot.t = Number(params.get("t")) || 0;
   const [missName, misses] = (params.get("miss") ?? "").split(":");
   if (params.get("select") === "start") boot.sel = { kind: "start" };
@@ -56,7 +61,7 @@ export function App() {
 }
 
 function Shell() {
-  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, setAdding, settings, toast, showToast } = useSession();
+  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, setAdding, settings, toast, showToast } = useSession();
 
   // Space presses a button reached with Tab, but plays after a click on one. Read at focus time:
   // Chrome turns :focus-visible on for a clicked button as soon as any key goes down.
@@ -76,6 +81,15 @@ function Shell() {
     showToast({ text: `Deleted "${hit.step.name}"`, onUndo: undo });
   };
 
+  /** The next point is selected, so pressing again takes that one, not the whole step. */
+  const deleteNode = () => {
+    if (sel.kind !== "waypoint") return;
+    const { id, index } = sel, hit = findStep(project, id)?.step;
+    const left = hit?.kind === "drive" ? hit.params.waypoints.length - 1 : 0;
+    apply(p => setPoints(p, id, was => was.toSpliced(index, 1)));
+    select(left > 0 ? { kind: "waypoint", id, index: Math.min(index, left - 1) } : { kind: "step", id });
+  };
+
   useEffect(() => {
     const run: Partial<Record<KeyCmd, () => void>> = {
       play: togglePlay,
@@ -83,13 +97,15 @@ function Shell() {
       fwd100: () => setT(t + 100),
       undo, redo,
       addStep: () => setAdding("selection"),
-      deleteStep,
+      deleteStep, deleteNode,
+      drawUndoPoint: () => { if (sel.kind === "step") apply(p => setPoints(p, sel.id, was => was.slice(0, -1)), "live"); },
       drawFinish: () => setTool("select"),
-      drawCancel: () => setTool("select"),
+      drawCancel: discard,
     };
     const onKey = (e: KeyboardEvent) => {
       const at = document.activeElement, combo = e.metaKey || e.ctrlKey;
-      if (e.altKey || (e.key === " " && tabbed.current)) return;
+      if (e.altKey || (tabbed.current && (e.key === " " || e.key === "Enter"))) return;
+      if (e.key === "Enter" && at instanceof HTMLElement && at.dataset.row && sel.kind === "step" && at.dataset.row !== sel.id) return; // picks that row
       const cmd = keyAction(
         { key: e.key, meta: combo, shift: e.shiftKey, typing: !!at?.matches(combo ? TEXT : `${TEXT}, input, select`) },
         { tool, sel, overlay: document.querySelector("[data-overlay]") !== null },
@@ -97,7 +113,7 @@ function Shell() {
       const fn = cmd && run[cmd];
       if (!fn) return;
       e.preventDefault();
-      if (!(cmd === "play" && e.repeat)) fn();
+      if (!(e.repeat && ONCE.includes(cmd))) fn();
     };
     // Capture: an overlay that closes itself on this Esc must still count as open here.
     addEventListener("keydown", onKey, true);
@@ -109,7 +125,7 @@ function Shell() {
       <TopBar />
       <StepTree />
       <main>
-        <div className="canvas"><Field tool={tool} /></div>
+        <div className="canvas"><Field tool={tool}><PathEditor /></Field></div>
         <Timeline />
       </main>
       {settings ? <Settings /> : <Inspector />}

@@ -2,7 +2,7 @@ import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { driveTimeoutMs } from "../export/java";
 import { samePose } from "../export/fmt";
 import { wrapDeg } from "../field/geom";
-import { addsLoop, INTAKE_MS, LOOK_TIMEOUT_MS, overBefore, updateStep, findStep, validateProjectName, validateStepName } from "../model/project";
+import { addsLoop, INTAKE_MS, LOOK_TIMEOUT_MS, overBefore, posesOf, updateStep, findStep, validateProjectName, validateStepName } from "../model/project";
 import { resolveDeps } from "../model/deps";
 import { trips } from "../model/trips";
 import type { After, Pose, Project, Step, Waypoint } from "../model/types";
@@ -25,7 +25,7 @@ interface Edit { project: Project; sim: SimResult; apply: (fn: (p: Project) => P
 type Of<K extends Step["kind"]> = Extract<Step, { kind: K }>;
 
 export function Inspector() {
-  const { project, sim, sel, save, t, apply, select } = useSession();
+  const { project, sim, sel, save, t, apply, select, tool } = useSession();
   const saveError = typeof save === "object" ? save.error : null;
   // Kept as one element, so playing doesn't redraw it. `apply` and `select` work on current state.
   const panel = useMemo(() => {
@@ -33,14 +33,14 @@ export function Inspector() {
     if (sel.kind === "start") return <StartPanel {...edit} />;
     const step = sel.kind === "none" ? undefined : findStep(project, sel.id)?.step;
     if (step?.kind === "drive" && sel.kind === "waypoint") return <PointPanel key={`${step.id}:${sel.index}`} {...edit} step={step} index={sel.index} />;
-    if (step) return <StepPanel key={step.id} {...edit} step={step} />;
+    if (step) return <StepPanel key={step.id} {...edit} step={step} drawing={tool === "draw"} />;
     return (
       <>
         <Head title={project.name}>Select a step to edit it</Head>
         <Sect><TextField key={project.id} label="Name" value={project.name} check={validateProjectName} error={saveError} onCommit={name => apply(p => ({ ...p, name }))} /></Sect>
       </>
     );
-  }, [project, sim, sel, saveError]);
+  }, [project, sim, sel, saveError, tool]);
   return (
     <aside className="right" aria-label="Inspector">
       <div className="scroll">{panel}<Readouts project={project} sim={sim} t={t} /></div>
@@ -94,7 +94,7 @@ function StepHead({ project, step, children }: { project: Project; step: Step; c
   return <Head title={step.name} color={tripColor(project, trip)}>{trip === null ? "Not in a trip" : `Trip ${trip}`}{children ?? (trip !== null && ` · step ${at} of ${of}`)}</Head>;
 }
 
-function StepPanel({ step, ...edit }: Edit & { step: Step }) {
+function StepPanel({ step, drawing, ...edit }: Edit & { step: Step; drawing: boolean }) {
   const { project, apply } = edit, { list, parent } = findStep(project, step.id)!, i = list.indexOf(step);
   const start = (after: After) => apply(p => updateStep(p, step.id, s => ({ ...s, after })));
   const { mode } = step.after, custom = mode === "custom" || mode === "none";
@@ -102,7 +102,7 @@ function StepPanel({ step, ...edit }: Edit & { step: Step }) {
   const more = advanced({ step, ...edit });
   return (
     <>
-      <StepHead project={project} step={step} />
+      <StepHead project={project} step={step}>{drawing ? " · drawing" : undefined}</StepHead>
       <Sect>
         <TextField label="Name" value={step.name} check={name => validateStepName(project, step.id, name)} onCommit={name => apply(p => updateStep(p, step.id, s => ({ ...s, name })))} />
         {i === 0 && !custom ? <Kv label="Starts"><span>{parent ? "Right away" : "At the start"}</span></Kv> : (
@@ -310,7 +310,7 @@ function DriveEnd({ step, project, sim }: { step: Of<"drive">; project: Project;
 
 /** The saved pose a point is on. A tag whose pose has moved away no longer counts, as in the export. */
 function snapped(p: Project, w: Waypoint): string | null {
-  const at = w.pose === "ROBOT_START_POS" ? p.start : w.pose === "PARK_POSITION" ? p.park : p.poses.find(q => q.name === w.pose);
+  const at = posesOf(p).find(q => q.name === w.pose);
   return at && samePose(at, w) ? w.pose! : null;
 }
 

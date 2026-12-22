@@ -1,12 +1,13 @@
 import { DEFAULT_POSES } from "../field/field";
 import { endWaits, findCycles, reach, resolveDeps } from "./deps";
 import { DEFAULT_SETTINGS, settingsFrom } from "./settings";
-import type { Project, Step, StepKind } from "./types";
+import type { NamedPose, Project, Step, StepKind, Waypoint } from "./types";
 import { TEMPLATE_CONSTANTS, TEMPLATE_IDENTIFIERS } from "../export/template";
 
 const PALETTE = ["#C7B8FF", "#5FE0CF", "#FFC94D", "#FF8FC1", "#FFAD7A", "#E4EE7A", "#F59BFF", "#D3DAE6"];
 
 const JAVA_KEYWORDS = "abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null var record yield".split(" ");
+const SYSTEM = ["ROBOT_START_POS", "PARK_POSITION"];
 const RESERVED = new Set([...JAVA_KEYWORDS, ...TEMPLATE_IDENTIFIERS]);
 
 /** How long an intake runs when no step ends it. */
@@ -125,9 +126,15 @@ export function validateStepName(p: Project, id: string, name: string): string |
   return nameClash(all.filter(s => s !== self), { kind: self?.kind ?? "wait", name });
 }
 
+/** Every pose with a name. The start and park are the auto's own, whatever the saved list says. */
+export const posesOf = (p: Project): NamedPose[] => [
+  { name: "ROBOT_START_POS", ...p.start }, { name: "PARK_POSITION", ...p.park },
+  ...p.poses.filter(q => !SYSTEM.includes(q.name)),
+];
+
 export function validatePoseName(name: string): string | null {
   if (!/^[A-Z][A-Z0-9_]*$/.test(name)) return "Use UPPER_SNAKE_CASE, starting with a letter";
-  if (name === "ROBOT_START_POS" || name === "PARK_POSITION") return `"${name}" is a system pose`;
+  if (SYSTEM.includes(name)) return `"${name}" is a system pose`;
   if (TEMPLATE_CONSTANTS.includes(name)) return `"${name}" is reserved`;
   return null;
 }
@@ -216,6 +223,10 @@ export function updateStep(p: Project, id: string, patch: (s: Step) => Step): Pr
   endIntakes(q);
   return stamp(q);
 }
+
+/** Edits a drive's points. */
+export const setPoints = (p: Project, id: string, fn: (was: Waypoint[]) => Waypoint[]): Project =>
+  updateStep(p, id, s => s.kind === "drive" ? { ...s, params: { ...s.params, waypoints: fn(s.params.waypoints) } } : s);
 
 /** `index` is the position in the destination list after the step is lifted out. */
 export function moveStep(p: Project, id: string, owner: string | null, branch: Branch, index: number): Project {

@@ -1,6 +1,6 @@
 import type { NamedPose, Pose, Project, Step } from "../model/types";
 import { findCycles, resolveDeps } from "../model/deps";
-import { findStep, LOOK_TIMEOUT_MS } from "../model/project";
+import { findStep, LOOK_TIMEOUT_MS, posesOf } from "../model/project";
 import { DEFAULT_ROBOT } from "../field/robot";
 import { simulate, type SimResult } from "../sim/simulate";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
@@ -9,7 +9,6 @@ import { classHead, classTail, imports, initMethods, runOpModeHead, runOpModeTai
 
 export { num, posExpr } from "./fmt";
 
-const SYSTEM = ["ROBOT_START_POS", "PARK_POSITION"];
 const IND = "        ";
 
 interface Ctx { p: Project; sim: SimResult; poses: NamedPose[]; builders: string[]; pickBySide: boolean; declared: Set<string> }
@@ -25,11 +24,7 @@ export function errorHeader(n: number): string {
 }
 
 function context(p: Project, sim?: SimResult): Ctx {
-  const poses: NamedPose[] = [
-    { name: "ROBOT_START_POS", ...p.start }, { name: "PARK_POSITION", ...p.park },
-    ...p.poses.filter(q => !SYSTEM.includes(q.name)),
-  ];
-  return { p, sim: sim ?? simulate(p), poses, builders: [], pickBySide: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
+  return { p, sim: sim ?? simulate(p), poses: posesOf(p), builders: [], pickBySide: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
 }
 
 /** Every step list in the project: the top level, section children and branch lists. */

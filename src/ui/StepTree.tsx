@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { insertStep, newStepsAt, updateStep } from "../model/project";
+import { updateStep } from "../model/project";
 import { trips } from "../model/trips";
 import type { Step, StepKind } from "../model/types";
 import { AddStepMenu } from "./AddStepMenu";
@@ -21,7 +21,7 @@ const gapId = (at: Spot, inner = false) => JSON.stringify([at.owner, at.branch, 
 const spotOf = (gap: string): Spot => { const [owner, branch, index] = JSON.parse(gap); return { owner, branch, index }; };
 
 export function StepTree() {
-  const { project, sim, sel, select, setT, showStart, setTool, apply, adding, setAdding, addTarget, addAt } = useSession();
+  const { project, sim, sel, select, setT, addStep, apply, adding, setAdding, addTarget, addAt } = useSession();
   const tm = useMemo(() => trips(project), [project]);
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
   const list = useRef<HTMLDivElement>(null), addButton = useRef<HTMLButtonElement>(null);
@@ -90,13 +90,8 @@ export function StepTree() {
   };
 
   const choose = (kind: StepKind) => {
-    const at = addAt!, added = newStepsAt(project, at.owner, at.branch, at.index, kind), s = added.at(-1)!;
-    apply(p => added.reduce((q, step, i) => insertStep(q, at.owner, at.branch, at.index + i, step), p));
-    select({ kind: "step", id: s.id });
-    showStart(s.id);
-    if (kind === "drive") setTool("draw");
+    addStep(kind, addAt!);
     focused.current = true; // the menu's input had it
-    setAdding(null);
   };
 
   const onGap = adding === "selection" ? gapId(addAt!) : adding?.gap ?? (drop?.ok ? drop.gap : null);

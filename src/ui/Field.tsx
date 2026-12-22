@@ -34,7 +34,7 @@ export function useFieldSpace(): FieldSpace {
   return space;
 }
 
-/** The field in mm. `children` are extra SVG layers, above the paths and below the robot; they read `useFieldSpace`. */
+/** The field in mm. `children` are extra SVG layers on top, so the robot can't cover what they offer to grab; they read `useFieldSpace`. */
 export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) {
   const { project, sim, sel, t, setTool, ghostAt } = useSession();
   const { field } = project;
@@ -108,19 +108,18 @@ export function Field({ tool, children }: { tool: Tool; children?: ReactNode }) 
             <Label x={40} y={field.size - 100 - 6 / s} s={s}>Garden</Label>
             <g style={{ color: "var(--text-3)" }}><Robot ghost {...project.start} size={project.robot} s={s} /></g>
             <Trips project={project} sim={sim} tm={tm} selTrip={selTrip} s={s} />
-            <Space value={space}>{children}</Space>
             <Park project={project} sim={sim} s={s} />
             <Looks project={project} sim={sim} t={t} s={s} />
             <Robot {...at} size={project.robot} state={robotState(f)} turret={turretDeg(at, aimCell(project, sim, f) === "A" ? field.cellA : field.cellB)} s={s} />
             <Shots sim={sim} t={t} field={field} s={s} />
+            <Space value={space}>{children}</Space>
             {ghostAt !== null && <NewStep at={poseAt(sim, ghostAt)} t={ghostAt} project={project} s={s} />}
           </>}
         </svg>
       </div>
       <div className="tools" role="group" aria-label="Tools">
         {TOOLS.map(b => (
-          <button key={b.tool} type="button" className={b.tool === tool ? "tool on" : "tool"} aria-pressed={b.tool === tool} aria-label={b.label} title={b.label}
-            disabled={b.tool === "draw"} onClick={() => setTool(b.tool)}><Icon name={b.icon} /></button>
+          <button key={b.tool} type="button" className={b.tool === tool ? "tool on" : "tool"} aria-pressed={b.tool === tool} aria-label={b.label} title={b.label} onClick={() => setTool(b.tool)}><Icon name={b.icon} /></button>
         ))}
       </div>
       <div className="zoom" role="group" aria-label="View">

@@ -33,8 +33,8 @@ describe("keyAction", () => {
     }
     expect(press("z", { meta: true, typing: true })).toBeNull();
   });
-  it("gives the draw tool Backspace, Enter and Escape", () => {
-    expect(press("Backspace", { tool: "draw", sel: step })).toBe("drawUndoPoint");
+  it("gives the draw tool Backspace, Delete, Enter and Escape", () => {
+    for (const key of ["Backspace", "Delete"]) expect(press(key, { tool: "draw", sel: step })).toBe("drawUndoPoint");
     expect(press("Enter", { tool: "draw" })).toBe("drawFinish");
     expect(press("Escape", { tool: "draw" })).toBe("drawCancel");
     expect(press("Enter")).toBeNull();

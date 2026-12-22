@@ -45,7 +45,7 @@ export function validSel(p: Project, sel: Sel): Sel {
 export type KeyCmd = "play" | "back100" | "fwd100" | "undo" | "redo" | "export" | "addStep" | "deleteStep" | "deleteNode" | "drawUndoPoint" | "drawFinish" | "drawCancel";
 
 const PLAIN: Record<string, KeyCmd> = { " ": "play", ArrowLeft: "back100", ArrowRight: "fwd100", a: "addStep" };
-const DRAW: Record<string, KeyCmd> = { Backspace: "drawUndoPoint", Enter: "drawFinish", Escape: "drawCancel" };
+const DRAW: Record<string, KeyCmd> = { Backspace: "drawUndoPoint", Delete: "drawUndoPoint", Enter: "drawFinish", Escape: "drawCancel" };
 
 /** The one map from global keys to commands. `typing` = focus is in a text field, `overlay` = an open menu or sheet owns the keys. */
 export function keyAction(e: { key: string; meta: boolean; shift: boolean; typing: boolean }, ctx: { tool: Tool; sel: Sel; overlay: boolean }): KeyCmd | null {

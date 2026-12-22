@@ -13,7 +13,7 @@ const pct = (ms: number, of = END_MS) => `${(ms / of) * 100}%`;
 const sec = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 export function Timeline() {
-  const { project, sim, sel, select, t, setT, playing, setPlaying, togglePlay } = useSession();
+  const { project, sim, sel, select, t, setT, playing, setPlaying, togglePlay, tool } = useSession();
   const [scrubbing, setScrubbing] = useState(false);
   const press = useRef<{ x: number; dragged: boolean } | null>(null);
   const end = endT(sim), stop = useMemo(() => stopT(sim), [sim]);
@@ -71,7 +71,10 @@ export function Timeline() {
         <Button className="ghost lg icon" aria-label="Next step" title="Next step" onClick={() => jump(1)}><Icon name="fwd" /></Button>
         <div className="clock"><span className="big">{sec(ended ? end : t)}</span><span className="num muted">of {sec(end)}</span></div>
         <span className="spacer" />
-        <span className="keys"><Key>Space</Key>play <Key>←</Key><Key>→</Key>step</span>
+        <span className="keys">
+          {tool === "draw" ? <>Click <span className="sec">add point</span><Key>Shift</Key>no snap <Key>⌫</Key>undo point <Key>↵</Key>finish <Key>esc</Key>cancel</>
+            : <><Key>Space</Key>play <Key>←</Key><Key>→</Key>step</>}
+        </span>
       </div>
       <div className="track" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={e => { if (!e.currentTarget.hasPointerCapture(e.pointerId)) onUp(); }} onPointerCancel={onUp}>
         <Lane project={project} sim={sim} sel={sel} select={select} />
