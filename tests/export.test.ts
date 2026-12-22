@@ -238,6 +238,13 @@ describe("exportSection", () => {
     expect(lines).toEqual(["KActionSet s = buildS();", "s.setDependentActions(delayBeforeStart);", "auto.addAction(s);"]);
   });
 
+  it("a description can't end its comment, not even with a Unicode escape, which Java reads first", () => {
+    const { p, id } = withSection(), said = (description: string) => exportSection(updateStep(p, id, s => ({ ...s, params: { description } }) as Step), id).method.split("\n")[0]!.trim();
+    expect(said("a */ b")).toBe("/** a *\\/ b */");
+    expect(said("a \\u002a\\u002f b")).toBe("/** a \\\\u002a\\\\u002f b */"); // after another backslash, \u is only text
+    expect(said("a \\\\*/ b")).toBe("/** a \\\\\\\\*\\/ b */");
+  });
+
   it("empty builder is valid", () => {
     const { p, id } = withSection();
     const body = methodBody(exportSection(p, id).method, "buildS");

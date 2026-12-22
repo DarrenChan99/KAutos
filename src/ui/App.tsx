@@ -11,6 +11,9 @@ import { Inspector } from "./Inspector";
 import { TestBar } from "./Outcomes";
 import { PathEditor } from "./PathEditor";
 import { entryAt } from "./problems";
+import { autoFile } from "../share/autoFile";
+import { PromptSheet } from "./AgentMenu";
+import { ImportSheet } from "./ImportSheet";
 import { keyAction, openAuto, type KeyCmd } from "./session";
 import { Settings } from "./Settings";
 import { StepTree } from "./StepTree";
@@ -84,7 +87,7 @@ function Notice() {
   if (typeof save === "object") {
     const rename = () => { select({ kind: "none" }); setTimeout(() => document.querySelector<HTMLInputElement>('[aria-label="Inspector"] input')?.focus()); };
     return <Banner severity="error" title="Not saved" detail={`${save.error.replace(/^Could not save: |\.$/g, "")}. ${save.rename ? "Rename this auto to save it" : copy ? "Download both to keep them" : "Download a copy to keep your work"}`} {...alone}
-      actions={[save.rename ? { label: "Rename", onClick: rename } : { label: "Download JSON", onClick: () => download(`${auto.name}.json`, JSON.stringify(auto, null, 2)) }, ...(copy ? [{ ...copy, label: "Unreadable copy" }] : [])]} />;
+      actions={[save.rename ? { label: "Rename", onClick: rename } : { label: "Save as file", onClick: () => { const f = autoFile(auto); download(f.name, f.text); } }, ...(copy ? [{ ...copy, label: "Unreadable copy" }] : [])]} />;
   }
   if (openError) return <Banner severity="error" title={openError.title} detail={openError.detail} {...alone} actions={[copy!]} onClose={dismissOpenError} />;
   if (!q) return null;
@@ -94,7 +97,7 @@ function Notice() {
 }
 
 function Shell() {
-  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, setAdding, settings, exporting, setExporting, toast, showToast, closeToast } = useSession();
+  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, setAdding, settings, exporting, setExporting, importing, setImporting, uncopied, dismissUncopied, toast, showToast, closeToast } = useSession();
 
   // Space presses a button reached with Tab, but plays after a click on one. Read at focus time:
   // Chrome turns :focus-visible on for a clicked button as soon as any key goes down.
@@ -164,6 +167,8 @@ function Shell() {
       </main>
       {settings ? <Settings /> : <Inspector />}
       {exporting && <ExportSheet onClose={() => setExporting(false)} />}
+      {importing && <ImportSheet onClose={() => setImporting(false)} />}
+      {uncopied !== null && <PromptSheet text={uncopied} onClose={dismissUncopied} />}
       <Toast msg={toast} onClose={closeToast} />
     </>
   );

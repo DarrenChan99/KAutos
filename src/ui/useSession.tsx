@@ -5,6 +5,7 @@ import { holds, optsOf, PLAN, unforced, type Cause } from "../sim/outcomes";
 import { simulate } from "../sim/simulate";
 import { debounce, dismiss, KEYS, nameProblem, renameAuto, type Store } from "../store/library";
 import { chooseSide, visibleSel } from "./branch";
+import { agentPrompt, type PromptKind } from "../share/prompts";
 import { causeText } from "../sim/words";
 import { exportNow, othersNow, problems as allProblems, runProblems, survey, worthSaying, type Problem } from "./problems";
 import { Desk, type Gone, type Saved } from "./desk";
@@ -51,6 +52,8 @@ function useSessionState(boot: Boot) {
   const [settings, setSettingsOnly] = useState(boot.settings ?? false); // shown in place of the inspector
   const [library, setLibraryOnly] = useState(!!boot.library);
   const [exporting, setExportingOnly] = useState(!!boot.exporting && boot.project.steps.length > 0);
+  const [importing, setImportingOnly] = useState(false);
+  const [uncopied, setUncopied] = useState<string | null>(null); // a prompt the browser didn't let through, to copy by hand
   const [startConfirmed, setStartConfirmed] = useState(false);
   const [toast, showToast] = useState<ToastMsg | null>(boot.note ? { text: boot.note } : null);
   const [owed, setOwed] = useState<ToastMsg[]>([]); // stay until they are dismissed: other toasts only cover them
@@ -178,6 +181,12 @@ function useSessionState(boot: Boot) {
     if (open) { endDraw(); show({ type: "play", on: false }); }
     setExportingOnly(open);
   };
+  const setImporting = (open: boolean) => { endDraw(); setImportingOnly(open); };
+  /** Did it get to the clipboard? If not, it is on show. */
+  const copyPrompt = async (kind: PromptKind): Promise<boolean> => {
+    const text = agentPrompt(kind, auto, exp.state === "ready" ? exp.text : "");
+    try { await navigator.clipboard.writeText(text); return true; } catch { showToast(null); setUncopied(text); return false; } // an older "Copied" would be wrong now
+  };
   const setAdding = (at: Adding | null) => { if (at !== null) { endDraw(); setTab("steps"); } setAddingOnly(at); };
 
   const step = (dir: "undo" | "redo") => {
@@ -208,6 +217,15 @@ function useSessionState(boot: Boot) {
   const duplicate = (id: string) => {
     const r = desk.duplicate(id);
     if (!r) stays(); else if (r.reason) showToast({ text: `Couldn't duplicate it: ${r.reason}` }); else replaced();
+  };
+  /** The reason when it can't be imported. The sheet closes itself. */
+  const importAuto = (text: string): string | null => {
+    endDraw();
+    const reason = desk.import(text);
+    if (reason) return reason;
+    replaced();
+    showToast({ text: `Imported "${desk.auto.name}"`, brief: true });
+    return null;
   };
   const remove = (id: string) => {
     const was = desk.auto.id, r = desk.remove(id);
@@ -317,6 +335,7 @@ function useSessionState(boot: Boot) {
     tab, setTab, test, shown: test ?? (isForced ? null : PLAN), startTest, tour, playAll, outcomes, fresh, failed: failedOn === auto, retry: () => setFailedOn(null),
     exp, problems, showProblem, lookBefore, openError, dismissOpenError: () => { dismiss(store, openError!); setOpenError(null); },
     auto, save, openId, newAuto, duplicate, remove, rename, library, setLibrary, libraryVersion,
+    importing, setImporting, importAuto, copyPrompt, uncopied, dismissUncopied: () => setUncopied(null),
     startConfirmed, confirmStart: () => setStartConfirmed(true),
     theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },
     tool, setTool, settings, setSettings, exporting, setExporting, toast: toast ?? owed.at(-1) ?? null, showToast, closeToast,

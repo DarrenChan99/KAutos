@@ -1,5 +1,5 @@
 import type { Project } from "../model/types";
-import { validateProjectName } from "../model/project";
+import { freeName, validateProjectName } from "../model/project";
 import { settingsFrom, type Settings } from "../model/settings";
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -135,13 +135,7 @@ function change(st: Store, verb: "save" | "delete", plan: (now: Read) => Change 
   }
 }
 
-/** The name, or the first free one of `base`2, `base`3, … */
-const free = (map: Autos, name: string, base = name): string => {
-  const taken = new Set(projects(map).map(p => p.name));
-  let out = name;
-  for (let n = 2; taken.has(out); n++) out = `${base}${n}`;
-  return out;
-};
+const free = (map: Autos, name: string, base = name): string => freeName(new Set(projects(map).map(p => p.name)), name, base);
 const refusedName = (map: Autos, id: string, name: string): string | null =>
   validateProjectName(name) ?? (projects(map).some(q => q.name === name && q.id !== id) ? `"${name}" is already used` : null);
 /** The auto beside the one that has its id, as one of its own. */

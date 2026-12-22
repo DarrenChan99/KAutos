@@ -7,7 +7,7 @@ export type Settings = Pick<Project, "robot" | "field" | "forceParkMsLeft" | "st
 export const DEFAULT_SETTINGS: Settings = { robot: DEFAULT_ROBOT, field: DEFAULT_FIELD, forceParkMsLeft: 2700, startDelayMs: 0 };
 
 /** The largest field there is a setting for. */
-const FIELD_MAX = 4000;
+export const FIELD_MAX = 4000;
 
 /** One row: a number, or two that belong together. `at` holds paths into the project. */
 export interface Setting {

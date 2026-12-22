@@ -1,4 +1,4 @@
-import { findStep, newProject, repair } from "../model/project";
+import { findStep, freeName, newProject, repair } from "../model/project";
 import type { Project } from "../model/types";
 import { simulate } from "../sim/simulate";
 import { isGone, listAutos, loadAuto, loadDefaults, storedText, unreadable, type Store, type Unreadable } from "../store/library";
@@ -11,10 +11,7 @@ export const GRID_KEY = "kautos.v1.grid";
 
 /** A new auto under the first free name of NewAuto, NewAuto2, …, with this browser's default settings. */
 export function freshProject(st: Store, alliance: "RED" | "BLUE" = "RED"): Project {
-  const taken = new Set(listAutos(st).map(a => a.name));
-  let name = "NewAuto";
-  for (let n = 2; taken.has(name); n++) name = `NewAuto${n}`;
-  return { ...newProject(name), ...loadDefaults(st), alliance };
+  return { ...newProject(freeName(new Set(listAutos(st).map(a => a.name)), "NewAuto")), ...loadDefaults(st), alliance };
 }
 
 /** What couldn't be opened, and a copy of it: a file's name and its text. `id`: the stored auto, when it is only that one. */

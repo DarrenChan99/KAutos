@@ -1,4 +1,5 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
+import { AgentMenu } from "./AgentMenu";
 import { Icon, type IconName } from "./Icon";
 import { Library } from "./Library";
 import type { ThemePref } from "./session";
@@ -21,6 +22,7 @@ const Logo = () => (
 
 export function TopBar() {
   const { project, save, theme, setTheme, settings, setSettings, library, setLibrary, setExporting } = useSession(), empty = project.steps.length === 0;
+  const [agents, setAgents] = useState(false), agent = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLButtonElement>(null), close = () => setLibrary(false);
   const { label, icon, next } = THEMES[theme];
   const red = project.alliance === "RED";
@@ -42,6 +44,10 @@ export function TopBar() {
       <span className={error ? "save error" : "save"} role="status" title={error ?? undefined}>{error ?? (save === "saving" ? "Saving" : "Saved")}</span>
       <Button className={settings ? "ghost icon on" : "ghost icon"} aria-label="Settings" title="Settings" aria-expanded={settings} onClick={() => setSettings(!settings)}><Icon name="gear" /></Button>
       <Button className="ghost icon" aria-label={`Theme: ${label}`} title={`Theme: ${label}`} onClick={() => setTheme(next)}><Icon name={icon} /></Button>
+      <span className="agents-at">
+        <Button ref={agent} aria-haspopup="menu" aria-expanded={agents} className={agents ? "agents on" : "agents"} title="Prompts to copy for a coding agent" onClick={e => { e.currentTarget.focus(); /* Safari doesn't */ setAgents(!agents); }}><Icon name="terminal" />Agent prompts</Button>
+        {agents && <AgentMenu button={agent} onClose={() => setAgents(false)} />}
+      </span>
       <Button className="primary" disabled={empty} title={empty ? "Add a step first" : undefined} onClick={() => setExporting(true)}><Icon name="export" />Export Java</Button>
     </header>
   );

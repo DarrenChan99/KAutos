@@ -150,6 +150,13 @@ export function validateProjectName(name: string): string | null {
   return /^[A-Z][A-Za-z0-9]*$/.test(name) ? null : "Use UpperCamelCase letters and digits";
 }
 
+/** The name, or the first free one of `base`2, `base`3, … */
+export function freeName(taken: Set<string>, name: string, base = name): string {
+  let out = name;
+  for (let n = 2; taken.has(out); n++) out = `${base}${n}`;
+  return out;
+}
+
 function listOf(p: Project, owner: string | null, branch: Branch): Step[] | null {
   if (owner === null) return p.steps;
   const o = findStep(p, owner)?.step;

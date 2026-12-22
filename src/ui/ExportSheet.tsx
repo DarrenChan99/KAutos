@@ -5,6 +5,7 @@ import { updateStep, walk } from "../model/project";
 import { robotNotes } from "../model/settings";
 import type { Step } from "../model/types";
 import { LIMIT } from "../sim/outcomes";
+import { COPIED } from "./AgentMenu";
 import { Icon } from "./Icon";
 import { plural } from "../sim/words";
 import { askText, exportNow } from "./problems";
@@ -16,9 +17,9 @@ const names = (steps: Step[]) => new Intl.ListFormat("en").format(steps.map(s =>
 
 /** The Java, what to know before it runs, and the ways out. A modal dialog keeps the focus inside, closes on Esc and gives the focus back. */
 export function ExportSheet({ onClose }: { onClose: () => void }) {
-  const { auto, outcomes, fresh, failed, retry, exp, problems, showProblem, apply } = useSession();
+  const { auto, outcomes, fresh, failed, retry, exp, problems, showProblem, apply, copyPrompt, uncopied } = useSession();
   const [section, setSection] = useState(""); // none: the whole OpMode
-  const [copied, setCopied] = useState<"yes" | "refused" | null>(null);
+  const [copied, setCopied] = useState<"yes" | "prompt" | "refused" | null>(null);
   const sheet = useRef<HTMLDialogElement>(null), code = useRef<HTMLPreElement>(null);
 
   const shown = useMemo(() => section ? exportNow(outcomes, auto, failed, { section }) : exp, [section, outcomes, auto, failed, exp]);
@@ -31,8 +32,8 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
   useLayoutEffect(() => { if (!sheet.current!.open) sheet.current!.showModal(); }, []);
   useEffect(() => { sheet.current!.focus(); }, [shown.state]); // what had it may be gone
   useEffect(() => {
-    if (copied !== "yes") return;
-    const id = setTimeout(() => setCopied(null), 1500);
+    if (copied !== "yes" && copied !== "prompt") return;
+    const id = setTimeout(() => setCopied(null), copied === "yes" ? 1500 : 6000);
     return () => clearTimeout(id);
   }, [copied]);
 
@@ -53,7 +54,7 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase(), run = !(e.metaKey || e.ctrlKey) || e.altKey ? null : key === "s" && !e.shiftKey ? save : key === "c" && e.shiftKey ? copy : null;
-      if (!run) return;
+      if (!run || uncopied !== null) return; // the prompt on top has the keys
       e.preventDefault();
       if (!e.repeat) void run();
     };
@@ -137,7 +138,8 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
 
       {errors > 0 && <p className="sh-err" role="status"><Icon name="alert" />This auto has {plural(errors, "error")}. Fix {errors > 1 ? "them" : "it"} before it runs on the robot.</p>}
       <div className="sh-f">
-        <span className={copied === "refused" ? "bad-ink" : "muted"} role="status">{copied === "refused" ? "The browser didn't allow copying. The Java is selected: press ⌘C" : section ? "" : `Package ${PACKAGE}`}</span>
+        <span className={copied === "refused" ? "bad-ink" : "muted"} role="status">{copied === "refused" ? "The browser didn't allow copying. The Java is selected: press ⌘C" : copied === "prompt" ? COPIED : section ? "" : `Package ${PACKAGE}`}</span>
+        <Button className="lg" disabled={!java || !!section} title={section ? "A prompt is for the whole auto" : "A prompt that adds this Java to TeamCode"} onClick={async () => setCopied(await copyPrompt("addToTeamCode") ? "prompt" : null)}><Icon name="terminal" />Copy agent prompt</Button>
         <Button className="lg" disabled={!java} onClick={save}><Icon name="save" />Save<Key>⌘S</Key></Button>
         <Button className="primary lg copy" disabled={!java} onClick={copy}><Icon name={copied === "yes" ? "check" : "copy"} />{copied === "yes" ? "Copied" : "Copy Java"}<Key>⇧⌘C</Key></Button>
       </div>

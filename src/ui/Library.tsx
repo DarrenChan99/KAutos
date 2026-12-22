@@ -3,17 +3,18 @@ import { listAutos, nameProblem, unreadables, type Listed, type Unreadable } fro
 import { plural } from "../sim/words";
 import { ago } from "./ago";
 import { Icon, type IconName } from "./Icon";
-import { copyName } from "./session";
+import { autoFile } from "../share/autoFile";
+import { copyName, openAuto } from "./session";
 import { Button, download, Key, Popover } from "./ui";
 import { store, useSession } from "./useSession";
 
-/** What the arrows go through, by `key`: the autos, then what can't be read, then New auto. */
+/** What the arrows go through, by `key`: the autos, then what can't be read, then New auto and Import. */
 type Option = { key: string; name: string; auto?: Listed; bad?: Unreadable };
-const NEW = "new";
+const NEW = "new", IMPORT = "import";
 
 /** The autos stored in this browser. Focus stays in the search box, but for a rename and a row's menu. */
 export function Library({ button, onClose }: { button: RefObject<HTMLButtonElement | null>; onClose: () => void }) {
-  const { auto, openId, newAuto, duplicate, remove, rename, showToast, libraryVersion } = useSession();
+  const { auto, openId, newAuto, setImporting, duplicate, remove, rename, showToast, libraryVersion } = useSession();
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState<string | null>(null);     // the auto whose menu is open
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -27,7 +28,7 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
   const [picked, setOn] = useState<string | null>(() => (all.find(o => o.key === auto.id) ?? all[0])?.key ?? NEW); // a new auto isn't stored yet
   const matches = (text: string) => all.filter(o => o.name.toLowerCase().includes(text.trim().toLowerCase()));
   const found = matches(query), rows = found.filter(o => o.auto), bad = found.filter(o => o.bad), count = all.filter(o => o.auto).length;
-  const on = picked === NEW || found.some(o => o.key === picked) ? picked : null; // another tab may have deleted it
+  const on = picked === NEW || picked === IMPORT || found.some(o => o.key === picked) ? picked : null; // another tab may have deleted it
 
   const show = (key: string | null) => { setOn(key); if (key) document.getElementById(`lib-${key}`)?.scrollIntoView({ block: "nearest" }); };
   useLayoutEffect(() => { input.current!.focus(); show(on); }, []);
@@ -37,13 +38,20 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
   const choose = (key: string | null) => {
     const o = found.find(q => q.key === key);
     if (o?.bad) return download(copyName(o.bad), o.bad.text);
-    if (!o && key !== NEW) return;
+    if (!o && key !== NEW && key !== IMPORT) return;
     leave();
-    if (o) openId(o.key); else newAuto();
+    if (o) openId(o.key); else if (key === NEW) newAuto(); else setImporting(true);
   };
   const act = { // what a row's menu does
     rename: (id: string) => { setMenu(null); setRenaming(id); },
     duplicate: (id: string) => { leave(); duplicate(id); },
+    file: (id: string) => {
+      back();
+      const p = id === auto.id ? auto : openAuto(store, id).project; // with the edits that aren't stored yet
+      if (p.id !== id) return showToast({ text: "That auto can't be opened, so there is no file of it" });
+      const { name, text } = autoFile(p);
+      download(name, text);
+    },
     remove: (id: string) => {
       const i = rows.findIndex(o => o.key === id);
       back(); show((rows[i + 1] ?? rows[i - 1])?.key ?? null);
@@ -54,7 +62,7 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-    const keys = [...found.map(o => o.key), NEW], at = on === null ? -1 : keys.indexOf(on), { selectionStart, value } = e.currentTarget;
+    const keys = [...found.map(o => o.key), NEW, IMPORT], at = on === null ? -1 : keys.indexOf(on), { selectionStart, value } = e.currentTarget;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") show(keys[e.key === "ArrowDown" ? (at + 1) % keys.length : at <= 0 ? keys.length - 1 : at - 1]!);
     else if (e.key === "Enter") { if (!e.repeat) choose(on); }
     else if (e.key === "ArrowRight" && selectionStart === value.length && rows.some(o => o.key === on)) setMenu(on);
@@ -101,6 +109,7 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
         </div>
         <div className="foot">
           <div {...option(NEW)} className={on === NEW ? "mi on" : "mi"} onClick={() => choose(NEW)}><Icon name="plus" /><span className="lbl">New auto</span></div>
+          <div {...option(IMPORT)} className={on === IMPORT ? "mi on" : "mi"} onClick={() => choose(IMPORT)}><Icon name="import" /><span className="lbl">Import</span></div>
         </div>
       </div>
       {menu && <RowMenu anchor={more} onClose={back} onPick={what => act[what](menu)} />}
@@ -134,9 +143,10 @@ function Rename({ of, name, problem, onRename, onDone, onLeft }: { of: Listed; n
   );
 }
 
-const MENU: { what: "rename" | "duplicate" | "remove"; label: string; icon: IconName; key: string; keys: string[] }[] = [
+const MENU: { what: "rename" | "duplicate" | "file" | "remove"; label: string; icon: IconName; key: string; keys: string[] }[] = [
   { what: "rename", label: "Rename", icon: "rename", key: "R", keys: ["r"] },
   { what: "duplicate", label: "Duplicate", icon: "dup", key: "D", keys: ["d"] },
+  { what: "file", label: "Save as file", icon: "save", key: "S", keys: ["s"] },
   { what: "remove", label: "Delete", icon: "trash", key: "⌫", keys: ["Backspace", "Delete"] },
 ];
 const EDGE = 8;

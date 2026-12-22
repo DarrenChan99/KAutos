@@ -185,7 +185,7 @@ function listLines(ctx: Ctx, list: Step[], set: string, top: boolean, lastEnd: P
 
 function builder(method: string, set: string, lines: string[], description?: string): string {
   return [
-    ...(description ? [`    /** ${description.replace(/\*\//g, "*\\/")} */`] : []),
+    ...(description ? [`    /** ${description.replace(/\\/g, "\\\\").replace(/\*\//g, "*\\/")} */`] : []),
     `    private KActionSet ${method}() {`,
     `${IND}KActionSet ${set} = new KActionSet();`,
     `${IND}${set}.setName("${set}");`,

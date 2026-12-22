@@ -1,5 +1,6 @@
 import { Draft } from "../model/history";
 import type { Project } from "../model/types";
+import { parseAuto } from "../share/autoFile";
 import { deleteAuto, duplicateAuto, isGone, listAutos, loadAuto, restoreAuto, saveAuto, type Refused, type Store } from "../store/library";
 import { freshProject, openAuto, sameAuto } from "./session";
 
@@ -64,6 +65,17 @@ export class Desk {
     const r = duplicateAuto(this.st, isOpen ? this.auto.id : id); // the save may have given it a new id
     if (r.ok) this.put(r.project, r.text);
     return r.ok ? {} : { reason: r.reason };
+  }
+
+  /** Stores an auto from a file or a pasted text as a new one, and opens it. The reason when it can't: then nothing has changed. */
+  import(text: string): string | null {
+    if (!this.leave()) return `"${this.auto.name}" isn't saved, so nothing was imported`;
+    const read = parseAuto(text, listAutos(this.st).map(a => a.name)); // after the save, which can change the names in use
+    if (!read.ok) return read.reason;
+    const r = restoreAuto(this.st, read.project); // takes the next free name if another tab was quicker
+    if (!r.ok) return `Nothing was imported. ${r.reason}`;
+    this.put(r.project, r.text);
+    return null;
   }
 
   /** In place of the open auto, another one opens before it is deleted. If another tab had changed it too, only the version here goes. */

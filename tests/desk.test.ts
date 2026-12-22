@@ -3,6 +3,7 @@ import type { Project } from "../src/model/types";
 import { deleteAuto, duplicateAuto, KEYS, listAutos, loadAuto, renameAuto, restoreAuto, saveAuto, type Store } from "../src/store/library";
 import { Desk, type Saved } from "../src/ui/desk";
 import { openAuto } from "../src/ui/session";
+import { autoFile } from "../src/share/autoFile";
 
 /** A browser's storage. `before` runs ahead of each call, as another tab might, and can refuse it by throwing. */
 const disk = () => {
@@ -357,5 +358,30 @@ describe("whatever happens, all that was reported as saved is there", () => {
       else if (r.kept) expect(delays(d.st)).toContain(r.kept);
       if (!hit) { expect(r.ok).toBe(true); break; }
     }
+  });
+});
+
+describe("importing an auto", () => {
+  it("stores the open one's edits first, then opens the file beside what is there", () => {
+    const { st, x } = setup("Yankee"), a = tab(st, x.id), { text } = autoFile(auto("Zulu", { startDelayMs: 7 }));
+    edit(a, 11); rename(a, "Zulu"); // the name in the file, taken by an edit that isn't stored yet
+    expect(a.import(text)).toBeNull();
+    expect(a.auto).toMatchObject({ name: "Zulu2", startDelayMs: 7 });
+    expect(names(st)).toEqual(["Yankee", "Zulu", "Zulu2"]);
+    expect(loadAuto(st, x.id)).toMatchObject({ name: "Zulu", startDelayMs: 11 });
+    edit(a, 8); a.save();
+    expect(a.note()).toBeUndefined(); // it goes on as any stored auto
+    expect(delays(st)).toEqual([0, 8, 11]);
+  });
+  it("changes nothing when the file is refused, storage is full, or the open auto can't be stored", () => {
+    const { st, d, x } = setup(), a = tab(st, x.id), { text } = autoFile(auto("Zulu"));
+    expect(a.import("{}")).toBe("This isn't a KAutos auto");
+    d.before = op => { if (op === "set") throw new Error("quota"); };
+    expect(a.import(text)).toBe("Nothing was imported. Could not save: quota");
+    edit(a, 11);
+    expect(a.import(text)).toBe('"Xray" isn\'t saved, so nothing was imported');
+    expect(a.auto).toMatchObject({ id: x.id, startDelayMs: 11 });
+    d.before = () => {};
+    expect(names(st)).toEqual(["Xray"]);
   });
 });
