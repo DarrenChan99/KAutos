@@ -103,8 +103,15 @@ describe("outcomes", () => {
     [p] = add(p, "look", undefined, side, "a");
     [p, pick] = add(p, "pickByHive", undefined, side, "a");
     [p] = add(p, "wait", undefined, pick, "b");
-    expect(table(p)).toEqual({ b: ["plan"], aa: ["assumed pickBySide1 a"], ab: ["assumed pickBySide1 a + assumed pickByHive1 b"] });
-    expect(table(robot(p, { hiveLookMaxMm: 200 }))).toEqual({ b: ["plan"], aa: ["assumed pickBySide1 a"], "ab!": ["assumed pickBySide1 a + misread look1"] });
+    expect(table(p)).toEqual({ b: ["plan"], ab: ["assumed pickBySide1 a + assumed pickByHive1 b"] });
+    expect(table(robot(p, { hiveLookMaxMm: 200 }))).toEqual({ b: ["plan"], "ab!": ["assumed pickBySide1 a + misread look1"] });
+    [p] = add(p, "wait", undefined, pick, "a");
+    expect(Object.keys(table(p))).toEqual(["b", "aa", "ab"]); // now each of them runs a step of its own
+  });
+  it("lists no other causes for the plan", () => {
+    const p = robot(line("shoot", "flower", "look", "shoot", "pickByHive"), { tipThreshold: 4, hiveLookMaxMm: 200 });
+    expect(way(simulate(p, optsOf([{ kind: "miss", stepId: id(p, "shoot1"), balls: 1 }, { kind: "misread", stepId: id(p, "look1") }])))).toBe(way(simulate(p)));
+    expect(table(p)["b"]).toEqual(["plan"]);
   });
   it("never assumes what the robot can't see: with no look it only ever takes one side, right or wrong", () => {
     const p = branchAfterTip();

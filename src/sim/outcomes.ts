@@ -13,7 +13,7 @@ export type Cause =
   | { kind: "blind"; stepId: string; look: string } // a HIVE branch, and the look it would have gone by
   | { kind: "assumed"; stepId: string; side: Side; look?: string }; // a branch, and the look a HIVE branch goes by
 
-/** One way the auto can go: the sides its branches take, and which Cell is really up at each HIVE branch. `picks` are in the order the branches chose. `also`: other causes that lead to the same; `optsOf` runs one. */
+/** One way the auto can go: the sides its branches take, and which Cell is really up at each HIVE branch. `picks` are in the order the branches chose. `also`: other causes that lead to the same, none for the plan; `optsOf` runs one. */
 export interface Outcome { key: string; picks: { stepId: string; side: Side }[]; cause: Cause[]; opts: SimOptions; sim: SimResult; also: Cause[][] }
 
 /** A list this long may not be all of them. */
@@ -101,6 +101,7 @@ export function* search(auto: Project): Search<Outcome[]> {
     const key = keyOf(sim), was = found.get(key), now = { picks, cause, opts: optsOf(cause), sim };
     if (!was && found.size >= LIMIT) return;
     if (guesses(cause) && (was || ![...left].some(id => runs(sim, id)))) return; // an assumption is worth a row only for a step no other row runs
+    if (was && !cost(was.cause)) return; // whatever leads back to the plan needs no saying
     const ways = was ? [was.cause, ...was.also] : [];
     if (ways.some(c => within(c, cause))) return;
     const also = ways.filter(c => !within(cause, c));
@@ -210,6 +211,11 @@ export function* search(auto: Project): Search<Outcome[]> {
     const from = [...found.values()].filter(o => guesses(o.cause) === n).sort((a, b) => cost(a.cause) - cost(b.cause));
     if (!left.size || !from.length) break;
     for (const o of from) { ran.clear(); yield* assume(o); }
+  }
+  // A later row can run all that an assumed one was added for. A list that was cut keeps its length, which says that it was.
+  if (found.size < LIMIT) for (const o of [...found.values()].reverse()) {
+    const rest = [...found.values()].filter(q => q !== o);
+    if (guesses(o.cause) && [...o.sim.spans.keys()].every(id => !runs(o.sim, id) || rest.some(q => runs(q.sim, id)))) found.delete(o.key);
   }
   return [...found.values()].sort((a, b) => a.cause.length - b.cause.length); // the plan was found first, and stays first
 }
