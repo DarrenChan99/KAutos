@@ -5,7 +5,7 @@ import type { Branching, Project, Step } from "../model/types";
 import { flowerPoses } from "../sim/build";
 
 type Mover = Extract<Step, { kind: "drive" | "flower" }>;
-/** Somewhere the robot could be: at the start pose, where a step ends, or on the path of one that isn't sure to be over. */
+/** Somewhere the robot could be: at the start pose, where a step ends, or during one that isn't sure to be over. */
 export interface Place { how: "start" | "after" | "during"; step?: Mover }
 /** What an auto target could be, with the places for each Cell. `side`: the shot is on a side of this branch and nothing there surely moves the robot first. */
 export interface Aims { A: Place[]; B: Place[]; side?: Branching }
@@ -61,9 +61,10 @@ export function aimsOf(p: Project, shot: Step): Aims {
   };
   const movers = [...hits.keys()].filter(isMover).filter(m => !isDead(m) && !isApart(m, shot) && !before(m).has(shot)), rests = new Set<Mover | "start">();
   // Where the robot could be when the shot starts, and when each drive it doesn't wait for does: a path begins where the robot is, and can lead back there.
-  const starts = new Set<Step>([shot]);
-  for (const s of starts) {
-    const on = s === shot ? undefined : s as Mover, done = before(s), sure = sureBefore(s);
+  // With each, the drive to say: a path the shot does wait for only matters during another that began on it.
+  const starts = new Map<Step, Mover | undefined>([[shot, undefined]]), waited = before(shot);
+  for (const [s, on] of starts) {
+    const done = before(s), sure = sureBefore(s);
     const rest = (from: Mover | "start", at: Vec) => {
       if (rests.has(from)) return;
       rests.add(from);
@@ -71,8 +72,11 @@ export function aimsOf(p: Project, shot: Step): Aims {
     };
     if (!sure.some(n => runsWith(n, [s, shot]))) rest("start", p.start);
     for (const m of movers) {
-      if (!done.has(m)) { for (const at of path(m)) add("during", at, m); starts.add(m); }
-      else if (!sure.some(n => runsWith(n, [s, shot, m]) && before(n).has(m))) rest(m, path(m).at(-1)!);
+      if (!done.has(m)) {
+        const say = on && waited.has(m) ? on : m;
+        for (const at of path(m)) add("during", at, say);
+        if (!starts.has(m)) starts.set(m, say);
+      } else if (!sure.some(n => runsWith(n, [s, shot, m]) && before(n).has(m))) rest(m, path(m).at(-1)!);
     }
   }
   const side = hits.get(shot)!.findLast(({ list, parent }) => parent?.kind === "pickBySide" && !sureBefore(shot).some(n => isIn(n, list) && runsWith(n, [shot])))?.parent;

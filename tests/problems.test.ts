@@ -322,6 +322,11 @@ it("asks for a Cell in plain words", () => {
   [q] = add(q, "shoot", {}, null, null);
   q = { ...q, steps: q.steps.map(s => ({ ...s, after: { mode: "none" } })) };
   expect(ask(q)).toEqual(["shoot1 aims at Cell A from the start pose, but at Cell B during drive1, which it doesn't wait for."]);
+  let [o] = add({ ...newProject("T"), start: { x: 600, y: 2600, deg: 0 } }, "drive", to([600, 900])); // drive2 may start while drive1 is under way
+  [o] = add(o, "shoot");
+  [o] = add(o, "pivot", {}, null, null, { after: { mode: "none" } });
+  [o] = add(o, "drive", to([600, 2500]));
+  expect(ask(o)).toEqual(["shoot1 aims at Cell A during drive2, which it doesn't wait for, but at Cell B after drive1 or during drive2, which it doesn't wait for."]);
   let [r, side] = add(newProject("T"), "pickBySide");
   [r] = add(r, "shoot", {}, side, "a");
   expect(ask(r)).toEqual(["shoot1 is on the Low y side of pickBySide1, and no drive or flower there is sure to be over before it, so KAutos can't tell which Cell it aims at."]);
