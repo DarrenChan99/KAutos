@@ -9,7 +9,7 @@
 export const TEMPLATE_IDENTIFIERS = [
   "auto", "driveTrain", "shooter", "intake", "stopper", "turret", "flowerMech", "turretAutoAlign", "ballVision", "shooterRun",
   "ballDetector", "imuModule", "delayBeforeStart", "forcePark", "setAutoDelayAction", "matchTimer", "forceParking",
-  "loopTimer", "loopMs", "timeToPark",
+  "loopTimer", "loopMs", "timeToPark", "pathDrive",
   "opModeUtilities", "odoExecutorService", "telemetry", "hardwareMap", "gamepad1", "gamepad2", "allianceColor",
 ];
 /** UPPER_SNAKE fields of the template; pose names must avoid them (the system poses are emitted from the project). */
@@ -64,19 +64,24 @@ import org.firstinspires.ftc.teamcode.kalipsorobotics.vision.apriltag.AllianceCo
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.cameraVision.HiveStateDetectionAction.Cell;
 `;
 
-export const imports = (pickBySide: boolean): string =>
-  IMPORTS_BEFORE_PICK_BY_SIDE + (pickBySide ? PICK_BY_SIDE_IMPORT : "") + IMPORTS_AFTER_PICK_BY_SIDE;
+const FOLLOW_PATH_IMPORTS = `import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.FlowerMoveAction;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.pursuit.FollowPathAction;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.pursuit.HolonomicDrive;
+`;
+
+export const imports = (pickBySide: boolean, followPath = false): string =>
+  IMPORTS_BEFORE_PICK_BY_SIDE + (pickBySide ? PICK_BY_SIDE_IMPORT : "") + IMPORTS_AFTER_PICK_BY_SIDE + (followPath ? FOLLOW_PATH_IMPORTS : "");
 
 /** Classes the Java uses by their short names, so none of them can be the name of its own class. */
-export const TEMPLATE_CLASSES = ["Math", ...[...imports(true).matchAll(/\.(\w+);$/gm)].map(m => m[1]!)];
+export const TEMPLATE_CLASSES = ["Math", ...[...imports(true, true).matchAll(/\.(\w+);$/gm)].map(m => m[1]!)];
 
 /** Class header through the static fields; `poseFields` are the indented `Position` lines. */
-export const classHead = (name: string, forceParkMsLeft: string, poseFields: string): string => `
+export const classHead = (name: string, forceParkMsLeft: string, poseFields: string, followPath = false): string => `
 @Config
 @Autonomous(name = "${name}", group = "Auto")
 public class ${name} extends KOpMode {
     KActionSet auto;
-    public DriveTrain driveTrain;
+    public DriveTrain driveTrain;${followPath ? "\n    HolonomicDrive pathDrive; // follows the paths, every FollowPathAction shares it" : ""}
     Shooter shooter; Intake intake; Stopper stopper; Turret turret; FlowerMech flowerMech;
     TurretAutoAlign turretAutoAlign; BallVision ballVision;
     ShooterRun shooterRun; // shared by every shot
@@ -89,7 +94,7 @@ public class ${name} extends KOpMode {
 ${poseFields}
 `;
 
-export const initMethods = (alliance: "RED" | "BLUE"): string => `
+export const initMethods = (alliance: "RED" | "BLUE", followPath = false): string => `
     @Override
     protected void initializeRobotConfig() {
         super.initializeRobotConfig();
@@ -102,7 +107,7 @@ export const initMethods = (alliance: "RED" | "BLUE"): string => `
         super.initializeRobot();
         DriveTrain.setInstanceNull();
         driveTrain = DriveTrain.getInstance(opModeUtilities);
-        IMUModule imuModule = IMUModule.getInstance(opModeUtilities);
+${followPath ? "        pathDrive = HolonomicDrive.forRobot(driveTrain, hardwareMap);\n" : ""}        IMUModule imuModule = IMUModule.getInstance(opModeUtilities);
         sleep(1000);
         OpModeUtilities.startOdometry(opModeUtilities, odoExecutorService, driveTrain, imuModule, ROBOT_START_POS);
         auto = new KActionSet();
@@ -199,6 +204,55 @@ export const runOpModeTail = (name: string, startDelayMs: string): string => `
         cleanupRobot();
     }
 `;
+
+/** FullFlowerAction's steps, with a FollowPathAction to get there. The same as in AdaptiveBranchingSoloAuto. */
+export const FLOWER_PICKUP = `    /** Drives through a point to a Flower with the intake on, pushes in, and lowers the arm. */
+    private KActionSet newFlowerPickup(Position before, Position spot, double intakeMs, boolean flowerSideOnly) {
+        KActionSet flowerPickup = new KActionSet();
+
+        IntakeFullAction intakeFlower = flowerSideOnly
+                ? new IntakeFullAction(stopper, intake.getModule(ModuleConfig.FLOWER_SIDE), 1_000_000, IntakeConfig.intakePower)
+                : new IntakeFullAction(stopper, intake, 1_000_000, IntakeConfig.intakePower);
+        intakeFlower.setName("intakeFlower");
+        flowerPickup.addAction(intakeFlower);
+
+        FollowPathAction goToFlower = new FollowPathAction(pathDrive).setTimeoutMs(5000);
+        goToFlower.addPoint(before.getX(), before.getY(), Math.toDegrees(before.getTheta()));
+        goToFlower.addPoint(spot.getX(), spot.getY(), Math.toDegrees(spot.getTheta()));
+        goToFlower.setName("goToFlower");
+        flowerPickup.addAction(goToFlower);
+
+        MoveStraightPIDAction pushIn = new MoveStraightPIDAction(driveTrain, -FullFlowerAction.PUSH_IN_MM);
+        pushIn.setTimeoutMS(1000);
+        pushIn.setFinishOnPass(true); // going too deep is fine: driving back would pull the robot out
+        pushIn.setName("pushIn");
+        pushIn.setDependentActions(goToFlower);
+        flowerPickup.addAction(pushIn);
+
+        WaitAction waitForBalls = new WaitAction(intakeMs);
+        waitForBalls.setName("waitForBalls");
+        waitForBalls.setDependentActions(pushIn);
+        flowerPickup.addAction(waitForBalls);
+
+        IntakeStop stopIntake = new IntakeStop(intakeFlower);
+        stopIntake.setName("stopIntake");
+        stopIntake.setDependentActions(waitForBalls);
+        flowerPickup.addAction(stopIntake);
+
+        // Down, up a little, and down again: shakes the balls loose.
+        FlowerMoveAction lowerFlower = new FlowerMoveAction(intake, 1000, FlowerMech.DOWN_POS);
+        lowerFlower.setName("lowerFlower");
+        flowerPickup.addAction(lowerFlower);
+        FlowerMoveAction hoverFlower = new FlowerMoveAction(intake, 0, FlowerMech.HOVER_POS);
+        hoverFlower.setName("hoverFlower");
+        hoverFlower.setDependentActions(lowerFlower);
+        flowerPickup.addAction(hoverFlower);
+        FlowerMoveAction lowerFlowerAgain = new FlowerMoveAction(intake, 0, FlowerMech.DOWN_POS);
+        lowerFlowerAgain.setName("lowerFlowerAgain");
+        lowerFlowerAgain.setDependentActions(hoverFlower);
+        flowerPickup.addAction(lowerFlowerAgain);
+        return flowerPickup;
+    }`;
 
 export const classTail = (name: string): string => `
     /** Aim the turret at the target from the start pose during init, so the first shot doesn't wait on the turret. */

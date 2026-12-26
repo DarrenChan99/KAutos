@@ -7,6 +7,8 @@ import { addsLoop, findStep, isBranch, updateStep, walk } from "../model/project
 import type { Project, Step } from "../model/types";
 import { isAssumed, picksWithoutLook, PLAN, sameCause, search, unreached, wasRight, type Cause, type Outcome } from "../sim/outcomes";
 import { looksBefore, shotWaitMs } from "../sim/build";
+import { crashes, touching } from "../sim/crash";
+import { obbCorners, obbOverlapsRect } from "../field/geom";
 import type { SimResult } from "../sim/simulate";
 import { other, type SimEvent } from "../sim/world";
 import { frameAt } from "./fieldGeom";
@@ -64,8 +66,8 @@ export function askText(p: Project, { step, aims: { A, B, side } }: Undecided): 
   return `${step.name} aims at Cell A ${where(A)}, but at Cell B ${where(B)}.`;
 }
 
-/** `key`: one per step and rule. `cause`: the run it happens in at `t`; without one it is so whatever happens. `fix`: what the app can do about it. */
-export interface Problem { key: string; severity: "error" | "warning"; title: string; detail: string; stepId?: string; t?: number; cause?: Cause[]; fix?: "look" }
+/** `key`: one per step and rule. `cause`: the run it happens in at `t`; without one it is so whatever happens. `fix`: what the app can do about it. `at`: it is about the start pose. */
+export interface Problem { key: string; severity: "error" | "warning"; title: string; detail: string; stepId?: string; t?: number; cause?: Cause[]; fix?: "look"; at?: "start" }
 
 /** A drive that is over at once skips a path longer than this. */
 const LONG_MM = 200;
@@ -194,6 +196,13 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
       : `"${by.name}" can start while it is still rising. That stops it on the robot, and what waits for it may wait until force park. Make "${by.name}" wait for "${raise.name}"`, { severity: "error" });
   }
 
+  if (!p.unplaced) for (const { stepId, t, into, at } of crashes(p, sim)) {
+    const s = stepId === null ? null : steps.get(stepId)!, line = into.id === "midline", where = `At ${fmtS(t)}, with the robot at ${Math.round(at.x)}, ${Math.round(at.y)}`;
+    const does = `${line ? "crosses" : "hits"} ${into.name}`, detail = line ? `${where}. The other side is the opponent's in auto (G402). Keep its path on your side` : `${where}. Move its path away`;
+    if (s) add(`hit-${into.id}`, s, t, does, detail, { severity: line ? "warning" : "error" });
+    else out.push({ key: `park:hit-${into.id}`, severity: "warning", title: `The force park ${does}`, detail: `${where}. It drives straight to the park pose from wherever the robot is, so end the auto somewhere clear of it`, t, cause });
+  }
+
   let since = -1, dry = false; // when the robot last had balls, and whether a shot without any has been said since
   for (const e of sim.events) {
     const s = steps.get(e.stepId);
@@ -207,7 +216,9 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
       add("nothing", s, e.t, "collects no balls", `Nothing is left in Flower ${s.params.flower} at ${fmtS(e.t)}. Pick the other flower or delete this step`);
     }
     if (e.type !== "shot" || !s) continue;
-    if (e.wasted) {
+    // The preload is a ball more than Cell A's first tip takes, so what is left of the shot that tips it is no mistake.
+    const spare = p.robot.firstTipThreshold < p.robot.tipThreshold && e === sim.events.find(x => x.type === "shot") && sim.events.some(x => x.type === "tip" && x.stepId === e.stepId);
+    if (e.wasted && !spare) {
       const fix = wastedFix(p, sim, cause, e, out);
       if (fix) add("wasted", s, e.t, "shoots into the down Cell", `${plural(e.wasted, "ball")} wasted at ${fmtS(e.t)}. ${fix}`);
     }
@@ -218,9 +229,27 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
   return out;
 }
 
-/** What is wrong with the steps themselves, whatever happens. `drawing`: the drive whose path is being drawn. */
+/** The starting size limit, 18 in (R102). */
+const START_MM = 457.2;
+/** The start pose is where the robot's odometry starts, so a robot against the wall can be this far from it on paper. */
+const AT_WALL_MM = 50;
+
+/** What G304 and R102 don't allow about the start pose. The intakes are up at the start. */
+function startProblems(p: Project): Problem[] {
+  const { robot: { stowedLength, width, height }, field, start } = p, out: Problem[] = [];
+  const add = (rule: string, title: string, detail: string, severity: Problem["severity"] = "warning") => out.push({ key: `start:${rule}`, severity, title, detail, at: "start" });
+  const corners = obbCorners(start.x, start.y, start.deg, stowedLength, width), hits = touching(p, start, stowedLength);
+  for (const o of hits) if (o.id !== "midline") add(`hit-${o.id}`, `The start pose is in ${o.name}`, "The robot doesn't fit there. Move the start pose", "error");
+  if (hits.some(o => o.id === "midline")) add("side", "The start pose is over the midline", "The robot must start fully on its own side (G304)");
+  if (Math.min(...corners.flatMap(c => [c.x, c.y, field.size - c.x, field.size - c.y])) > AT_WALL_MM) add("wall", "The start pose isn't against a wall", "The robot must touch the field wall at the start (G304)");
+  if (obbOverlapsRect(corners, field.loadingZone)) add("loading", "The start pose is in the loading zone", "The robot can't start there (G304)");
+  if (Math.max(stowedLength, width, height) > START_MM) add("size", "The robot is too big to start", "With its intakes up it must fit in a 457 mm cube (R102). Check its size in Settings");
+  return out;
+}
+
+/** What is wrong with the start and the steps themselves, whatever happens. `drawing`: the drive whose path is being drawn. */
 function setupProblems(p: Project, drawing?: string): Problem[] {
-  const out: Problem[] = [], seen = new Set<Step[]>();
+  const out: Problem[] = p.unplaced ? [] : startProblems(p), seen = new Set<Step[]>();
   walk(p.steps, (_, list) => {
     if (seen.has(list)) return;
     seen.add(list);
@@ -320,10 +349,4 @@ export function problemsIn(list: Problem[], steps: Step[]): Problem[] {
   const ids = new Set<string>();
   walk(steps, s => { ids.add(s.id); });
   return list.filter(q => q.stepId && ids.has(q.stepId));
-}
-
-/** The entry the banner is on: the one being read for as long as it is there, then the one now in its place. An error (they come first) takes it from a warning, unless the user stepped to that. */
-export function entryAt(list: Problem[], was: { key: string; at: number; stepped?: boolean }): number {
-  const found = list.findIndex(q => q.key === was.key), at = found >= 0 ? found : Math.max(0, Math.min(was.at, list.length - 1));
-  return list[at]?.severity === "warning" && list[0]!.severity === "error" && !(was.stepped && found >= 0) ? 0 : at;
 }

@@ -2,69 +2,57 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
 import type { Vec } from "../field/geom";
 import type { Pose } from "../model/types";
-import { listAutos } from "../store/library";
 import { useFieldSpace } from "./Field";
 import { frameAt, robotState, turretDeg } from "./fieldGeom";
 import { Icon } from "./Icon";
 import { Robot } from "./Robot";
 import { CHECKLIST, placeStart, reachOf, startPresets } from "./start";
-import { Button, Key, Seg } from "./ui";
-import { store, useSession } from "./useSession";
+import { Key, Seg } from "./ui";
+import { useSession } from "./useSession";
 
 const SLOP = 3;             // px: a press that moves less is a click
 const GAP = 12, CHIP = { width: 224, height: 24 }; // px, from the robot to its label, and the label at its widest
-
-/** What is asked of a new auto, above the field. */
-export const Ask = () => <div className="ask"><h1>Where does the robot start?</h1><p>Click a start spot, or drag the robot along your wall</p></div>;
 
 /** In place of the steps, until the robot is on the field. */
 export function FirstSteps() {
   const { project, apply } = useSession();
   return (
-    <aside className="left">
-      <div className="pad first">
-        <h2>Alliance</h2>
-        <Seg label="Alliance" value={project.alliance} onChange={alliance => apply(p => ({ ...p, alliance }))}
-          options={[{ value: "RED", label: <><span className="swatch" style={{ background: "var(--tape-red)" }} />Red</> }, { value: "BLUE", label: <><span className="swatch" style={{ background: "var(--tape-blue)" }} />Blue</> }]} />
-        <h2>Start pose</h2>
-        <div className="unplaced"><Icon name="pin" />Not placed</div>
-        <h2>Steps<span className="num">0.0 s</span></h2>
-        <p>Steps appear here once the robot is on the field</p>
+    <section className="card front panel first" aria-label="New auto">
+      <div className="scroll">
+        <h1>Where does the robot start?</h1>
+        <p className="sec">Click a start spot, or drag the robot along your wall.</p>
+        <div className="line"><span className="l">Alliance</span><div className="v">
+          <Seg label="Alliance" value={project.alliance} onChange={alliance => apply(p => ({ ...p, alliance }))} options={[{ value: "RED", label: "Red" }, { value: "BLUE", label: "Blue" }]} />
+        </div></div>
+        <div className="line"><span className="l">Turn</span><div className="v"><Key>R</Key><span className="sec">rotates 90°</span></div></div>
+        <div className="line"><span className="l">Place freely</span><div className="v"><Key>Shift</Key><span className="sec">while dragging</span></div></div>
+        <Checklist />
+        <p className="hint">The two spots are only places to begin, not official positions. You can type exact numbers afterwards.</p>
       </div>
-      <div className="addbar">
-        <Button className="lg" disabled><Icon name="plus" />Add step<Key>A</Key></Button>
-        <div className="hint">Place the robot first</div>
-      </div>
-    </aside>
+    </section>
   );
 }
 
 /** What is left to do on an auto made just now. */
-export function Checklist() {
-  const { project, guide, placing, libraryVersion } = useSession();
-  const others = useMemo(() => listAutos(store).some(a => a.id !== project.id), [project.id, libraryVersion]);
+function Checklist() {
+  const { guide } = useSession();
   if (!guide) return null;
   const now = guide.indexOf(false);
   return (
-    <>
-      <section className="sect guide">
-        <h3>{others ? "New auto" : "Your first auto"}</h3>
-        <ol>{CHECKLIST.map((label, i) => (
-          <li key={label} className={guide[i] ? "done" : i === now ? "now" : undefined} aria-current={i === now ? "step" : undefined}>
-            <span className="dot" role="img" aria-label={guide[i] ? "Done" : "To do"}>{guide[i] && <Icon name="check" size={14} />}</span>{label}
-          </li>
-        ))}</ol>
-      </section>
-      {placing && (
-        <section className="sect">
-          <h3>Placing</h3>
-          <div className="kv"><span>Rotate 90°</span><Key>R</Key></div>
-          <div className="kv"><span>Snap off</span><Key>Shift</Key></div>
-          <p className="aside">The two spots are only places to begin, not official positions. You can type exact numbers afterwards.</p>
-        </section>
-      )}
-    </>
+    <ol className="guide">{CHECKLIST.map((label, i) => (
+      <li key={label} className={guide[i] ? "done" : i === now ? "now" : undefined} aria-current={i === now ? "step" : undefined}>
+        <span className="mark" role="img" aria-label={guide[i] ? "Done" : "To do"}>{guide[i] && <Icon name="check" size={14} />}</span>{label}
+      </li>
+    ))}</ol>
   );
+}
+
+/** The same in one line, once there are steps to show. */
+export function Guide() {
+  const { guide } = useSession();
+  if (!guide) return null;
+  const now = guide.indexOf(false);
+  return <div className="next" role="status"><span className="sec">Next</span><span>{CHECKLIST[now]}</span><span className="spacer" /><span className="pips" aria-hidden="true">{guide.map((done, i) => <i key={i} className={done ? "done" : i === now ? "now" : ""} />)}</span><span className="sec">{now + 1} of {guide.length}</span></div>;
 }
 
 interface Drag { pointer: number; from: Vec; grab: Vec; was: number; moved: boolean }
@@ -127,7 +115,7 @@ export function PlaceStart() {
             if ((e.key !== "Enter" && e.key !== " ") || e.repeat) return;
             e.preventDefault();
             place(p);
-            setTimeout(() => document.querySelector<HTMLElement>(".addbar .btn")?.focus()); // this spot is gone: on to the next thing to do
+            setTimeout(() => document.querySelector<HTMLElement>(".addstep")?.focus()); // this spot is gone: on to the next thing to do
           }}>
           <g transform={`translate(${p.x} ${p.y}) rotate(${p.deg})`}><rect {...box(0)} strokeDasharray={`${px(5)} ${px(4)}`} style={{ strokeWidth: px(1.25) }} /></g>
           {at !== i && <text x={p.x} y={beside(p) + px(16.5)} fontSize={px(13)} textAnchor="middle">{label}</text>}
@@ -135,7 +123,7 @@ export function PlaceStart() {
       ))}
       <g className="mover" {...grip} onPointerEnter={() => setNear(true)} onPointerLeave={() => setNear(false)}>
         <Robot {...pose} size={robot} state={robotState(frameAt(sim, 0))} turret={turretDeg(pose, pose.y > field.size / 2 ? field.cellA : field.cellB)} s={s} />
-        {(near || typeof at !== "number") && <g transform={`translate(${pose.x} ${pose.y}) rotate(${pose.deg})`}><rect {...box(px(2.5))} fill="none" style={{ stroke: "var(--ink)", strokeWidth: px(1.5) }} /></g>}
+        {(near || typeof at !== "number") && <g transform={`translate(${pose.x} ${pose.y}) rotate(${pose.deg})`}><rect {...box(px(2.5))} fill="none" style={{ stroke: "var(--text)", strokeWidth: px(1.5) }} /></g>}
       </g>
       <foreignObject className="start-chip" {...CHIP} x={-CHIP.width / 2} transform={`translate(${Math.max(pose.x, px(CHIP.width / 2))} ${beside(pose)}) scale(${1 / s})`}>
         <span className="chip ink-chip">{label}<span className="num">{Math.round(pose.x)}, {Math.round(pose.y)} · {pose.deg}°</span></span>

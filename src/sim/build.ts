@@ -4,6 +4,7 @@ import { isBranch, LOOK_TIMEOUT_MS, walk } from "../model/project";
 import { obbCorners, toDeg, toRad, type Vec } from "../field/geom";
 import { PickAction, SimAction, SimSet, WaitSim, type SimCtx } from "./scheduler";
 import { DriveFollower } from "./follower";
+import { FollowPath } from "./pursuit";
 import { other, type World } from "./world";
 
 /** Test settings. None of them changes the auto or the exported Java. */
@@ -63,10 +64,11 @@ class Seq extends SimAction {
   }
 }
 
-export const DEFAULT_INTAKE_POSE: Record<1 | 2, Pose> = { 1: { x: 1200.15, y: 430, deg: 90 }, 2: { x: 463.5, y: 2400.3, deg: 0 } };
+/** FLOWER_INTAKE_POSITION_1 and _2 in TwoTipSoloAuto. */
+export const DEFAULT_INTAKE_POSE: Record<1 | 2, Pose> = { 1: { x: 1209.27, y: 560.39, deg: 90 }, 2: { x: 472.62, y: 2372.19, deg: 0 } };
 type Wp = { x: number; y: number; deg: number };
 type Flower = Extract<Step, { kind: "flower" }>;
-type DriveOpts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; straight?: boolean };
+type DriveOpts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; straight?: boolean; followPath?: boolean };
 
 const pushTarget = ({ x, y, deg }: Pose): Pose => ({ x: x - 300 * Math.cos(toRad(deg)), y: y - 300 * Math.sin(toRad(deg)), deg });
 
@@ -96,6 +98,8 @@ export const FLOWER_ARM_DELAY_MS = 1000;
 const intakePose = (s: Flower): Pose => s.params.intakePose ?? DEFAULT_INTAKE_POSE[s.params.flower];
 
 /** Where a flower takes the robot: its intake pose, then pushed back against the flower. */
+/** The point a flower's drive goes through first: straight in front of the intake pose, unless it has its own. */
+export const viaPose = (s: Flower): Pose => { const at = intakePose(s); return s.params.follower && s.params.via || { ...at, y: at.y + 100 }; };
 export function flowerPoses(p: Project, s: Flower): [Pose, Pose] {
   const at = intakePose(s), to = pushTarget(at);
   return [at, { ...to, ...stallAt(p, s.params.flower)(to) }];
@@ -126,10 +130,10 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
 
   /** A follower phase built from the world pose when the phase starts; `clamp` may correct the pose after each step. */
   const drive = (id: string, wps: () => Wp[], o: DriveOpts, flagTimeout = true, clamp?: () => void): Phase => {
-    let f: DriveFollower | undefined;
+    let f: DriveFollower | FollowPath | undefined;
     return ctx => {
       if (!f) {
-        f = new DriveFollower(world.pose, wps(), robot, o);
+        f = o.followPath ? new FollowPath(world.pose, wps(), o.timeoutMs) : new DriveFollower(world.pose, wps(), robot, o);
         if (!driveStarts.has(id)) {
           driveStarts.set(id, { x: world.pose.x, y: world.pose.y, deg: toDeg(world.pose.theta) });
           trails.set(id, []);
@@ -162,8 +166,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
     const pushDrive = drive(s.id, back, { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 1000, straight: true }, false, stall);
     const phases: Phase[] = [
       () => { sides.forEach(x => { world.mech[x].down = world.mech[x].running = true; }); intakeId = s.id; return true; },
-      // The robot turns to the wrong heading here: FullFlowerAction gives addPosition(x, y, degrees) its heading in radians. Once that is fixed there, this is `deg: ip.deg`.
-      drive(s.id, () => [{ x: ip.x, y: ip.y + 100, deg: toRad(ip.deg) }, ip], { finalRadiusMm: 75, angleLockDeg: 15, timeoutMs: 5000 }),
+      drive(s.id, () => [viaPose(s), ip], { finalRadiusMm: 75, angleLockDeg: 15, timeoutMs: 5000, followPath: s.params.follower === "followPath" }),
       pushDrive,
       wait(s.params.intakeTimeMs),
       ctx => { world.takeFlower(ctx.t, s.id, n); sides.forEach(x => { world.mech[x].running = false; }); return true; },
@@ -206,7 +209,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
     switch (s.kind) {
       case "drive":
         return reg(new Seq(s.id, [drive(s.id, () => s.params.waypoints, {
-          finalRadiusMm: s.params.finalRadiusMm, angleLockDeg: s.params.angleLockDeg, timeoutMs: s.params.timeoutMs ?? 15000,
+          finalRadiusMm: s.params.finalRadiusMm, angleLockDeg: s.params.angleLockDeg, timeoutMs: s.params.timeoutMs ?? 15000, followPath: s.params.follower === "followPath",
         })]));
       case "shoot": {
         const gate = shotWaitMs(s, robot);

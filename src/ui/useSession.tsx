@@ -1,21 +1,23 @@
 import { createContext, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { wrapDeg } from "../field/geom";
-import { addLook, findStep, insertStep, newStepsAt } from "../model/project";
-import type { Branching, Pose, Project, StepKind } from "../model/types";
+import { addLook, duplicateStep, findStep, insertStep, newStepsAt, nudgeStep, removePose, removeStep, savePoseIn } from "../model/project";
+import type { Branching, NamedPose, Pose, Project, StepKind } from "../model/types";
 import { holds, optsOf, PLAN, unforced, type Cause } from "../sim/outcomes";
 import { simulate } from "../sim/simulate";
-import { debounce, dismiss, KEYS, nameProblem, renameAuto, type Store } from "../store/library";
+import { debounce, dismiss, forgetPose, KEYS, nameProblem, renameAuto, storePose, type Store } from "../store/library";
 import { chooseSide, visibleSel } from "./branch";
 import { autoFile, parseAuto } from "../share/autoFile";
 import { agentPrompt, type PromptKind } from "../share/prompts";
 import { causeText } from "../sim/words";
 import { exportNow, othersNow, problems as allProblems, runProblems, survey, worthSaying, type Problem } from "./problems";
 import { Desk, type Gone, type Saved } from "./desk";
-import { putDown, THEME_KEY, type OpenError, type Sel, type ThemePref, type Tool } from "./session";
+import { putDown, type OpenError, type Sel, type Tool } from "./session";
+import { trips } from "../model/trips";
 import { endT, stopT } from "./blocks";
+import { deckOf, runningAt, runsOf } from "./cards";
 import { checklist } from "./start";
 import { testing, type Found, type TestAction, type Testing } from "./testing";
-import { insertTarget, insertTime, shownSide, startOf, type Spot } from "./tree";
+import { insertTarget, insertTime, moveTo, shownSide, startOf, type Spot } from "./tree";
 import { download, type ToastMsg } from "./ui";
 
 /** Looks localStorage up on every call: with storage blocked, merely naming it throws, and library.ts handles a throwing store. */
@@ -29,12 +31,10 @@ export const store: Store = {
 export const recall = (key: string): string | null => { try { return store.getItem(key); } catch { return null; } };
 export const remember = (key: string, value: string): void => { try { store.setItem(key, value); } catch { /* not remembered */ } };
 
-const readTheme = (): ThemePref => { const v = recall(THEME_KEY); return v === "light" || v === "dark" ? v : "system"; };
-
 export type Tab = "steps" | "outcomes";
 
 /** What the app opens with. The optional parts come from dev fixture URLs. */
-export interface Boot { project: Project; base: string | null; error: OpenError | null; note?: string; sel?: Sel; t?: number; adding?: boolean; tool?: Tool; settings?: boolean; library?: boolean; exporting?: boolean; theme?: ThemePref; test?: Cause[]; tab?: Tab }
+export interface Boot { project: Project; base: string | null; error: OpenError | null; note?: string; sel?: Sel; t?: number; adding?: boolean; tool?: Tool; settings?: boolean; library?: boolean; exporting?: boolean; test?: Cause[]; tab?: Tab }
 
 /** What Add step is open for: the gap that was pressed, or wherever the selection says. */
 export type Adding = "selection" | Spot & { gap: string };
@@ -52,10 +52,11 @@ function useSessionState(boot: Boot) {
   const [desk] = useState(() => new Desk(store, boot, r => told.current(r))), { draft } = desk;
   const [auto, setProject] = useState(boot.project), [live, setLive] = useState(false); // live: a drag or a drawing is under way
   const [rawSel, setSel] = useState<Sel>(boot.sel ?? { kind: "none" });
+  const [editing, setEditing] = useState(!!boot.sel), [pin, setPin] = useState<{ trip: number | null; t: number } | null>(null); // editing: what is selected has its editor open. pin: the trip that was asked for, until the time moves on
   const [t, setTime] = useState(boot.t ?? 0);
   const [tool, setToolOnly] = useState<Tool>(boot.tool ?? "select");
   const [adding, setAddingOnly] = useState<Adding | null>(boot.adding ? "selection" : null);
-  const [settings, setSettingsOnly] = useState(boot.settings ?? false); // shown in place of the inspector
+  const [settings, setSettingsOnly] = useState(boot.settings ?? false); // shown in place of the steps
   const [library, setLibraryOnly] = useState(!!boot.library);
   const [exporting, setExportingOnly] = useState(!!boot.exporting && boot.project.steps.length > 0);
   const [importing, setImportingOnly] = useState(false);
@@ -69,7 +70,7 @@ function useSessionState(boot: Boot) {
   const [openError, setOpenError] = useState(boot.error);
 
   // ---- testing. It never changes the auto; a side chosen for viewing has no say in it, so everything is shown as if none were.
-  const [tab, setTab] = useState<Tab>(boot.tab ?? "steps");
+  const [tab, setTabOnly] = useState<Tab>(boot.tab ?? "steps");
   const [{ test, tour, playing }, show] = useReducer((s: Testing, a: TestAction) => testing(s, a, auto), { test: boot.test ?? null, tour: null, playing: false });
   const project = useMemo(() => test ? unforced(auto) : auto, [auto, test]);
   const run = useDeferredValue(useMemo(() => ({ auto, project, test }), [auto, project, test]));
@@ -125,6 +126,14 @@ function useSessionState(boot: Boot) {
   const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
   const onDrive = selId !== null && findStep(project, selId)?.step.kind === "drive";
   if (tool === "draw" && !onDrive) setToolOnly("select"); // drawing belongs to the selected drive
+  const editor = editing && sel.kind !== "none" && adding === null; // adding shows the steps, to see where the new one goes
+
+  // ---- the trips, and the one in front: what is selected, or else what the robot is doing
+  const tm = useMemo(() => trips(project), [project]), runs = useMemo(() => runsOf(project, sim), [project, sim]);
+  const cards = useMemo(() => deckOf(project, sim, tm, selId), [project, sim, tm, selId]);
+  const running = runningAt(runs, t), pinned = pin && pin.t === t && selId === null ? cards.find(k => k.trip === pin.trip) : undefined;
+  const at = selId ?? (pinned && !pinned.ids.includes(running ?? "") ? pinned.ids[0] ?? null : running);
+  const trip = pinned ? pinned.trip : at === null ? cards[0]!.trip : tm.get(at) ?? null;
 
   // ---- storage
   const [save, setSave] = useState<"saved" | "saving" | { error: string; rename?: true }>("saved");
@@ -189,8 +198,17 @@ function useSessionState(boot: Boot) {
     act(() => { lost = draft.discard(); });
     if (lost && tool === "draw") showToast({ text: "Drawing discarded", onUndo: () => apply(() => lost!) });
   };
-  const select = useCallback((next: Sel) => { endDraw(); setSel(next); setSettingsOnly(false); }, [draft]); // stable while playing
-  const setSettings = (open: boolean) => { endDraw(); setSettingsOnly(open); };
+  const select = useCallback((next: Sel) => { endDraw(); setSel(next); setEditing(next.kind !== "none"); setSettingsOnly(false); if (next.kind !== "none") setTabOnly("steps"); }, [draft]); // stable while playing
+  const setSettings = (open: boolean) => { endDraw(); setSettingsOnly(open); if (open) setTabOnly("steps"); };
+  const setTab = (to: Tab) => { endDraw(); setSettingsOnly(false); setTabOnly(to); };
+  /** Back to the steps, with the edited one still selected. */
+  const closeEditor = () => { endDraw(); setEditing(false); setSel(was => was.kind === "waypoint" ? { kind: "step", id: was.id } : was.kind === "start" ? { kind: "none" } : was); };
+  /** Opens a step's editor, at the moment it starts. */
+  const openStep = (id: string) => { const start = startOf(sim, id); select({ kind: "step", id }); if (start !== null) setTime(start); };
+  /** Brings a trip to the front, at the moment it starts or else at `to`. */
+  const showTrip = (n: number | null, to = cards.find(k => k.trip === n)?.start ?? t) => { select({ kind: "none" }); setTabOnly("steps"); setTime(to); setPin({ trip: n, t: to }); };
+  /** Moving through time without an editor open lets go of the selection, so the steps follow the robot. */
+  const letGo = () => { if (!editor && rawSel.kind !== "none") setSel({ kind: "none" }); };
   const setLibrary = (open: boolean) => { endDraw(); setLibraryOnly(open); };
   /** An empty auto has nothing to export. */
   const setExporting = (open: boolean) => {
@@ -206,7 +224,7 @@ function useSessionState(boot: Boot) {
     const text = agentPrompt(kind, auto, exp.state === "ready" ? exp.text : "");
     try { await navigator.clipboard.writeText(text); if (kind === "addToTeamCode" || kind === "updateTeamCode") exported(); return true; } catch { showToast(null); setUncopied(text); return false; } // an older "Copied" would be wrong now
   };
-  const setAdding = (at: Adding | null) => { if (placing && at !== null) return; if (at !== null) { endDraw(); setTab("steps"); } setAddingOnly(at); };
+  const setAdding = (at: Adding | null) => { if (placing && at !== null) return; if (at !== null) { endDraw(); setTabOnly("steps"); setSettingsOnly(false); } setAddingOnly(at); };
 
   const step = (dir: "undo" | "redo") => {
     endDraw(); // also an unfinished drag, so undo returns to where it began
@@ -218,7 +236,7 @@ function useSessionState(boot: Boot) {
   const replaced = () => {
     const p = desk.auto;
     remember(KEYS.open, p.id);
-    setProject(p); setSave("saved"); setSel({ kind: "none" }); setSettingsOnly(false); setExportingOnly(false); setTime(0); setToolOnly("select"); setAddingOnly(null); setTurn(0); setGuided(guideFor(p)); setLive(false);
+    setProject(p); setSave("saved"); setSel({ kind: "none" }); setEditing(false); setPin(null); setTabOnly("steps"); setSettingsOnly(false); setExportingOnly(false); setTime(0); setToolOnly("select"); setAddingOnly(null); setTurn(0); setGuided(guideFor(p)); setLive(false);
     show({ type: "opened" }); showToast(was => was?.stays ? was : test && { text: "Back to the plan: the test was of another auto", brief: true });
     setLibraryVersion(v => v + 1);
   };
@@ -276,6 +294,10 @@ function useSessionState(boot: Boot) {
     return reason;
   };
 
+  /** Saves a position in this auto and for the others in this browser. */
+  const savePosition = (pose: NamedPose) => { apply(p => savePoseIn(p, pose)); const why = storePose(store, pose); if (why) showToast({ text: why }); };
+  const removePosition = (name: string) => { apply(p => removePose(p, name)); const why = forgetPose(store, name); if (why) showToast({ text: why }); };
+
   // A step just added has a start only once the sim has run with it.
   const awaited = useRef<string | null>(null);
   useEffect(() => {
@@ -286,7 +308,7 @@ function useSessionState(boot: Boot) {
     if (start !== null) setTime(start);
   }, [simmed, sim]);
 
-  const addTarget = useMemo(() => insertTarget(project, sel, s => shownSide(s, sim)), [project, sel, sim]);
+  const addTarget = useMemo(() => insertTarget(project, at === null ? sel : { kind: "step", id: at }, s => shownSide(s, sim)), [project, sel, at, sim]);
   const addAt = adding === "selection" ? addTarget : adding;
   const ghostAt = addAt && insertTime(project, sim, addAt); // when a step added there would start
 
@@ -300,9 +322,24 @@ function useSessionState(boot: Boot) {
     if (kind === "drive") draw();
     setAdding(null);
   };
+  const deleteStep = (id: string) => {
+    const hit = findStep(draft.shown, id);
+    if (!hit) return;
+    apply(p => removeStep(p, id));
+    showToast({ text: `Deleted "${hit.step.name}"`, onUndo: () => step("undo") });
+  };
+  const duplicateSelected = () => {
+    const r = selId === null ? null : duplicateStep(draft.shown, selId);
+    if (!r) return;
+    apply(() => r.project);
+    select({ kind: "step", id: r.id });
+  };
+  /** Puts a step in another gap and marks it there. */
+  const drop = (id: string, to: Spot) => { apply(p => moveTo(p, id, to)); setSel({ kind: "step", id }); setEditing(false); };
+  const moveSelected = (by: -1 | 1) => { if (selId !== null && nudgeStep(draft.shown, selId, by) !== draft.shown) apply(p => nudgeStep(p, selId, by)); };
   /** Draw goes on with the selected drive, or adds one. */
   const setTool = (next: Tool) => {
-    if (placing && next === "draw") return;
+    if (placing && (next === "draw" || next === "pollen")) return;
     if (next !== "draw") { endDraw(); setToolOnly(next); }
     else if (!onDrive) addStep("drive", addTarget);
     else if (tool !== "draw") { select({ kind: "step", id: selId! }); draw(); }
@@ -313,14 +350,18 @@ function useSessionState(boot: Boot) {
   /** Runs a cause everywhere; null is the plan. An element kept from an earlier render may call it, so it must not read `test` or `tour`. */
   const startTest = (cause: Cause[] | null) => { endDraw(); show({ type: "test", cause }); };
   const playAll = () => { endDraw(); if (fresh) { setTime(0); setGuided(was => ({ ...was, played: true })); show({ type: "playAll", found }); } };
+  /** Runs one way the auto can go, from the start. */
+  const playRoute = (cause: Cause[]) => { select({ kind: "none" }); startTest(cause); setTime(0); show({ type: "play", on: true }); };
   /** The run on show has played to its end. */
   const played = () => { if (tour && tour.at + 1 < tour.list.length) setTime(0); show({ type: "played" }); };
 
   /** Goes to where a problem happens: its run, its step and its moment. */
-  const showProblem = ({ cause, stepId, t: at }: Problem) => {
+  const showProblem = ({ cause, stepId, t: at, at: place }: Problem) => {
     if (cause) startTest(cause);
     if (stepId) select({ kind: "step", id: stepId });
+    if (place) select({ kind: "start" });
     if (at !== undefined) setTime(at);
+    if (!stepId && !place) select({ kind: "none" });
     show({ type: "play", on: false });
   };
   const lookBefore = (pickId: string) => {
@@ -333,7 +374,7 @@ function useSessionState(boot: Boot) {
   const showSide = (s: Branching, side: "a" | "b" | null) => {
     const planned = test && fresh ? found.list[0]!.picks.find(k => k.stepId === s.id)?.side : null;
     if (side !== shownSide(s, sim)) { startTest(null); apply(p => chooseSide(p, s.id, side === planned ? null : side)); }
-    select({ kind: "step", id: s.id });
+    endDraw(); setSel({ kind: "step", id: s.id }); // its editor stays as it is: this can be done from the list too
   };
 
   /** Playing again from the end starts over. An empty auto has nothing to play. Pausing lands on a sim tick. */
@@ -342,32 +383,22 @@ function useSessionState(boot: Boot) {
     if (playing) setTime(Math.round(t / TICK_MS) * TICK_MS);
     else if (t >= stopT(sim)) setTime(0);
     const on = !playing && endT(sim) > 0;
-    if (on) setGuided(was => ({ ...was, played: true }));
+    if (on) { setGuided(was => ({ ...was, played: true })); letGo(); }
     show({ type: "play", on });
   };
 
-  // ---- theme
-  const [theme, setPref] = useState<ThemePref>(() => boot.theme ?? readTheme());
-  useLayoutEffect(() => {
-    const os = matchMedia("(prefers-color-scheme: dark)");
-    const paint = () => { document.documentElement.dataset.theme = theme === "system" ? (os.matches ? "dark" : "light") : theme; };
-    paint();
-    os.addEventListener("change", paint);
-    return () => os.removeEventListener("change", paint);
-  }, [theme]);
   useLayoutEffect(() => { document.documentElement.dataset.alliance = project.alliance.toLowerCase(); }, [project.alliance]);
 
   return {
     project, sim, apply, commit, discard, isLive: () => draft.isLive, undo: () => step("undo"), redo: () => step("redo"),
     canUndo: draft.canUndo, canRedo: draft.canRedo,
-    sel, select, adding, setAdding, addTarget, addAt, ghostAt, addStep, showSide,
-    t, setT: (ms: number) => setTime(Math.min(END_MS, Math.max(0, ms))), playing, togglePlay, played,
-    tab, setTab, test, shown: test ?? (isForced ? null : PLAN), startTest, tour, playAll, outcomes, fresh, failed: failedOn === auto, retry: () => setFailedOn(null),
+    sel, select, editor, closeEditor, openStep, tm, cards, trip, at, showTrip, adding, setAdding, addTarget, addAt, ghostAt, addStep, showSide,
+    t, setT: (ms: number) => { letGo(); setTime(Math.min(END_MS, Math.max(0, ms))); }, playing, togglePlay, played,
+    tab, setTab, test, shown: test ?? (isForced ? null : PLAN), startTest, tour, playAll, playRoute, outcomes, fresh, failed: failedOn === auto, retry: () => setFailedOn(null),
     exp, problems, showProblem, lookBefore, openError, dismissOpenError: () => { dismiss(store, openError!); setOpenError(null); },
-    auto, save, openId, newAuto, duplicate, remove, rename, library, setLibrary, libraryVersion,
+    auto, save, openId, newAuto, duplicate, remove, rename, library, setLibrary, libraryVersion, savePosition, removePosition, duplicateSelected, moveSelected, drop, deleteStep,
     importing, setImporting, importAuto, saveFile, copyPrompt, uncopied, dismissUncopied: () => setUncopied(null),
     placing, turn, turnStart: () => setTurn(d => wrapDeg(d + 90)), place, guide, exported,
-    theme, setTheme: (v: ThemePref) => { setPref(v); remember(THEME_KEY, v); },
     tool, setTool, settings, setSettings, exporting, setExporting, toast: toast ?? owed.at(-1) ?? null, showToast, closeToast,
   };
 }

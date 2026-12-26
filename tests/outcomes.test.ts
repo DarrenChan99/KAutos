@@ -17,7 +17,7 @@ const add = (p: Project, kind: StepKind, cfg: (s: any) => void = () => {}, owner
 const named = (p: Project, name: string): Step => { let hit!: Step; walk(p.steps, s => { if (s.name === name) hit = s; }); return hit; };
 const id = (p: Project, name: string) => named(p, name).id;
 const params = (p: Project, name: string, v: object) => updateStep(p, id(p, name), s => ({ ...s, params: { ...s.params, ...v } }) as Step);
-const robot = (p: Project, v: Partial<Project["robot"]>): Project => ({ ...p, robot: { ...p.robot, ...v } });
+const robot = (p: Project, v: Partial<Project["robot"]>): Project => ({ ...p, robot: { ...p.robot, ...(v.tipThreshold && { firstTipThreshold: v.tipThreshold }), ...v } });
 /** The camera can judge from anywhere, so no look is misread. */
 const clear = (p: Project) => robot(p, { hiveLookMaxMm: 5000 });
 

@@ -116,14 +116,6 @@ export function focusBranch(p: Project, sel: Sel): Branching | null {
   return hit && hit.step as Branching;
 }
 
-/** Whose other side the field draws: the branch being worked on, or every branch in the list. */
-export function ghosted(p: Project, sim: SimResult, sel: Sel): Branching[] {
-  const all = (list: Step[]): Branching[] => list.flatMap(s =>
-    s.kind === "section" ? all(s.children) : isBranch(s) ? [s, ...all(s.branches[shownSide(s, sim)])] : []);
-  const focus = focusBranch(p, sel);
-  return focus ? [focus] : all(p.steps);
-}
-
 /** The selection, or the branch that hides it: undo can flip a branch away from the selected step. */
 export function visibleSel(p: Project, sim: SimResult, was: Sel): Sel {
   let sel = validSel(p, was);

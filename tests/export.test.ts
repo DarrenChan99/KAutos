@@ -443,7 +443,7 @@ describe("every side of a branch", () => {
     });
     it("a side that only some timing takes counts, with the other side empty", () => {
       let p: Project = { ...newProject("T"), start: { x: 1500, y: 2500, deg: 0 } };
-      p = { ...p, robot: { ...p.robot, tipThreshold: 4 } };
+      p = { ...p, robot: { ...p.robot, tipThreshold: 4, firstTipThreshold: 4 } };
       [p] = add(p, "shoot", { target: "A" });
       [p] = add(p, "look");
       p = after(p, "look1", { mode: "withPrev" });

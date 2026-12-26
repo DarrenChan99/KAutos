@@ -1,7 +1,8 @@
 import { Draft } from "../model/history";
+import { withPoses } from "../model/project";
 import type { Project } from "../model/types";
 import { parseAuto } from "../share/autoFile";
-import { deleteAuto, duplicateAuto, isGone, listAutos, loadAuto, restoreAuto, saveAuto, type Refused, type Store } from "../store/library";
+import { deleteAuto, duplicateAuto, isGone, listAutos, loadAuto, loadPoses, restoreAuto, saveAuto, type Refused, type Store } from "../store/library";
 import { freshProject, openAuto, sameAuto } from "./session";
 
 /** How a save went. `note`: what to say, when another tab had changed the auto too. */
@@ -141,7 +142,7 @@ export class Desk {
     this.put(freshProject(this.st, alliance), null);
   }
   private put(p: Project, base: string | null): void {
-    this.draft.reset(p);
+    this.draft.reset(withPoses(p, loadPoses(this.st)));
     this.saved = null;
     this.base = base;
     this.dirty = false;

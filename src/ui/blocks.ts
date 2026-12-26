@@ -5,7 +5,7 @@ import { SETTLE_MS, stayMs, TIP_MS } from "./fieldGeom";
 import { tripLabel } from "./labels";
 
 /** Consecutive steps of one trip, in ms. `hit` runs from the first to the last moment a step was cut or timed out. */
-export interface Block { trip: number | null; label: string; a: number; b: number; stepIds: string[]; ticks: number[]; hit: [number, number] | null }
+export interface Block { trip: number | null; label: string; a: number; b: number; stepIds: string[]; hit: [number, number] | null }
 
 /** The steps the run went through, in list order. Containers give way to what is inside them. */
 const runOrder = (list: Step[], sim: SimResult): Step[] => list.flatMap(s => {
@@ -33,10 +33,9 @@ export function timelineBlocks(p: Project, sim: SimResult, tm: Map<string, numbe
     const bad = spans.filter(s => s.cut || s.timedOut).map(endOf);
     return {
       trip, b,
-      label: trip === null ? steps[0]!.name : `Trip ${trip} · ${tripLabel(steps)}`,
+      label: trip === null ? steps[0]!.name : `Trip ${trip} · ${tripLabel(steps, p)}`,
       a: Math.min(...spans.map(s => s.start)),
       stepIds: steps.map(s => s.id),
-      ticks: spans.slice(1).map(s => s.start),
       hit: bad.length ? [Math.min(...bad), Math.max(...bad)] : null,
     };
   });

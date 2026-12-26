@@ -3,12 +3,12 @@ import { insertStep, newProject, newStep, updateStep } from "../src/model/projec
 import { trips } from "../src/model/trips";
 import type { Step } from "../src/model/types";
 import { simulate, type Frame } from "../src/sim/simulate";
-import { CELL, SETTLE_MS, aimCell, axisTicks, ballsAt, chevrons, cellLift, frameAt, launchAt, looksAt, otherRoutes, poseAt, robotState, rounded, shotMarks, tripColor, tripPaths, turretDeg, wallMount } from "../src/ui/fieldGeom";
+import { CELL, SETTLE_MS, aimCell, aheadD, axisTicks, ballsAt, cellLift, emptyFlowers, FLOWER_BALLS, frameAt, launchAt, looksAt, otherRoutes, poseAt, robotState, rounded, shotMarks, softD, tripColor, tripPaths, turretDeg, wallMount } from "../src/ui/fieldGeom";
 import { branchAfterTip, flowerTrip, shootOnly, tipOnce } from "./fixtures/projects";
 
 const v = (x: number, y: number) => ({ x, y });
 const frame = (f: Partial<Frame>): Frame => ({
-  t: 0, x: 0, y: 0, deg: 0, held: 0, up: "A", count: 0, tips: 0,
+  t: 0, x: 0, y: 0, deg: 0, held: 0, up: "A", count: 0, need: 8, tips: 0,
   front: { down: false, running: false }, back: { down: false, running: false }, arm: "UP", ...f,
 });
 
@@ -19,14 +19,22 @@ describe("path geometry", () => {
   it("rounded survives a duplicated point", () => {
     expect(rounded([v(0, 0), v(1000, 0), v(1000, 0), v(1000, 1000)])).not.toContain("NaN");
   });
-  it("chevrons step along a line and stop before its end", () => {
-    const c = chevrons([v(0, 0), v(1000, 0)], 200, 50);
-    expect(c.map(p => Math.round(p.x))).toEqual([120, 320, 520, 720, 920]);
-    expect(c.every(p => p.deg === 0)).toBe(true);
+  it("softD keeps the straight edges where they are", () => {
+    expect(softD([[0, 0], [100, 0], [100, 60], [0, 60]], 10)).toBe("M0,10Q0,0 10,0L90,0Q100,0 100,10L100,50Q100,60 90,60L10,60Q0,60 0,50Z");
+    expect(softD([[0, 0], [100, 0], [100, 60]], 500, true)).toBe("M0,0L50,0Q100,0 100,30L100,60"); // never past the middle of an edge
   });
-  it("chevrons keep their spacing across segments and turn with them", () => {
-    const c = chevrons([v(0, 0), v(200, 0), v(200, 0), v(200, 300)], 200, 50);
-    expect(c.map(p => [Math.round(p.x), Math.round(p.y), p.deg])).toEqual([[120, 0, 0], [200, 120, 90]]);
+  it("aheadD starts where the robot is and gets shorter until the drive is over", () => {
+    const p = tipOnce(), sim = simulate(p), id = p.steps[1]!.id, { start, end } = sim.spans.get(id)!, pts = (d: string | null) => d!.split(/[ML]/).length;
+    let was = pts(aheadD(sim, id, start - 100));
+    expect(was).toBe(sim.trails.get(id)!.length + 1);
+    for (let t = start + 100; t < end! - 40; t += 100) {
+      const d = aheadD(sim, id, t)!, at = poseAt(sim, t), [x, y] = d.slice(1).split("L")[0]!.split(/[ ,]/).map(Number) as [number, number];
+      expect(Math.hypot(x - at.x, y - at.y)).toBeLessThan(1);
+      expect(pts(d)).toBeLessThanOrEqual(was);
+      was = pts(d);
+    }
+    expect(was).toBeLessThan(12);
+    expect(aheadD(sim, id, end!)).toBeNull();
   });
 });
 
@@ -80,11 +88,20 @@ describe("from the sim", () => {
     expect(frameAt(sim, 1234).t).toBe(1220);
     expect(frameAt(sim, 99999).t).toBe(30000);
   });
+  it("emptyFlowers has a flower from the moment its last ball is taken, and not while some are left in it", () => {
+    const p = flowerTrip(), sim = simulate(p), e = sim.events.find(e => e.type === "flower")!;
+    expect(e.balls).toBe(FLOWER_BALLS);
+    expect(emptyFlowers(p, sim, e.t - 1)).toEqual([]);
+    expect(emptyFlowers(p, sim, e.t)).toEqual([2]);
+    const full = { ...p, steps: p.steps.slice(1) }, some = simulate({ ...full, robot: { ...p.robot, capacity: 6 } }); // it still holds its four preloads, so it has room for two
+    expect(some.events.find(e => e.type === "flower")!.balls).toBe(2);
+    expect(emptyFlowers(full, some, 30000)).toEqual([]);
+  });
   it("ballsAt drops a ball once it is collected", () => {
     const p = tipOnce(), sim = simulate(p), first = sim.events.find(e => e.type === "collect")!;
-    expect(ballsAt(sim, first.t - 20, p.field)).toHaveLength(4);
+    expect(ballsAt(sim, first.t - 20, p)).toHaveLength(4);
     const gone = sim.events.filter(e => e.type === "collect" && e.t === first.t).map(e => e.ballId);
-    expect(ballsAt(sim, first.t, p.field)).toEqual(p.field.gardenBalls.filter((_, i) => !gone.includes(`garden${i + 1}`)));
+    expect(ballsAt(sim, first.t, p)).toEqual(p.field.gardenBalls.filter((_, i) => !gone.includes(`garden${i + 1}`)));
   });
   it("tripPaths has one entry per drive and flower step, on its trip", () => {
     const p = flowerTrip(), tm = trips(p), paths = tripPaths(p, simulate(p), tm);

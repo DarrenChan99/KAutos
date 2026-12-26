@@ -1,4 +1,5 @@
 import { DEFAULT_POSES } from "../field/field";
+import type { Vec } from "../field/geom";
 import { endWaits, findCycles, reach, resolveDeps } from "./deps";
 import { DEFAULT_SETTINGS, settingsFrom } from "./settings";
 import type { Branching, NamedPose, Project, Step, StepKind, Waypoint } from "./types";
@@ -71,11 +72,12 @@ export function newStep(p: Project, kind: StepKind): Step {
   while (nameClash(all, { kind, name: `${kind}${n}` })) n++;
   const base = { id: crypto.randomUUID(), name: `${kind}${n}`, after: { mode: "prev" } as const };
   const color = PALETTE[all.filter(s => s.kind === "drive" || s.kind === "flower").length % PALETTE.length];
+  const last = all.filter(s => s.kind === "drive").at(-1), follower = last?.params.follower ?? "adaptive"; // a new step drives like the last one
   switch (kind) {
-    case "drive": return { ...base, kind, color, params: { waypoints: [], follower: "adaptive", finalRadiusMm: 50, angleLockDeg: 5 } };
+    case "drive": return { ...base, kind, color, params: { waypoints: [], follower, finalRadiusMm: 50, angleLockDeg: 5 } };
     case "shoot": return { ...base, kind, params: { target: "auto" } };
     case "intake": return { ...base, kind, params: { side: "back" } };
-    case "flower": return { ...base, kind, color, params: { flower: 1, intakeTimeMs: 1000, flowerSideOnly: true } };
+    case "flower": return { ...base, kind, color, params: { flower: 1, intakeTimeMs: 1000, flowerSideOnly: true, ...(follower === "followPath" && { follower }) } };
     case "pivot": return { ...base, kind, params: { side: "back", pos: "down" } };
     case "wait": return { ...base, kind, params: { ms: 500 } };
     case "arm": return { ...base, kind, params: { pos: "DOWN" } };
@@ -128,6 +130,14 @@ function nameClash(others: Step[], s: Named): string | null {
   return hit ? `"${name}" would generate "${hit}", which is already used` : null;
 }
 
+/** The name it has if that is free beside `others`, or else that name with the first number that makes it so. */
+export function freeStepName(others: Step[], s: Named): string {
+  const free = (name: string) => /^[a-z][A-Za-z0-9]*$/.test(name) && !RESERVED.has(name) && !nameClash(others, { kind: s.kind, name });
+  if (free(s.name)) return s.name;
+  const base = /^[a-z][A-Za-z0-9]*?(?=\d*$)/.exec(s.name)?.[0] ?? s.kind;
+  for (let n = 2; ; n++) if (free(`${base}${n}`)) return `${base}${n}`;
+}
+
 export function validateStepName(p: Project, id: string, name: string): string | null {
   if (!/^[a-z][A-Za-z0-9]*$/.test(name)) return "Use lowerCamel letters and digits, starting with a lowercase letter";
   if (RESERVED.has(name)) return `"${name}" is reserved`;
@@ -147,6 +157,35 @@ export function validatePoseName(name: string): string | null {
   if (TEMPLATE_CONSTANTS.includes(name)) return `"${name}" is reserved`;
   return null;
 }
+
+// ---- pollen placed on the field by hand
+export const MAX_POLLEN = 40;
+
+const setPollen = ({ pollen: _, ...p }: Project, list: Vec[]): Project => stamp(list.length ? { ...p, pollen: list } : p);
+
+/** To the mm, with the whole ball inside the walls. */
+function inWalls({ field: { size, ballDiameter } }: Project, { x, y }: Vec): Vec {
+  const r = ballDiameter / 2, hold = (v: number) => Math.min(size - r, Math.max(r, Math.round(v)));
+  return { x: hold(x), y: hold(y) };
+}
+export const addPollen = (p: Project, at: Vec): Project => (p.pollen?.length ?? 0) >= MAX_POLLEN ? p : setPollen(p, [...(p.pollen ?? []), inWalls(p, at)]);
+export const movePollen = (p: Project, i: number, to: Vec): Project => p.pollen?.[i] ? setPollen(p, p.pollen.with(i, inWalls(p, to))) : p;
+export const removePollen = (p: Project, i: number): Project => p.pollen?.[i] ? setPollen(p, p.pollen.toSpliced(i, 1)) : p;
+export const clearPollen = (p: Project): Project => p.pollen ? setPollen(p, []) : p;
+
+/** Why a new position can't have this name in this auto. */
+export const poseProblem = (p: Project, name: string): string | null =>
+  validatePoseName(name) ?? (posesOf(p).some(q => q.name === name) ? `"${name}" is already used` : null);
+
+export const isDefaultPose = (name: string): boolean => DEFAULT_POSES.some(q => q.name === name);
+
+export const savePoseIn = (p: Project, { name, x, y, deg }: NamedPose): Project => stamp({ ...p, poses: [...p.poses, { name, x, y, deg }] });
+
+/** The points on it stay where they are. The default ones stay too, as opening the auto would bring them back. */
+export const removePose = (p: Project, name: string): Project => isDefaultPose(name) ? p : stamp({ ...p, poses: p.poses.filter(q => q.name !== name) });
+
+/** An auto with the positions it doesn't have a pose of its own for. */
+export const withPoses = (p: Project, poses: NamedPose[]): Project => ({ ...p, poses: [...p.poses, ...clone(poses).filter(d => !p.poses.some(o => o.name === d.name))] });
 
 export function validateProjectName(name: string): string | null {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(name)) return "Use UpperCamelCase letters and digits";
@@ -277,4 +316,33 @@ export function moveStep(p: Project, id: string, owner: string | null, branch: B
   }
   endIntakes(q);
   return stamp(q);
+}
+
+/** One place up or down in its own list. Returns `p` itself at the end of it. */
+export function nudgeStep(p: Project, id: string, by: -1 | 1): Project {
+  const hit = findStep(p, id);
+  if (!hit) return p;
+  const to = hit.list.indexOf(hit.step) + by, { parent } = hit;
+  if (to < 0 || to >= hit.list.length) return p;
+  return moveStep(p, id, parent?.id ?? null, parent && isBranch(parent) ? (parent.branches.a === hit.list ? "a" : "b") : null, to);
+}
+
+/** A copy right after a step, with everything in it, and the copy's id. Null when the step is gone. */
+export function duplicateStep(p: Project, id: string): { project: Project; id: string } | null {
+  const q = clone(p), hit = findStep(q, id);
+  if (!hit) return null;
+  const copy: Step = { ...clone(hit.step), after: { mode: "prev" } }, ids = new Map<string, string>(), others = allSteps(q);
+  walk([copy], s => {
+    ids.set(s.id, s.id = crypto.randomUUID());
+    s.name = freeStepName(others, s);
+    others.push(s);
+  });
+  const to = (was: string) => ids.get(was) ?? was;
+  walk([copy], s => {
+    if (s.after.mode === "custom") s.after.ids = s.after.ids.map(to);
+    if (s.kind === "intake" && s.params.stopAfter) s.params.stopAfter = to(s.params.stopAfter);
+  });
+  hit.list.splice(hit.list.indexOf(hit.step) + 1, 0, copy);
+  endIntakes(q);
+  return { project: stamp(q), id: copy.id };
 }

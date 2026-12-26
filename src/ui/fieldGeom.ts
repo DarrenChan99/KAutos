@@ -1,6 +1,6 @@
 import type { FieldParams } from "../field/field";
 import { toDeg, wrapDeg, type Vec } from "../field/geom";
-import { walk } from "../model/project";
+import { findStep, walk } from "../model/project";
 import type { Pose, Project } from "../model/types";
 import type { Frame, SimResult } from "../sim/simulate";
 import type { Launch } from "../sim/world";
@@ -24,22 +24,6 @@ export function rounded(pts: Vec[], r = 260): string {
   }).join(" ");
 }
 
-/** Direction marks along a polyline, the first at 0.6 of a step. */
-export function chevrons(pts: Vec[], stepMm: number, endPadMm: number): { x: number; y: number; deg: number }[] {
-  const seg = pts.slice(1).map((b, i) => ({ a: pts[i]!, b, l: dist(pts[i]!, b) }));
-  const end = seg.reduce((n, q) => n + q.l, 0) - endPadMm;
-  const out: { x: number; y: number; deg: number }[] = [];
-  let from = 0, next = stepMm * 0.6;
-  for (const { a, b, l } of seg) {
-    for (; next < end && next < from + l; next += stepMm) {
-      const k = (next - from) / l;
-      out.push({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, deg: toDeg(Math.atan2(b.y - a.y, b.x - a.x)) });
-    }
-    from += l;
-  }
-  return out;
-}
-
 /** `null` is a step after the last shot. */
 export const tripColor = (p: Project, n: number | null): string => n === null ? "var(--park)" : p.tripColors?.[n] ?? `var(--trip-${((n - 1) % 4) + 1})`;
 
@@ -51,6 +35,26 @@ export function wallMount(p: Vec, size: number): { x: number; y: number; deg: nu
     { d: size - p.y, x: p.x, y: size, deg: 180 },
     { d: size - p.x, x: size, y: p.y, deg: 90 },
   ].sort((a, b) => a.d - b.d).map(({ x, y, deg }) => ({ x, y, deg }))[0]!;
+}
+
+/** A closed outline with each corner rounded by `r`, or by half its shorter side. The straight parts stay where they are. `open`: a line, whose ends stay sharp. */
+export function softD(pts: [number, number][], r: number, open = false): string {
+  const n = pts.length, to = (p: [number, number], q: [number, number]) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]), k = Math.min(r, l / 2) / l; return `${p[0] + (q[0] - p[0]) * k},${p[1] + (q[1] - p[1]) * k}`; };
+  return pts.map((p, i) => open && (i === 0 || i === n - 1) ? `${i ? "L" : "M"}${p}` : `${i ? "L" : "M"}${to(p, pts[(i + n - 1) % n]!)}Q${p} ${to(p, pts[(i + 1) % n]!)}`).join("") + (open ? "" : "Z");
+}
+
+/** What is left of a step's driven trail at `t`, starting from where the robot is. Null once it is over. */
+export function aheadD(sim: SimResult, stepId: string, t: number): string | null {
+  const pts = sim.trails.get(stepId), span = sim.spans.get(stepId);
+  if (!pts?.length || !span) return null;
+  if (t <= span.start) return polyD(pts);
+  if (span.end !== null && t >= span.end) return null;
+  // The trail has a point per tick the robot was driven, so by now at most one per tick. The latest of the nearest: a path may cross itself.
+  const at = poseAt(sim, t), most = Math.min(pts.length - 1, Math.floor((t - span.start) / 20) + 1);
+  let near = most;
+  for (let i = most; i >= 0; i--) if (dist(pts[i]!, at) < dist(pts[near]!, at) - 1) near = i;
+  const rest = pts.slice(near + 1);
+  return rest.length ? polyD([at, ...rest]) : null;
 }
 
 export const TILES = 6;
@@ -67,10 +71,24 @@ export function poseAt(sim: SimResult, t: number): Pose {
   return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, deg: wrapDeg(a.deg + wrapDeg(b.deg - a.deg) * k) };
 }
 
-/** Garden balls not yet collected by `t`. */
-export function ballsAt(sim: SimResult, t: number, field: FieldParams): Vec[] {
+/** Loose balls not yet collected by `t`: the garden's, then the pollen placed by hand. */
+export function ballsAt(sim: SimResult, t: number, { field, pollen = [] }: Pick<Project, "field" | "pollen">): Vec[] {
   const gone = new Set(sim.events.filter(e => e.type === "collect" && e.t <= t).map(e => e.ballId));
-  return field.gardenBalls.filter((_, i) => !gone.has(`garden${i + 1}`)); // ids as World names them
+  const left = (source: string, at: Vec[]) => at.filter((_, i) => !gone.has(`${source}${i + 1}`)); // ids as World names them
+  return [...left("garden", field.gardenBalls), ...left("pollen", pollen)];
+}
+
+/** How many balls World puts in each flower. */
+export const FLOWER_BALLS = 4;
+
+/** The flowers with nothing left in them at `t`. A robot too full for all of it leaves the rest in. */
+export function emptyFlowers(p: Project, sim: SimResult, t: number): number[] {
+  const left = new Map<number, number>();
+  for (const e of sim.events) {
+    const s = e.type === "flower" && e.t <= t ? findStep(p, e.stepId)?.step : undefined;
+    if (s?.kind === "flower") left.set(s.params.flower, (left.get(s.params.flower) ?? FLOWER_BALLS) - (e.balls ?? 0));
+  }
+  return [...left].filter(([, n]) => n <= 0).map(([id]) => id);
 }
 
 export interface RobotState { front: "up" | "down"; back: "up" | "down"; arm: "up" | "hover" | "down" }
@@ -136,6 +154,14 @@ export function cellLift(sim: SimResult, t: number, cell: "A" | "B"): number {
   const tip = sim.events.filter(e => e.type === "tip" && e.t <= t).at(-1), k = tip ? Math.min(1, (t - tip.t) / TIP_MS) : 1;
   const eased = k * k * (3 - 2 * k);
   return frameAt(sim, t).up === cell ? eased : 1 - eased;
+}
+
+/** The count on a Cell that is up, or on the full one while it swings down after its tip. */
+export function cellCount(sim: SimResult, t: number, cell: "A" | "B"): { n: number; of: number } {
+  const f = frameAt(sim, t);
+  if (f.up === cell) return { n: f.count, of: f.need };
+  const tip = sim.events.filter(e => e.type === "tip" && e.t <= t).at(-1), { need } = tip ? sim.frames.findLast(q => q.t < tip.t)! : f;
+  return { n: need, of: need };
 }
 
 /** Looks to draw at `t`: a line while the camera looks, then its answer. The line stays where the robot looked from. */

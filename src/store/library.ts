@@ -1,9 +1,9 @@
-import type { Project } from "../model/types";
-import { freeName, validateProjectName } from "../model/project";
+import type { NamedPose, Project } from "../model/types";
+import { freeName, validatePoseName, validateProjectName } from "../model/project";
 import { settingsFrom, type Settings } from "../model/settings";
 
 export type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-export const KEYS = { autos: "kautos.v1.autos", defaults: "kautos.v1.defaults", open: "kautos.v1.open", corrupt: "kautos.v1.corrupt", dismissed: "kautos.v1.dismissed" }; // corrupt: the keys of backups to tell about; dismissed: the unreadable autos not to, and the backups, by key
+export const KEYS = { autos: "kautos.v1.autos", defaults: "kautos.v1.defaults", poses: "kautos.v1.poses", open: "kautos.v1.open", corrupt: "kautos.v1.corrupt", dismissed: "kautos.v1.dismissed" }; // corrupt: the keys of backups to tell about; dismissed: the unreadable autos not to, and the backups, by key
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isPose = (v: unknown) => isObj(v) && ["x", "y", "deg"].every(k => Number.isFinite(v[k]));
@@ -15,7 +15,8 @@ export function isProject(v: unknown): v is Project {
     && isPose(v.start) && isPose(v.park)
     && Number.isFinite(v.forceParkMsLeft) && Number.isFinite(v.startDelayMs) && Number.isFinite(v.updatedAt)
     && isObj(v.field) && isObj(v.robot)
-    && Array.isArray(v.poses) && Array.isArray(v.steps);
+    && Array.isArray(v.poses) && Array.isArray(v.steps)
+    && (v.pollen === undefined || Array.isArray(v.pollen) && v.pollen.every(b => isObj(b) && Number.isFinite(b.x) && Number.isFinite(b.y)));
 }
 
 type Autos = Record<string, unknown>;
@@ -193,6 +194,22 @@ export function renameAuto(st: Store, id: string, name: string): string | null {
   });
   return r.ok ? null : r.reason;
 }
+
+/** The positions saved in this browser, for every auto. */
+export function loadPoses(st: Store): NamedPose[] {
+  try {
+    const v: unknown = JSON.parse(st.getItem(KEYS.poses) ?? "[]");
+    return (Array.isArray(v) ? v : []).filter((q): q is NamedPose => isPose(q) && typeof q.name === "string" && !validatePoseName(q.name)).map(({ name, x, y, deg }) => ({ name, x, y, deg }));
+  } catch { return []; }
+}
+
+/** null on success, otherwise the reason. */
+function writePoses(st: Store, poses: NamedPose[]): string | null {
+  try { st.setItem(KEYS.poses, JSON.stringify(poses)); return null; }
+  catch (e) { return `Could not save: ${why(e)}`; }
+}
+export const forgetPose = (st: Store, name: string): string | null => writePoses(st, loadPoses(st).filter(q => q.name !== name));
+export const storePose = (st: Store, pose: NamedPose): string | null => writePoses(st, [...loadPoses(st).filter(q => q.name !== pose.name), pose]);
 
 /** The settings new autos start with in this browser. */
 export function loadDefaults(st: Store): Settings {

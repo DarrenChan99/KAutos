@@ -20,7 +20,6 @@ describe("timelineBlocks", () => {
     expect(blocks.map(b => [b.label, b.stepIds])).toEqual([["Trip 1 · Preload", [shoot1]], ["Trip 2 · Garden", [drive1, intake1, shoot2]]]);
     expect(blocks[1]!.a).toBe(sim.spans.get(drive1)!.start);
     expect(blocks[1]!.b).toBe(sim.spans.get(shoot2)!.end);
-    expect(blocks[1]!.ticks).toContain(sim.spans.get(shoot2)!.start);
     expect(blocks[1]!.hit).toBeNull();
   });
   it("never reorders", () => {
@@ -63,11 +62,11 @@ it("Previous and Next stop only where one of the auto's own steps starts", () =>
 it("tripLabel", () => {
   const flower = make("flower", s => { s.params.flower = 2; });
   const shootAt = (target: string) => make("shoot", s => { s.params.target = target; });
-  expect(tripLabel([flower])).toBe("Flower 2");
-  expect(tripLabel([make("shoot")])).toBe("Preload");
-  expect(tripLabel([make("drive"), make("intake"), make("shoot")])).toBe("Garden");
-  expect(tripLabel([make("drive"), shootAt("B")])).toBe("Cell B");
-  expect(tripLabel([make("drive"), shootAt("auto")])).toBe("Shoot");
+  expect(tripLabel([flower], P)).toBe("Flower 2");
+  expect(tripLabel([make("shoot")], P)).toBe("Preload");
+  expect(tripLabel([make("drive"), make("intake"), make("shoot")], P)).toBe("Garden");
+  expect(tripLabel([make("drive"), shootAt("B")], P)).toBe("Cell B");
+  expect(tripLabel([make("drive"), shootAt("auto")], P)).toBe("Shoot");
 });
 
 it("playing runs on until the last ball has settled, but not after a run that ends quietly", () => {

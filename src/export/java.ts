@@ -3,10 +3,10 @@ import { findCycles, resolveDeps } from "../model/deps";
 import { findStep, LOOK_TIMEOUT_MS, posesOf } from "../model/project";
 import { DEFAULT_ROBOT } from "../field/robot";
 import { outcomes, PLAN, sameCause, type Outcome } from "../sim/outcomes";
-import { DEFAULT_INTAKE_POSE } from "../sim/build";
+import { DEFAULT_INTAKE_POSE, viaPose } from "../sim/build";
 import { lowerFirst, whenText } from "../sim/words";
 import { cap, num, posExpr, samePose } from "./fmt";
-import { classHead, classTail, imports, initMethods, runOpModeHead, runOpModeTail, TEMPLATE_IDENTIFIERS } from "./template";
+import { classHead, classTail, FLOWER_PICKUP, imports, initMethods, runOpModeHead, runOpModeTail, TEMPLATE_IDENTIFIERS } from "./template";
 import { aimsOf, cellOf } from "./aim";
 import { limitOf, startOf } from "./values";
 
@@ -14,7 +14,7 @@ export { num, posExpr } from "./fmt";
 
 const IND = "        ";
 
-interface Ctx { p: Project; list: Outcome[]; poses: NamedPose[]; builders: string[]; pickBySide: boolean; declared: Set<string> }
+interface Ctx { p: Project; list: Outcome[]; poses: NamedPose[]; builders: string[]; pickBySide: boolean; followPath: boolean; declared: Set<string> }
 
 /** Record a Java identifier; two declarations of one name (or a builder method twice) would not compile. */
 function declare(ctx: Ctx, id: string): void {
@@ -29,7 +29,7 @@ export function errorHeader(n: number): string {
 /** `poses`: the ones the text can name. */
 function context(p: Project, list: Outcome[], poses: NamedPose[]): Ctx {
   if (p.unplaced) throw new Error("KAutos export: The robot isn't on the field yet. Choose where it starts first");
-  return { p, list, poses, builders: [], pickBySide: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
+  return { p, list, poses, builders: [], pickBySide: false, followPath: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
 }
 
 /** Every step list in the project: the top level, section children and branch lists. */
@@ -66,6 +66,17 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
       const q = s.params, { start, note } = planStart(ctx, s, lastEnd), limit = limitOf(ctx.list, s.id);
       const timeout = q.timeoutMs !== undefined ? `${num(q.timeoutMs)});`
         : limit ? `${limit.ms});${source(ctx, "longest", limit.from)}` : `15000); // ${startOf(ctx.list, s.id) ? "always cut short by force park" : "not reached"} in the sim`;
+      if (q.follower === "followPath") {
+        ctx.followPath = true;
+        return { end: q.waypoints.at(-1)!, lines: [
+          `FollowPathAction ${v} = new FollowPathAction(pathDrive);`,
+          named,
+          ...q.waypoints.map(w => ctx.poses.some(n => n.name === w.pose && samePose(n, w))
+            ? `${v}.addPoint(${w.pose}.getX(), ${w.pose}.getY(), Math.toDegrees(${w.pose}.getTheta()));`
+            : `${v}.addPoint(${num(w.x)}, ${num(w.y)}, ${num(w.deg)});`),
+          `${v}.setTimeoutMs(${timeout}`,
+        ] };
+      }
       const lines = [
         `IPurePursuitAction ${v} = new ${q.follower === "legacy" ? "PurePursuitAction" : "AdaptivePurePursuitAction"}(driveTrain);`,
         named,
@@ -99,6 +110,11 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
     case "flower": {
       const q = s.params, { start, note } = planStart(ctx, s, lastEnd);
       const pose = posExpr(q.intakePose ?? DEFAULT_INTAKE_POSE[q.flower], ctx.poses);
+      if (q.follower) {
+        ctx.followPath = true;
+        if (!ctx.builders.includes(FLOWER_PICKUP)) { declare(ctx, "newFlowerPickup"); ctx.builders.push(FLOWER_PICKUP); }
+        return { lines: [`KActionSet ${v} = newFlowerPickup(${posExpr(viaPose(s), ctx.poses)}, ${pose}, ${num(q.intakeTimeMs)}, ${q.flowerSideOnly});`, named] };
+      }
       return { lines: [
         `FullFlowerAction ${v} = new FullFlowerAction(stopper, intake, ${num(q.intakeTimeMs)}, IntakeConfig.intakePower, flowerMech, driveTrain, ${pose}, ${q.flowerSideOnly});`,
         named,
@@ -213,9 +229,9 @@ export function exportOpMode(p: Project, list: Outcome[] = outcomes(p)): string 
   ].join("\n");
   const errors = allLists(p.steps).reduce((n, l) => n + findCycles(l).size, 0);
   return (errors ? errorHeader(errors) + "\n" : "")
-    + imports(ctx.pickBySide)
-    + classHead(p.name, num(p.forceParkMsLeft), poseFields)
-    + initMethods(p.alliance)
+    + imports(ctx.pickBySide, ctx.followPath)
+    + classHead(p.name, num(p.forceParkMsLeft), poseFields, ctx.followPath)
+    + initMethods(p.alliance, ctx.followPath)
     + runOpModeHead(num(p.startDelayMs))
     + "\n" + body + "\n"
     + runOpModeTail(p.name, String(Math.round(p.startDelayMs)))

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Project } from "../model/types";
 import type { SimResult } from "../sim/simulate";
 import { loadDefaults, saveDefaults } from "../store/library";
@@ -7,40 +7,31 @@ import { fmtNum, fmtS } from "./format";
 import { Icon } from "./Icon";
 import { NumField } from "./NumField";
 import { DEFAULT_SETTINGS, isChanged, rangeOf, read, reset, robotNotes, SETTINGS, settingsFrom, TOP_SPEED, write, type Setting } from "../model/settings";
-import { Button, Disclosure } from "./ui";
+import { Button, Disclosure, useEsc } from "./ui";
 import { store, useSession } from "./useSession";
 
 type Apply = ReturnType<typeof useSession>["apply"];
 
-/** Stands where the inspector does, so the field and the timeline stay in sight and their keys still work. */
+/** Stands where the steps do, so the field and the timeline stay in sight and their keys still work. */
 export function Settings() {
   const { project, sim, apply, setSettings } = useSession();
   const [was] = useState(sim);
-  const [opener] = useState(() => document.activeElement);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector("[data-overlay]")) return;
-      setSettings(false);
-      if (opener instanceof HTMLElement) opener.focus();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [opener, setSettings]);
+  useEsc(() => setSettings(false));
 
   const rows = useMemo(() => SETTINGS.map(({ title, rows }) => <Section key={title} title={title} rows={rows} project={project} apply={apply} />), [project]); // `apply` works on current state
   return (
-    <aside className="right settings" aria-label="Settings">
-      <div className="insp-h">
-        <h2 className="title">Settings</h2>
-        <div className="meta" role="status">{ending(project, sim, was)}</div>
-        <Button className="ghost icon" aria-label="Close settings" title="Close" onClick={() => setSettings(false)}><Icon name="x" /></Button>
-      </div>
+    <section className="card front panel settings" aria-label="Settings">
+      <header>
+        <h2>Settings</h2>
+        <span className="sec" role="status">{ending(project, sim, was)}</span>
+        <Button className="ghost icon" aria-label="Close settings" title="Close (Esc)" onClick={() => setSettings(false)}><Icon name="x" size={18} /></Button>
+      </header>
       <div className="scroll">
         <p className="about">Saved with this auto. Only force park, start delay and feed time are written into the Java. The rest tunes the simulation, which also sets the time limits of drives.</p>
         {rows}
       </div>
       <Keep project={project} />
-    </aside>
+    </section>
   );
 }
 
@@ -108,9 +99,9 @@ function Keep({ project }: { project: Project }) {
     if (why === null) setSaved(mine);
   };
   return (
-    <div className="addbar">
-      <Button className="wide" disabled={same} onClick={keep}>{same ? "New autos start with these" : "Use for new autos"}</Button>
+    <footer>
+      <Button disabled={same} onClick={keep}>{same ? "New autos start with these" : "Use for new autos"}</Button>
       {error && <span className="why" role="alert">{error}</span>}
-    </div>
+    </footer>
   );
 }

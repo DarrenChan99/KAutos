@@ -2,7 +2,7 @@ import { findStep, insertStep, isBranch, moveStep, newProject, newStep, removeSt
 import type { Branching, Project, Step, StepKind } from "../src/model/types";
 import type { SimOptions } from "../src/sim/build";
 import { simulate } from "../src/sim/simulate";
-import { against, chooseSide, focusBranch, ghosted, ghostPaths, pickReason, sideLabels, startPose, swapKind, swapProblem, unrunPaths, visibleSel } from "../src/ui/branch";
+import { against, chooseSide, focusBranch, ghostPaths, pickReason, sideLabels, startPose, swapKind, swapProblem, unrunPaths, visibleSel } from "../src/ui/branch";
 import { frameAt } from "../src/ui/fieldGeom";
 import { branchAfterTip, nested } from "./fixtures/projects";
 
@@ -42,7 +42,7 @@ describe("ghostPaths", () => {
     [p] = add(p, "flower", s => { s.params.intakePose = { x: 1000, y: 500, deg: 90 }; }, pick, "a");
     [p] = add(p, "drive", () => {}, pick, "a");
     [p] = add(p, "flower", s => { s.params.flower = 2; }, pick, "a");
-    expect(ghostPaths(p, simulate(p), pick, "a").map(l => xy(l[1]!))).toEqual([[1000, 500], [463.5, 2400.3]]);
+    expect(ghostPaths(p, simulate(p), pick, "a").map(l => xy(l[1]!))).toEqual([[1000, 500], [472.62, 2372.19]]);
   });
   it("follow the shown side of a branch inside", () => {
     let { p, pick } = tipped(), inner: string;
@@ -171,16 +171,6 @@ it("chooseSide sets a side, and null leaves it to the sim again", () => {
   const { p, pick } = tipped(), up = chooseSide(p, pick, "a");
   expect(simulate(up).chosen.get(pick)).toBe("a");
   expect(branch(chooseSide(up, pick, null), pick)).toEqual(branch(p, pick));
-});
-
-it("ghosted is the branch around the selection, or every branch on show", () => {
-  let { p, pick } = tipped(), up: string, down: string;
-  [p, up] = add(p, "pickBySide", () => {}, pick, "a");
-  [p, down] = add(p, "pickBySide", () => {}, pick, "b"); // the side the run takes
-  const at = (id?: string) => ghosted(p, simulate(p), id ? { kind: "step", id } : { kind: "none" }).map(b => b.id);
-  expect(at()).toEqual([pick, down]);
-  expect(at(branch(p, pick).branches.b[0]!.id)).toEqual([pick]);
-  expect(at(up)).toEqual([up]);
 });
 
 describe("the selection", () => {

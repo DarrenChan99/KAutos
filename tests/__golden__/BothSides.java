@@ -227,7 +227,7 @@ public class BothSides extends KOpMode {
         shoot5.setDependentActions(drive5);
         pickByHive1Up.addAction(shoot5);
 
-        FullFlowerAction flower2 = new FullFlowerAction(stopper, intake, 1000, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(463.5, 2400.3, Math.toRadians(0)), true);
+        FullFlowerAction flower2 = new FullFlowerAction(stopper, intake, 1000, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(472.62, 2372.19, Math.toRadians(0)), true);
         flower2.setName("flower2");
         flower2.getGoToFlower().setPlanStartPosition(new Position(828.7, 2713.13, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
         flower2.setDependentActions(shoot5);
@@ -235,7 +235,7 @@ public class BothSides extends KOpMode {
 
         IPurePursuitAction drive6 = new AdaptivePurePursuitAction(driveTrain);
         drive6.setName("drive6");
-        drive6.setPlanStartPosition(new Position(379, 2424.35, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
+        drive6.setPlanStartPosition(new Position(379, 2397.48, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
         drive6.addPosition(700, 1900, 0);
         drive6.addPosition(600, 1300, 0);
         drive6.setMaxTimeOutMS(3900); // longest when shoot2 misses 1 ball
@@ -282,7 +282,7 @@ public class BothSides extends KOpMode {
         drive3.setDependentActions(shoot3);
         pickByHive1Down.addAction(drive3);
 
-        FullFlowerAction flower1 = new FullFlowerAction(stopper, intake, 1000, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(1200.15, 430, Math.toRadians(90)), true);
+        FullFlowerAction flower1 = new FullFlowerAction(stopper, intake, 1000, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(1209.27, 560.39, Math.toRadians(90)), true);
         flower1.setName("flower1");
         flower1.getGoToFlower().setPlanStartPosition(new Position(1193.86, 724.56, Math.toRadians(90)));
         flower1.setDependentActions(drive3);
@@ -290,7 +290,7 @@ public class BothSides extends KOpMode {
 
         IPurePursuitAction drive4 = new AdaptivePurePursuitAction(driveTrain);
         drive4.setName("drive4");
-        drive4.setPlanStartPosition(new Position(1199.55, 345.5, Math.toRadians(90)));
+        drive4.setPlanStartPosition(new Position(1206.09, 345.5, Math.toRadians(90)));
         drive4.addPosition(900, 1700, 0);
         drive4.setMaxTimeOutMS(4100);
         drive4.setFinalSearchRadiusMM(50);

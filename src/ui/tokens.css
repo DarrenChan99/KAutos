@@ -1,205 +1,75 @@
-/* KAutos tokens: design v4's scale, names and motion with the v5 Carbon palette, light and dark on one semantic token set.
-   Theme: <html data-theme="light|dark">. Any element can also carry data-theme to scope a theme (used by the robot sheet).
-   No attribute → light. The app sets data-theme from the user's setting or matchMedia('(prefers-color-scheme: dark)'). */
-
-/* ---------- Theme-independent ---------- */
+/* KAutos tokens: clear glass over dim purple mountains. Dark only. */
 :root {
-  --brand: #8466ff;   /* the logo mark, the same in both themes */
-
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  color-scheme: dark;
+  --font: "Avenir Next", "Nunito Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --t-sm: 13px; --t-md: 15px; --t-lg: 20px;
 
-  /* Type scale: size / line height. 13 is the floor. Weights 400 and 500 (600 only for the wordmark). */
-  --t-sm: 13px; --lh-sm: 20px;   /* meta, labels, keycaps, mono readouts */
-  --t-md: 14px; --lh-md: 20px;   /* body, rows */
-  --t-lg: 16px; --lh-lg: 24px;   /* inspector title, clock */
-  --t-xl: 20px; --lh-xl: 28px;   /* figures (Cell state) */
+  --brand: #a48cff;
+  --bg: #17112b;
+  --text: #f4f1fa;
+  --text-2: rgba(238, 233, 248, .74);
+  --text-3: rgba(238, 233, 248, .6);
 
-  /* Spacing: 8 px grid, 4 px nudges inside controls */
-  --s-1: 4px; --s-2: 8px; --s-3: 12px; --s-4: 16px; --s-5: 24px; --s-6: 32px; --s-7: 48px;
-  --row: 32px; --row-trip: 36px; --ctl: 32px; --ctl-lg: 36px;
+  /* Glass has no colour of its own */
+  --glass: rgba(255, 255, 255, .07);
+  --glass-front: rgba(255, 255, 255, .09);
+  --edge: inset 0 0 0 1px rgba(255, 255, 255, .1);
+  --edge-front: inset 0 0 0 1px rgba(255, 255, 255, .15);
+  --well: rgba(0, 0, 0, .2);          /* what is set into the glass: fields, switches, the lane */
+  --lift: rgba(255, 255, 255, .2);    /* what stands on it: the thumb of a switch, the main button */
+  --hover: rgba(255, 255, 255, .09);
+  --menu: rgba(58, 53, 72, .9);
+  --line: rgba(255, 255, 255, .1);
+  --shadow: 0 24px 50px -24px rgba(6, 2, 18, .6);
+  --shadow-pop: 0 40px 80px -20px rgba(6, 2, 18, .8);
+  --scrim: rgba(12, 7, 26, .55);
+  --focus: rgba(255, 255, 255, .85);
 
-  /* Radius, nested: keycap ⊂ control ⊂ card ⊂ panel */
-  --r-key: 4px; --r-ctl: 8px; --r-card: 12px; --r-panel: 16px;
-
-  /* Motion: one curve, three durations. Keyboard-driven actions do not animate. */
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --dur-fast: 120ms;   /* hover, press, toggles */
-  --dur-menu: 180ms;   /* Add step menu, popovers (fade + 4 px rise from the trigger) */
-  --dur-move: 320ms;   /* panel and timeline layout changes, playhead seek */
-}
-
-/* ---------- Light (default): Carbon ---------- */
-:root, [data-theme="light"] {
-  color-scheme: light;
-  /* Chrome: one neutral ramp */
-  --bg: #ffffff;          /* sidebars, top bar, timeline */
-  --canvas: #f0f0f0;      /* editor canvas behind the field */
-  --surface: #ffffff;     /* cards, inputs, popovers, selected row */
-  --raised: #f3f3f3;      /* hover, open trip group */
-  --raised-2: #e6e6e6;    /* pressed, active tool */
-  --selected: #ffffff;    /* selected row: one step above its group */
-  --line: rgba(28, 28, 28, 0.09);
-  --line-strong: rgba(28, 28, 28, 0.16);
-  --text: #1c1c1c;        /* primary */
-  --text-2: #525252;      /* secondary */
-  --text-3: #656565;
-  --ink: #161616;         /* the one chrome accent: primary button, playhead, focus */
-  --ink-hover: #262626;
-  --on-ink: #ffffff;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
-  --scrim: rgba(20, 21, 24, 0.28);   /* behind the export sheet */
-  --shadow-field: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.06));
-  --highlight: 0 0 #0000; /* top highlight on raised controls (dark only). Shadow tokens use 0 0 #0000, never none, so they compose in lists */
+  --r-ctl: 13px; --r-row: 18px; --r-menu: 26px; --r-card: 30px;
 
   /* Field */
-  --field: #fafafa;
-  --field-seam: #e6e6e6;
-  --field-wall: #b1b1b1;
-  --hive-leg: #bababa;
-  --cell-up: #ffffff;
-  --cell-down: #ededed;
-  --mark-fill: #ffffff;   /* waypoint nodes, shot rings, flower fill */
-  --tape-red: #ad5e5c;
-  --tape-blue: #5b79c6;
-  --flower: #b5983b;   /* wall flower pip and outline */
-  --flower-fill: #ebdaaa;
-  --ball: #ffd60a;        /* clearer yellow than the flower gold */
-  --ball-edge: #a87c00;
-  --zone-tint: 0.12;      /* opacity of the loading zone fill */
+  --field: rgba(16, 11, 32, .5);
+  --field-solid: #1c1535;
+  --field-wall: rgba(255, 255, 255, .62);
+  --field-seam: rgba(255, 255, 255, .07);
+  --field-mid: rgba(255, 255, 255, .13);
+  --quiet: rgba(255, 255, 255, .22);   /* paths of the trips that aren't in front */
+  --ghost: rgba(255, 255, 255, .45);
+  --tape-red: #e4817c;
+  --tape-blue: #8ea6e0;
+  --flower: #dcb96a;
+  --ball: #e9c96f;
 
-  /* Trips: the only hues on screen */
-  --trip-1: #005f87; /* cyan */
-  --trip-2: #6d6200; /* khaki */
-  --trip-3: #065534; /* emerald */
-  --trip-4: #962b61; /* magenta */
-  --park:   #777777; /* not a trip */
-  --on-trip: #ffffff;     /* text on a trip colour */
-  --trip-quiet: 0.9;     /* opacity of unselected trips */
-  --trip-band: 0.09;      /* opacity of the swept band */
-  --trip-tint: 14%;       /* timeline block fill: trip mixed into --surface */
-  --trip-tint-sel: 24%;
+  /* Trips: only the one in front shows its colour, as --c */
+  --trip-1: #a9cbee;
+  --trip-2: #e2d9ae;
+  --trip-3: #abd8bf;
+  --trip-4: #e6b3c9;
+  --park: #cfc9dc; /* after the last shot */
+  --c: var(--trip-1);
 
-  /* Problem: the only semantic colour */
-  --problem: #c26e00;
-  --problem-ink: #7a420a;
-  --problem-text-2: #695037;
-  --problem-bg: #fef1e2;
-  --problem-line: rgba(194, 110, 0, 0.34);
+  --problem: #f0b27a;
+  --problem-ink: #f6c795;
+  --error: #f08a80;
 
-  /* Robot */
-  --robot-chassis: #2b2e33;   /* dark anodised aluminium */
-  --robot-plate: #363a40;     /* top plate, one step up */
-  --robot-plate-accent: #a48adf; /* number plates; their digits use --robot-housing */
-  --robot-rim: rgba(255, 255, 255, 0.10);
-  --robot-housing: #1f2226;   /* intake housings, turret base */
-  --robot-metal: #d4d8dd;     /* bare aluminium: turret cap and barrel, rollers, flower arm, heading notch */
-  --robot-metal-2: #9aa0a8;   /* shaded aluminium: raised intake outline, arm link */
-  --robot-ball: #f2efe8;
-  --robot-shadow: rgba(16, 17, 20, 0.22);
+  --robot-chassis: #645a7e;
+  --robot-housing: #4d4466;
+  --robot-turret: #786e93;
+  --robot-accent: #cdbfff;
+  --robot-rim: rgba(255, 255, 255, .55);
+  --robot-metal: #f7f4ff;
+  --robot-metal-2: rgba(255, 255, 255, .55);
+
+  /* Motion: springs, so things settle instead of stopping. Only the interface moves by them; the robot is where the sim puts it. */
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --fast: 160ms;
+  --spring: linear(0, 0.059, 0.19, 0.343, 0.492, 0.622, 0.729, 0.813, 0.875, 0.921, 0.953, 0.974, 0.988, 0.996, 1.001, 1.003, 1.004, 1.004, 1.003, 1.003, 1.002, 1.002, 1);
+  --bounce: linear(0, 0.088, 0.279, 0.493, 0.684, 0.833, 0.937, 1.001, 1.034, 1.045, 1.044, 1.037, 1.027, 1.017, 1.01, 1.004, 1.001, 0.999, 0.998, 0.998, 0.998, 0.999, 1);
+  --move: 620ms var(--spring);
+  --slide: 480ms var(--spring);
+  --press: 520ms var(--bounce);
+
+  --alliance-own: var(--tape-red); --alliance-other: var(--tape-blue);
 }
-
-/* ---------- Dark ---------- */
-[data-theme="dark"] {
-  color-scheme: dark;
-  /* Depth = surface steps + hairlines; no drop shadows on chrome. */
-  --bg: #121212;
-  --canvas: #0b0b0b;
-  --surface: #171717;
-  --raised: #1e1e1e;
-  --raised-2: #2a2a2a;
-  --selected: #323232;
-  --line: rgba(237, 237, 237, 0.08);
-  --line-strong: rgba(237, 237, 237, 0.14);
-  --text: #ededed;
-  --text-2: #afafaf;
-  --text-3: #a3a3a3;
-  --ink: #f5f5f5;
-  --ink-hover: #ffffff;
-  --on-ink: #141414;
-  --shadow-sm: 0 0 #0000;
-  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);   /* floating menus only */
-  --shadow-sheet: 0 24px 64px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.08);
-  --scrim: rgba(0, 0, 0, 0.5);
-  --shadow-field: none;
-  --highlight: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-
-  --field: #1c1c1c;
-  --field-seam: #2a2a2a;
-  --field-wall: #484848;
-  --hive-leg: #525252;
-  --cell-up: #252525;
-  --cell-down: #0e0e0e;
-  --mark-fill: #1c1c1c;
-  --tape-red: #b3463e;
-  --tape-blue: #546ca5;
-  --flower: #cfad4e;   /* wall flower pip and outline */
-  --flower-fill: #615434;
-  --ball: #ffdb2e;
-  --ball-edge: #a67f0a;
-  --zone-tint: 0.12;      /* opacity of the loading zone fill */
-
-  --trip-1: #80c8f2; /* cyan */
-  --trip-2: #d6d4ab; /* khaki */
-  --trip-3: #71c096; /* emerald */
-  --trip-4: #c67593; /* magenta */
-  --park:   #8c8c8c; /* not a trip */
-  --on-trip: #141517;
-  --trip-quiet: 0.9;
-  --trip-band: 0.10;
-  --trip-tint: 13%;
-  --trip-tint-sel: 20%;
-
-  --problem: #ec823e;
-  --problem-ink: #f7be83;
-  --problem-text-2: #cbae93;
-  --problem-bg: #2f261a;
-  --problem-line: rgba(236, 130, 62, 0.34);
-
-  --robot-chassis: #3a3d44;
-  --robot-plate: #454951;
-  --robot-plate-accent: #a493e9; /* number plates; their digits use --robot-housing */
-  --robot-rim: rgba(255, 255, 255, 0.16);
-  --robot-housing: #26282d;
-  --robot-metal: #d7dbe0;
-  --robot-metal-2: #a3a9b1;
-  --robot-ball: #f2efe8;
-  --robot-shadow: rgba(0, 0, 0, 0.50);
-}
-
-/* Alliance is data, not theme */
-/* Declared after both themes so it recomputes inside every theme scope */
-:root, [data-theme] { --alliance-own: var(--tape-red); --alliance-other: var(--tape-blue); }
 [data-alliance="blue"] { --alliance-own: var(--tape-blue); --alliance-other: var(--tape-red); }
-
-/* ---------- Base ---------- */
-* { box-sizing: border-box; margin: 0; padding: 0; }
-[data-theme] { color: var(--text); }
-html, body { background: var(--bg); color: var(--text); font: 400 var(--t-md)/var(--lh-md) var(--font); -webkit-font-smoothing: antialiased; }
-.num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: var(--t-sm); }
-.muted { color: var(--text-3); }
-.sec { color: var(--text-2); }
-
-svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-
-.btn { height: var(--ctl); padding: 0 12px; display: inline-flex; align-items: center; gap: 8px; border-radius: var(--r-ctl);
-  font: 500 var(--t-sm)/1 var(--font); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text);
-  box-shadow: var(--shadow-sm), var(--highlight); cursor: default;
-  transition: background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease); }
-.btn:hover { background: var(--raised); }
-.btn:active { transform: scale(0.98); }
-.btn.primary { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
-.btn.primary:hover { background: var(--ink-hover); }
-.btn.lg { height: var(--ctl-lg); padding: 0 16px; font-size: var(--t-md); }
-.btn.ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-2); }
-.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-
-.key { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 4px;
-  border-radius: var(--r-key); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text-3);
-  font: 400 var(--t-sm)/1 var(--mono); }
-
-.swatch { width: 12px; height: 12px; border-radius: 4px; flex: none; }
-
-@media (prefers-reduced-motion: reduce) { * { transition-duration: 0ms !important; } }

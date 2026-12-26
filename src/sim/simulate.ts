@@ -3,7 +3,7 @@ import { toDeg, wrapDeg, type Vec } from "../field/geom";
 import { build, type HivePick, type SimOptions } from "./build";
 import { World, type Launch, type Mech, type SimEvent } from "./world";
 
-export interface Frame { t: number; x: number; y: number; deg: number; held: number; up: "A" | "B"; count: number; tips: number; front: Mech["front"]; back: Mech["back"]; arm: Mech["arm"] }
+export interface Frame { t: number; x: number; y: number; deg: number; held: number; up: "A" | "B"; count: number; need: number; tips: number; front: Mech["front"]; back: Mech["back"]; arm: Mech["arm"] }
 /** `start` is −1 for a disabled step that never started (then `disabled: true`, `end: null`). `timedOut`: when a drive or a flower gave up its path. */
 export interface Span { stepId: string; start: number; end: number | null; timedOut?: number; cut?: boolean; disabled?: boolean }
 export interface SimResult {
@@ -44,7 +44,7 @@ export function simulate(p: Project, opts: SimOptions = {}): SimResult {
     }
     world.collect(t, b.intakeId());
     const { x, y, theta } = world.pose, h = world.hive;
-    frames.push({ t, x, y, deg: wrapDeg(toDeg(theta)), held: world.held, up: h.up, count: h.count, tips: h.tips, front: { ...world.mech.front }, back: { ...world.mech.back }, arm: world.mech.arm });
+    frames.push({ t, x, y, deg: wrapDeg(toDeg(theta)), held: world.held, up: h.up, count: h.count, need: h.need, tips: h.tips, front: { ...world.mech.front }, back: { ...world.mech.back }, arm: world.mech.arm });
   }
 
   const spans = new Map<string, Span>();

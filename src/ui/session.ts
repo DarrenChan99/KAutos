@@ -1,13 +1,11 @@
-import { findStep, freeName, newProject, repair } from "../model/project";
+import { findStep, freeName, newProject, repair, withPoses } from "../model/project";
 import type { Pose, Project } from "../model/types";
 import { simulate } from "../sim/simulate";
 import { isNewer } from "../share/autoFile";
-import { isGone, listAutos, loadAuto, loadDefaults, storedText, unreadable, type Store, type Unreadable } from "../store/library";
+import { isGone, listAutos, loadAuto, loadDefaults, loadPoses, storedText, unreadable, type Store, type Unreadable } from "../store/library";
 
 export type Sel = { kind: "none" } | { kind: "start" } | { kind: "step"; id: string } | { kind: "waypoint"; id: string; index: number };
-export type Tool = "select" | "draw" | "pan";
-export type ThemePref = "system" | "light" | "dark";
-export const THEME_KEY = "kautos.v1.theme";
+export type Tool = "select" | "draw" | "pan" | "pollen";
 export const GRID_KEY = "kautos.v1.grid";
 
 /** Chooses where the robot starts. */
@@ -15,7 +13,7 @@ export function putDown({ unplaced: _, ...p }: Project, start: Pose): Project { 
 
 /** A new auto under the first free name of NewAuto, NewAuto2, …, with this browser's default settings. */
 export function freshProject(st: Store, alliance: "RED" | "BLUE" = "RED"): Project {
-  return { ...newProject(freeName(new Set(listAutos(st).map(a => a.name)), "NewAuto")), ...loadDefaults(st), alliance, unplaced: true };
+  return withPoses({ ...newProject(freeName(new Set(listAutos(st).map(a => a.name)), "NewAuto")), ...loadDefaults(st), alliance, unplaced: true }, loadPoses(st));
 }
 
 /** What couldn't be opened, and a copy of it: a file's name and its text. `id`: the stored auto, when it is only that one. */
@@ -41,7 +39,7 @@ export function openAuto(st: Store, id: string | null): { project: Project; base
   };
   if (!stored) return failed();
   try {
-    const project = repair(stored);
+    const project = withPoses(repair(stored), loadPoses(st));
     simulate(project);
     return { project, base: JSON.stringify(stored), opened: true, missing: false, error: openError(unreadable(st)) };
   } catch { return failed(); }
@@ -59,22 +57,27 @@ export function validSel(p: Project, sel: Sel): Sel {
   return sel;
 }
 
-export type KeyCmd = "play" | "back100" | "fwd100" | "undo" | "redo" | "export" | "addStep" | "deleteStep" | "deleteNode" | "drawUndoPoint" | "drawFinish" | "drawCancel" | "deselect" | "turnStart";
+export type KeyCmd = "play" | "back100" | "fwd100" | "undo" | "redo" | "export" | "addStep" | "duplicate" | "moveUp" | "moveDown" | "deleteStep" | "deleteNode" | "drawUndoPoint" | "drawFinish" | "drawCancel" | "deselect" | "turnStart";
 
 const PLAIN: Record<string, KeyCmd> = { " ": "play", ArrowLeft: "back100", ArrowRight: "fwd100", a: "addStep" };
+const MOVE: Record<string, KeyCmd> = { ArrowUp: "moveUp", ArrowDown: "moveDown" };
 const DRAW: Record<string, KeyCmd> = { Backspace: "drawUndoPoint", Delete: "drawUndoPoint", Enter: "drawFinish", Escape: "drawCancel" };
 
 /** The one map from global keys to commands. `typing` = focus is in a text field, `overlay` = an open menu or sheet owns the keys, `placing` = a new auto's robot isn't on the field yet. */
-export function keyAction(e: { key: string; meta: boolean; shift: boolean; typing: boolean }, ctx: { tool: Tool; sel: Sel; overlay: boolean; placing: boolean }): KeyCmd | null {
+export function keyAction(e: { key: string; meta: boolean; shift: boolean; alt?: boolean; typing: boolean }, ctx: { tool: Tool; sel: Sel; overlay: boolean; placing: boolean }): KeyCmd | null {
   if (e.typing || ctx.overlay) return null;
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  const onStep = ctx.sel.kind === "step" && ctx.tool !== "draw";
   if (e.meta) {
-    if (key === "z") return e.shift ? "redo" : "undo";
+    if (key === "z" && !e.alt) return e.shift ? "redo" : "undo";
+    if (key === "d" && !e.shift && !e.alt) return onStep ? "duplicate" : null;
     return key === "e" && !e.shift ? "export" : null;
   }
+  if (e.alt) return (!ctx.placing && onStep && MOVE[key]) || null;
   if (ctx.placing) return key === "r" ? "turnStart" : null;
   if (ctx.tool === "draw" && DRAW[key]) return DRAW[key];
-  if (key === "Delete" || key === "Backspace") return ctx.sel.kind === "waypoint" ? "deleteNode" : ctx.sel.kind === "step" ? "deleteStep" : null;
+  if (ctx.tool === "pollen" && key === "Escape") return "drawFinish";
+  if (key === "Delete" || key === "Backspace") return ctx.tool === "pollen" ? null : ctx.sel.kind === "waypoint" ? "deleteNode" : ctx.sel.kind === "step" ? "deleteStep" : null;
   if (key === "Escape") return ctx.sel.kind === "none" ? null : "deselect";
   return PLAIN[key] ?? null;
 }

@@ -124,7 +124,7 @@ public class FlowerTrip extends KOpMode {
         arm1.setDependentActions(pivot1);
         auto.addAction(arm1);
 
-        FullFlowerAction flower1 = new FullFlowerAction(stopper, intake, 1000, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(463.5, 2400.3, Math.toRadians(0)), true);
+        FullFlowerAction flower1 = new FullFlowerAction(stopper, intake, 1000, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(472.62, 2372.19, Math.toRadians(0)), true);
         flower1.setName("flower1");
         flower1.getGoToFlower().setPlanStartPosition(ROBOT_START_POS);
         flower1.setDependentActions(arm1);
@@ -137,9 +137,9 @@ public class FlowerTrip extends KOpMode {
 
         IPurePursuitAction drive1 = new AdaptivePurePursuitAction(driveTrain);
         drive1.setName("drive1");
-        drive1.setPlanStartPosition(new Position(379, 2432.21, Math.toRadians(0)));
+        drive1.setPlanStartPosition(new Position(379, 2405.5, Math.toRadians(0)));
         drive1.addPosition(ROBOT_START_POS);
-        drive1.setMaxTimeOutMS(3700);
+        drive1.setMaxTimeOutMS(3800);
         drive1.setFinalSearchRadiusMM(50);
         drive1.setFinalAngleLockingThresholdDeg(5);
         drive1.setDependentActions(arm2);

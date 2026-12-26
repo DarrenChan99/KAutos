@@ -10,7 +10,8 @@ export const seeded = (seed: number) => () => (seed = (seed * 1103515245 + 12345
 export function randomAuto(rand: () => number): Project {
   const upTo = (n: number) => Math.floor(rand() * n), one = <T,>(...of: T[]): T => of[upTo(of.length)]!;
   let p = newProject("Random"), shots = 0, looks = 0, picks = 0;
-  p = { ...p, robot: { ...p.robot, tipThreshold: one(2, 3, 4, 8), hiveLookMaxMm: one(300, 9999), hiveLookMs: 200 } };
+  const tipThreshold = one(2, 3, 4, 8);
+  p = { ...p, robot: { ...p.robot, tipThreshold, firstTipThreshold: tipThreshold, hiveLookMaxMm: one(300, 9999), hiveLookMs: 200 } };
   const fill = (owner: string | null, side: "a" | "b" | null, depth: number): void => {
     const add = (kind: StepKind, params: object = {}): string => {
       const s = newStep(p, kind);

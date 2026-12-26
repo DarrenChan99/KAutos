@@ -117,7 +117,7 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
   );
 }
 
-const Side = ({ of }: { of: Listed }) => <span className="swatch" style={{ background: of.alliance === "RED" ? "var(--tape-red)" : "var(--tape-blue)" }} />;
+const Side = ({ of }: { of: Listed }) => <span className="dot" style={{ background: of.alliance === "RED" ? "var(--tape-red)" : "var(--tape-blue)" }} />;
 
 /** Enter keeps the name, Esc drops it. Leaving it any other way keeps a name that can be used. */
 function Rename({ of, name, problem, onRename, onDone, onLeft }: { of: Listed; name: string; problem: (to: string) => string | null; onRename: (to: string) => string | null; onDone: () => void; onLeft: (why: string | null) => void }) {

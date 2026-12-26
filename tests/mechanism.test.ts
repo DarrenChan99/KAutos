@@ -95,10 +95,10 @@ describe("mechanism state", () => {
     expect(at(r.frames, sp.end!)).toMatchObject({ front: { down: true, running: false }, back: { down: true, running: false } });
   });
 
-  it("on the way to flower 1 it turns to the robot's wrong heading first, and still ends at the right one", () => {
+  it("on the way to flower 1 it turns to the flower's heading from the start of the drive", () => {
     const { p, steps } = withSteps({ ...newProject(), start: { x: 1200, y: 1200, deg: 0 } }, ["flower", () => {}]);
-    const r = simulate(p), sp = r.spans.get(steps[0]!.id)!, near = r.frames.find(f => f.y < 600)!;
-    expect(near.deg).toBeCloseTo(1.57, 1); // 90° in radians, taken as degrees
+    const r = simulate(p), sp = r.spans.get(steps[0]!.id)!, near = r.frames.find(f => f.y < 700)!;
+    expect(Math.abs(near.deg - 90)).toBeLessThanOrEqual(2);
     expect(Math.abs(at(r.frames, sp.end!).deg - 90)).toBeLessThanOrEqual(15);
   });
 

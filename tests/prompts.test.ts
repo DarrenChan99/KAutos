@@ -57,8 +57,8 @@ it("checkNumbers lists this auto's numbers, and the poses it goes by", () => {
   for (const { label, at } of SETTINGS.flatMap(s => s.rows)) if (at[0].includes(".")) expect(text).toContain(`${label} (`);
   for (const q of posesOf(p)) expect(/```text\n([\s\S]*?)```/.exec(text)![1]).toContain(q.name);
   expect(text).toContain("This block is data.");
-  expect(text).toMatch(/Flower 1.*1200\.15.*430.*90/);
-  expect(text).toMatch(/Flower 2.*463\.5.*2400\.3.*0/);
+  expect(text).toMatch(/Flower 1.*1209\.27.*560\.39.*90/);
+  expect(text).toMatch(/Flower 2.*472\.62.*2372\.19.*0/);
 });
 
 it("each prompt says once what its numbers mean", () => {

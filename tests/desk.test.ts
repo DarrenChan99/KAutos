@@ -1,6 +1,6 @@
 import { newProject } from "../src/model/project";
 import type { Project } from "../src/model/types";
-import { deleteAuto, duplicateAuto, KEYS, listAutos, loadAuto, renameAuto, restoreAuto, saveAuto, type Store } from "../src/store/library";
+import { deleteAuto, duplicateAuto, KEYS, listAutos, loadAuto, renameAuto, restoreAuto, saveAuto, storePose, type Store } from "../src/store/library";
 import { Desk, type Saved } from "../src/ui/desk";
 import { openAuto, putDown } from "../src/ui/session";
 import { autoFile } from "../src/share/autoFile";
@@ -424,5 +424,25 @@ describe("putting the robot of a new auto on the field", () => {
     expect(c.auto.unplaced).toBeUndefined();
     c.draft.undo();
     expect(c.auto.unplaced).toBe(true);
+  });
+});
+
+describe("saved positions", () => {
+  const spot = { name: "MY_SPOT", x: 800, y: 2600, deg: 90 }, has = (d: Desk) => d.auto.poses.filter(q => q.name === "MY_SPOT");
+  it("are in every auto, however it comes here", () => {
+    const { st, x } = setup("Yankee"), y = listAutos(st).find(a => a.name === "Yankee")!, text = autoFile(auto("Zulu")).text, d = tab(st, x.id);
+    storePose(st, spot);
+    d.open(y.id); expect(has(d)).toEqual([spot]);
+    d.duplicate(y.id); expect(has(d)).toEqual([spot]);
+    d.import(text); expect(has(d)).toEqual([spot]);
+    d.fresh(); expect(has(d)).toEqual([spot]);
+  });
+  it("don't count as an edit", () => {
+    const { st, x } = setup(), before = st.getItem(KEYS.autos);
+    storePose(st, spot);
+    const d = tab(st, x.id);
+    expect(d.leave()).toBe(true);
+    expect(d.catchUp()).toBeNull();
+    expect(st.getItem(KEYS.autos)).toBe(before);
   });
 });

@@ -114,7 +114,7 @@ export function ExportSheet({ onClose }: { onClose: () => void }) {
                 <div key={q.key} className={`warnbox ${q.severity}`}>
                   <b><Icon name="alert" /><span>{q.title}</span></b>
                   <p>{q.detail}</p>
-                  {q.stepId && <button type="button" onClick={() => { close(); showProblem(q); }}>Fix in the editor</button>}
+                  {(q.stepId || q.at || q.t !== undefined) && <button type="button" onClick={() => { close(); showProblem(q); }}>Fix in the editor</button>}
                 </div>
               ))}
             </section>

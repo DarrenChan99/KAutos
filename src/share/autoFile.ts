@@ -1,6 +1,6 @@
 import { DEFAULT_FIELD, DEFAULT_POSES } from "../field/field";
-import { wrapDeg } from "../field/geom";
-import { freeName, LIMITS, newProject, newStep, repair, validatePoseName, validateProjectName, validateStepName, walk } from "../model/project";
+import { wrapDeg, type Vec } from "../field/geom";
+import { freeName, LIMITS, MAX_POLLEN, newProject, newStep, repair, validatePoseName, validateProjectName, validateStepName, walk } from "../model/project";
 import { DEFAULT_SETTINGS, FIELD_MAX, rangeOf, read, SETTINGS, write } from "../model/settings";
 import type { After, NamedPose, Pose, Project, Step, StepKind, Waypoint } from "../model/types";
 import { simulate } from "../sim/simulate";
@@ -116,10 +116,10 @@ const MS = num("ms", LIMITS.ms), CELL = oneOf("A", "B"), SIDE = oneOf("a", "b"),
 type Params<K extends StepKind> = Extract<Step, { kind: K }>["params"];
 /** Every value each kind of step takes, with what the inspector allows. A shot's `gateMs` may pass its `readyTimeoutMs`: the inspector lets that one be lowered later. */
 export const RULES: { [K in StepKind]: { [P in keyof Params<K>]-?: Rule<NonNullable<Params<K>[P]>> } } = {
-  drive: { waypoints: points, follower: oneOf("adaptive", "legacy"), timeoutMs: MS, finalRadiusMm: num("mm", LIMITS.finalRadiusMm), angleLockDeg: num("degrees", LIMITS.angleLockDeg), planStart: pose },
+  drive: { waypoints: points, follower: oneOf("adaptive", "legacy", "followPath"), timeoutMs: MS, finalRadiusMm: num("mm", LIMITS.finalRadiusMm), angleLockDeg: num("degrees", LIMITS.angleLockDeg), planStart: pose },
   shoot: { target: oneOf("auto", "A", "B"), readyTimeoutMs: MS, shootTimeMs: MS, gateMs: MS },
   intake: { side: oneOf("front", "back", "both"), stopAfter: ref, timeMs: MS },
-  flower: { flower: oneOf(1, 2), intakeTimeMs: MS, intakePose: pose, flowerSideOnly: FLAG, planStart: pose },
+  flower: { flower: oneOf(1, 2), intakeTimeMs: MS, intakePose: pose, flowerSideOnly: FLAG, planStart: pose, follower: oneOf("followPath"), via: pose },
   pivot: { side: oneOf("front", "back"), pos: oneOf("up", "down") },
   wait: { ms: MS },
   arm: { pos: oneOf("UP", "HOVER", "DOWN"), waitBeforeMs: MS, waitAfterMs: MS },
@@ -136,7 +136,7 @@ const CHOICES = ["target", "side", "cell", "pos"];
 interface Left { step: Step; key: string }
 const KINDS = anyOf(Object.keys(RULES));
 // Records, so that a key added to the type can't be forgotten here.
-const PROJECT_KEYS = Object.keys({ version: 1, id: 1, name: 1, alliance: 1, start: 1, unplaced: 1, park: 1, forceParkMsLeft: 1, startDelayMs: 1, field: 1, robot: 1, poses: 1, steps: 1, tripColors: 1, updatedAt: 1 } satisfies Record<keyof Project, 1>);
+const PROJECT_KEYS = Object.keys({ version: 1, id: 1, name: 1, alliance: 1, start: 1, unplaced: 1, park: 1, pollen: 1, forceParkMsLeft: 1, startDelayMs: 1, field: 1, robot: 1, poses: 1, steps: 1, tripColors: 1, updatedAt: 1 } satisfies Record<keyof Project, 1>);
 const STEP_KEYS = Object.keys({ id: 1, name: 1, kind: 1, after: 1, params: 1, color: 1, note: 1, collapsed: 1 } satisfies Record<keyof Step, 1>);
 const OTHER_KIND: [string[], string] = [[...Object.values(RULES).flatMap(r => Object.keys(r)), "children", "branches"], "isn't a setting of this kind of step"];
 
@@ -193,6 +193,15 @@ function readPoses(v: unknown): NamedPose[] {
     if (names.has(name)) refuse(`The pose ${quoted(name)} is there twice`);
     names.add(name);
     return { name, ...readPose(q, `the pose ${name}`, {}, "name") };
+  });
+}
+
+export const POLLEN = `a list of \`{ "x", "y" }\`, with x and y in ${MM.is}, and ${MAX_POLLEN} at most`;
+function readPollen(v: unknown): Vec[] {
+  return list(v, "pollen", MAX_POLLEN).map((b, i) => {
+    const part = `pollen ${i + 1}`, o = obj(b, part);
+    known(o, ["x", "y"], { part });
+    return { x: MM.read(o.x, "x", { part }), y: MM.read(o.y, "y", { part }) };
   });
 }
 
@@ -343,6 +352,7 @@ function readAuto(input: string, taken: string[]): { project: Project; note?: st
     start: pose.read(required(o, "start"), "start", at),
     ...(o.unplaced !== undefined && { unplaced: oneOf<true>(true).read(o.unplaced, "unplaced", at) }),
     ...(o.park !== undefined && { park: pose.read(o.park, "park", at) }),
+    ...(Array.isArray(o.pollen) && o.pollen.length === 0 ? {} : o.pollen !== undefined && { pollen: readPollen(o.pollen) }),
     steps: readSteps(required(o, "steps"), at, left),
     ...(o.tripColors !== undefined && { tripColors: readColors(o.tripColors) }),
   };

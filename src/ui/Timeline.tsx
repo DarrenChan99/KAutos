@@ -1,14 +1,10 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
-import { neighbours } from "../model/deps";
-import { findStep } from "../model/project";
-import { trips } from "../model/trips";
-import type { Project, Step } from "../model/types";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import type { Project } from "../model/types";
 import type { SimResult } from "../sim/simulate";
 import { tripColor } from "./fieldGeom";
 import { Icon } from "./Icon";
-import type { Sel } from "./session";
 import { endT, nextStart, stepStarts, stopT, timelineBlocks } from "./blocks";
-import { Button, Key } from "./ui";
+import { Button } from "./ui";
 import { END_MS, TICK_MS, useSession } from "./useSession";
 
 const BEAT_MS = 700; // between the runs of Play all, to see how each one ended
@@ -16,7 +12,7 @@ const pct = (ms: number, of = END_MS) => `${(ms / of) * 100}%`;
 const sec = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 export function Timeline() {
-  const { project, sim, sel, select, t, setT, playing, played, togglePlay, tour, tool, placing } = useSession(), empty = project.steps.length === 0;
+  const { project, sim, sel, editor, tm, trip, showTrip, t, setT, playing, played, togglePlay, tour, placing } = useSession(), empty = project.steps.length === 0;
   const [scrubbing, setScrubbing] = useState(false);
   const press = useRef<{ x: number; dragged: boolean } | null>(null);
   const end = endT(sim), stop = useMemo(() => stopT(sim), [sim]);
@@ -46,6 +42,11 @@ export function Timeline() {
     setT(nextStart([...stepStarts(project, sim), stop], from, dir));
   };
 
+  /** A click on a trip has moved the time to where it was pressed; from the keyboard it goes to the trip's start. */
+  const latest = useRef({ t, showTrip, own: editor ? trip : undefined }); // own: the trip whose step is being edited, which stays open
+  useEffect(() => { latest.current = { t, showTrip, own: editor ? trip : undefined }; });
+  const pick = useCallback((n: number | null, from: number, byKey: boolean) => { const { t, showTrip, own } = latest.current; if (byKey || n !== own) showTrip(n, byKey ? from : t); }, []);
+
   const scrubTo = (e: PointerEvent) => {
     const r = e.currentTarget.getBoundingClientRect();
     setT(Math.round(((e.clientX - r.left) / r.width) * END_MS / TICK_MS) * TICK_MS);
@@ -69,84 +70,45 @@ export function Timeline() {
   return (
     <div className="timeline">
       <div className="transport">
-        <Button className="primary lg play" disabled={end === 0 || placing} onClick={togglePlay}><Icon name={playing ? "pause" : "play"} />{playing ? "Pause" : "Play"}</Button>
-        <Button className="ghost lg icon" aria-label="Previous step" title="Previous step" onClick={() => jump(-1)}><Icon name="back" /></Button>
-        <Button className="ghost lg icon" aria-label="Next step" title="Next step" onClick={() => jump(1)}><Icon name="fwd" /></Button>
-        <div className="clock"><span className="big">{sec(ended ? end : t)}</span><span className="num muted">of {sec(end)}</span></div>
-        <span className="spacer" />
-        <span className="keys">
-          {tool === "draw" ? <><span>Click <span className="sec">add point</span></span><span><Key>Shift</Key>no snap</span><span><Key>⌫</Key>undo point</span><span><Key>↵</Key>finish</span><span><Key>esc</Key>cancel</span></>
-            : <><span><Key>Space</Key>play</span><span><Key>←</Key><Key>→</Key>step</span></>}
-        </span>
+        <Button className={playing ? "play on" : "play"} aria-label={playing ? "Pause" : "Play"} title={`${playing ? "Pause" : "Play"} (Space)`} disabled={end === 0 || placing} onClick={togglePlay}><Icon name="play" size={22} /><Icon name="pause" size={22} /></Button>
+        <Button className="ghost icon" aria-label="Previous step" title="Previous step" onClick={() => jump(-1)}><Icon name="back" size={18} /></Button>
+        <Button className="ghost icon" aria-label="Next step" title="Next step" onClick={() => jump(1)}><Icon name="fwd" size={18} /></Button>
+        <div className="clock"><span className="big">{sec(ended ? end : t)}</span><span className="sec">of {(end / 1000).toFixed(1)}</span></div>
       </div>
       <div className={empty ? "track empty" : "track"} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={e => { if (!e.currentTarget.hasPointerCapture(e.pointerId)) onUp(); }} onPointerCancel={onUp}>
-        <Lane project={project} sim={sim} sel={sel} select={select} />
+        <Lane project={project} sim={sim} tm={tm} trip={trip} editing={editor && (sel.kind === "step" || sel.kind === "waypoint") ? sel.id : null} onPick={pick} />
         {!empty && <div className="playhead" style={{ left: pct(t) }} />}
       </div>
     </div>
   );
 }
 
-/** Everything but the playhead, so playing doesn't redraw it. */
-const Lane = memo(function Lane({ project, sim, sel, select }: { project: Project; sim: SimResult; sel: Sel; select: (s: Sel) => void }) {
-  const tm = useMemo(() => trips(project), [project]);
+/** Everything but the playhead, so playing redraws it only when another trip begins. */
+const Lane = memo(function Lane({ project, sim, tm, trip, editing, onPick }: { project: Project; sim: SimResult; tm: Map<string, number | null>; trip: number | null; editing: string | null; onPick: (trip: number | null, from: number, byKey: boolean) => void }) {
   const blocks = useMemo(() => timelineBlocks(project, sim, tm), [project, sim, tm]);
-  const selId = sel.kind === "step" || sel.kind === "waypoint" ? sel.id : null;
-  const selTrip = selId === null ? null : tm.get(selId) ?? null;
-  const park = sim.forceParkT;
+  const park = sim.forceParkT, span = editing === null ? undefined : sim.spans.get(editing);
   return (
     <>
       <div className="ruler">
-        {Array.from({ length: END_MS / 1000 + 1 }, (_, s) => (
-          <div key={s} className={s % 5 ? "tk" : "tk maj"} style={{ left: pct(s * 1000) }}>
-            {s % 5 === 0 && Math.abs(s * 1000 - park) > 1300 && <span className="lab">{s}</span>}
-          </div>
-        ))}
-        <div className="tk park" style={{ left: pct(park) }} title={`Force park at ${sec(park)}`}><span className="lab">Park</span></div>
+        {[0, 10, 20, 30].filter(s => Math.abs(s * 1000 - park) > 1300).map(s => <span key={s} style={{ left: pct(s * 1000) }}>{s}</span>)}
+        <span style={{ left: pct(park) }} title={`Force park at ${sec(park)}`}>Park</span>
       </div>
       <div className="lane">
         {project.steps.length === 0 && "Steps you add play here, 30 s in all"}
         {blocks.map(k => {
-          const on = k.trip === null ? selId !== null && k.stepIds.includes(selId) : k.trip === selTrip;
-          const len = k.b - k.a || 1, [name, what] = k.label.split(" · ");
+          const on = k.trip === trip, len = k.b - k.a || 1, [name] = k.label.split(" · ");
           return (
-            <button key={k.stepIds[0]} type="button" className={on ? "blk sel" : "blk"} aria-pressed={on} title={k.label} onClick={() => select({ kind: "step", id: k.stepIds[0]! })}
-              style={{ "--c": tripColor(project, k.trip), left: `calc(${pct(k.a)} + 1px)`, width: `max(3px, ${pct(k.b - k.a)} - 2px)` } as CSSProperties}>
-              {k.ticks.map((at, i) => <span key={i} className="tick" style={{ left: pct(at - k.a, len) }} />)}
-              {k.hit && <span className="hit" style={{ right: pct(k.b - k.hit[1], len), width: pct(k.hit[1] - k.hit[0], len) }} />}
-              <span className="name">
-                {k.trip === null ? <span className="own">{name}</span> : <><span><span className="word">Trip </span>{k.trip}</span><span>&nbsp;· {what}</span></>}
-              </span>
+            <button key={k.stepIds[0]} type="button" className={on ? "blk on" : "blk"} aria-pressed={on} title={k.label} onClick={e => onPick(k.trip, k.a, e.detail === 0)}
+              style={{ "--c": tripColor(project, k.trip), left: `calc(${pct(k.a)} + 1.5px)`, width: `max(3px, ${pct(k.b - k.a)} - 3px)` } as CSSProperties}>
+              {k.hit && <span className="hit" title="Something here is cut off or times out" style={{ right: pct(k.b - k.hit[1], len), width: pct(k.hit[1] - k.hit[0], len) }} />}
+              <span className="name">{k.trip === null ? name : <><span className="word">Trip </span>{k.trip}</>}</span>
             </button>
           );
         })}
-        {selId !== null && <Joins project={project} sim={sim} id={selId} />}
+        {span && !span.disabled && <span className="own" style={{ left: `calc(${pct(span.start)} + 1.5px)`, width: `max(3px, ${pct((span.end ?? sim.forceParkT) - span.start)} - 3px)` }} />}
+        {project.steps.length > 0 && <span className="park" style={{ left: pct(park) }} />}
       </div>
-      {sim.events.filter(e => e.type === "tip").map((e, i) => <div key={i} className="tip" style={{ left: pct(e.t) }}>Cell {e.cell} tips</div>)}
+      {sim.events.filter(e => e.type === "tip").map((e, i) => <div key={i} className="tip" style={{ left: pct(e.t) }}>{e.cell} tips</div>)}
     </>
   );
 });
-
-/** The selected step as a bar in the lane, with thin lines from what it waits for and to what waits for it. */
-function Joins({ project, sim, id }: { project: Project; sim: SimResult; id: string }) {
-  const hit = findStep(project, id), spanOf = (of: string) => { const s = sim.spans.get(of); return s && !s.disabled ? { a: s.start, b: s.end ?? sim.forceParkT } : null; };
-  const own = spanOf(id);
-  if (!hit || !own) return null;
-  const { waits, starts } = neighbours(hit.list, id), base = 36, x = (ms: number) => pct(ms);
-  const join = (to: Step[], at: number) => to.flatMap(s => spanOf(s.id) ?? []).map(({ a, b }, i) => {
-    const y = base - 4 * (i % 3); // at most three deep, clear of the names
-    return (
-      <g key={i}>
-        <line x1={x(Math.min(a, at))} x2={x(Math.max(b, at))} y1={y} y2={y} />
-        {[a, b].map((t, end) => <line key={end} x1={x(t)} x2={x(t)} y1={y - 2} y2={y + 2} />)}
-        {y !== base && <line x1={x(at)} x2={x(at)} y1={y} y2={base} />}
-      </g>
-    );
-  });
-  return (
-    <svg className="joins" aria-hidden="true">
-      {join(waits, own.a)}{join(starts, own.b)}
-      <line className="own" x1={x(own.a)} x2={x(own.b)} y1={base} y2={base} />
-    </svg>
-  );
-}

@@ -1,17 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { AgentMenu } from "./AgentMenu";
 import { Icon, type IconName } from "./Icon";
 import { Library } from "./Library";
 import { combo } from "./platform";
-import type { ThemePref } from "./session";
-import { Button } from "./ui";
+import { Button, Key, Popover } from "./ui";
 import { useSession } from "./useSession";
-
-const THEMES: Record<ThemePref, { label: string; icon: IconName; next: ThemePref }> = {
-  system: { label: "System", icon: "monitor", next: "light" },
-  light: { label: "Light", icon: "sun", next: "dark" },
-  dark: { label: "Dark", icon: "moon", next: "system" },
-};
 
 /** The Path K mark stands in for the K: same cap height, baseline and stem weight as the outlined "Autos". 12 px puts both edges on whole pixels. */
 const Logo = () => (
@@ -22,37 +15,63 @@ const Logo = () => (
 );
 
 export function TopBar() {
-  const { project, save, theme, setTheme, settings, setSettings, library, setLibrary, setExporting, placing, undo, redo, canUndo, canRedo } = useSession(), empty = project.steps.length === 0;
-  const [agents, setAgents] = useState(false), agent = useRef<HTMLButtonElement>(null);
+  const { project, sel, editor, select, closeEditor, save, library, setLibrary, setExporting, placing, undo, redo, canUndo, canRedo } = useSession(), empty = project.steps.length === 0;
+  const [menu, setMenu] = useState<"more" | "agents" | null>(null), more = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLButtonElement>(null), close = () => setLibrary(false);
-  const { label, icon, next } = THEMES[theme];
-  const red = project.alliance === "RED";
+  const red = project.alliance === "RED", start = editor && sel.kind === "start";
   const error = typeof save === "object" ? `Not saved: ${save.error}` : null;
   return (
     <header className="top">
       <Logo />
-      <span className="crumb">
-        <span className="muted">/</span>
-        <span className="lib-at">
-          <button ref={title} type="button" className={library ? "title-btn open" : "title-btn"} aria-haspopup="listbox" aria-expanded={library} title={project.name}
-            onClick={e => { e.currentTarget.focus(); /* Safari doesn't */ setLibrary(!library); }}><span className="nm">{project.name}</span><Icon name="chev" /></button>
-          {library && <Library button={title} onClose={close} />}
-        </span>
-        {!placing && <><span className="swatch" style={{ background: red ? "var(--tape-red)" : "var(--tape-blue)" }} />{red ? "Red alliance" : "Blue alliance"}</>}
+      <span className="lib-at">
+        <button ref={title} type="button" className={library ? "title-btn open" : "title-btn"} aria-haspopup="listbox" aria-expanded={library} title={project.name}
+          onClick={e => { e.currentTarget.focus(); /* Safari doesn't */ setLibrary(!library); }}><span className="nm">{project.name}</span><Icon name="chev" size={14} /></button>
+        {library && <Library button={title} onClose={close} />}
       </span>
+      {!placing && <button type="button" className={start ? "side-btn on" : "side-btn"} aria-pressed={start} title="Alliance, start pose and park" onClick={() => start ? closeEditor() : select({ kind: "start" })}>
+        <span className="dot" style={{ background: red ? "var(--tape-red)" : "var(--tape-blue)" }} />{red ? "Red" : "Blue"}</button>}
       <span className="spacer" />
-      <span className={error ? "save error" : "save"} role="status" title={error ?? undefined}>{error ?? (save === "saving" ? "Saving" : "Saved")}</span>
-      <span className="pair">
-        <Button className="ghost icon" aria-label="Undo" title={`Undo (${combo("Z")})`} disabled={!canUndo} onClick={undo}><Icon name="undo" /></Button>
-        <Button className="ghost icon" aria-label="Redo" title={`Redo (${combo("Z", true)})`} disabled={!canRedo} onClick={redo}><Icon name="redo" /></Button>
+      <span className={error ? "save error" : save === "saving" ? "save" : "save done"} role="status" title={error ?? undefined}>{error ?? (save === "saving" ? "Saving" : "Saved")}</span>
+      <Button className="ghost icon" aria-label="Undo" title={`Undo (${combo("Z")})`} disabled={!canUndo} onClick={undo}><Icon name="undo" size={20} /></Button>
+      <Button className="ghost icon" aria-label="Redo" title={`Redo (${combo("Z", true)})`} disabled={!canRedo} onClick={redo}><Icon name="redo" size={20} /></Button>
+      <span className="more-at">
+        <Button ref={more} className={menu ? "ghost icon on" : "ghost icon"} aria-label="More" title="More" aria-haspopup="menu" aria-expanded={menu !== null} onClick={e => { e.currentTarget.focus(); /* Safari doesn't */ setMenu(menu ? null : "more"); }}><Icon name="more" size={20} /></Button>
+        {menu === "more" && <MoreMenu button={more} onClose={() => setMenu(null)} onAgents={() => setMenu("agents")} />}
+        {menu === "agents" && <AgentMenu button={more} onClose={() => setMenu(null)} />}
       </span>
-      <Button className={settings ? "ghost icon on" : "ghost icon"} aria-label="Settings" title="Settings" aria-expanded={settings} onClick={() => setSettings(!settings)}><Icon name="gear" /></Button>
-      <Button className="ghost icon" aria-label={`Theme: ${label}`} title={`Theme: ${label}`} onClick={() => setTheme(next)}><Icon name={icon} /></Button>
-      <span className="agents-at">
-        <Button ref={agent} aria-haspopup="menu" aria-expanded={agents} className={agents ? "agents on" : "agents"} title="Prompts to copy for a coding agent" onClick={e => { e.currentTarget.focus(); /* Safari doesn't */ setAgents(!agents); }}><Icon name="terminal" />Agent prompts</Button>
-        {agents && <AgentMenu button={agent} onClose={() => setAgents(false)} />}
-      </span>
-      <Button className="primary" disabled={empty} title={placing ? "Place the robot first" : empty ? "Add a step first" : undefined} onClick={() => setExporting(true)}><Icon name="export" />Export Java</Button>
+      <Button className="primary export" disabled={empty} title={placing ? "Place the robot first" : empty ? "Add a step first" : `Export Java (${combo("E")})`} onClick={() => setExporting(true)}>Export Java</Button>
     </header>
+  );
+}
+
+/** What isn't needed all the time. */
+function MoreMenu({ button, onClose, onAgents }: { button: RefObject<HTMLButtonElement | null>; onClose: () => void; onAgents: () => void }) {
+  const { settings, setSettings, tab, setTab, outcomes, placing, setImporting } = useSession(), [on, setOn] = useState(0), list = useRef<HTMLDivElement>(null);
+  useEffect(() => { list.current!.focus(); }, []);
+  const items: { label: string; icon: IconName; meta?: number; off?: boolean; run: () => void }[] = [
+    { label: "Outcomes", icon: "branch", meta: outcomes?.list.length, off: placing, run: () => { onClose(); setTab(tab === "outcomes" ? "steps" : "outcomes"); } },
+    { label: "Settings", icon: "gear", run: () => { onClose(); setSettings(!settings); } },
+    { label: "Import", icon: "import", run: () => { onClose(); setImporting(true); } },
+    { label: "Agent prompts", icon: "terminal", run: onAgents },
+  ];
+  const pick = (i: number) => { if (items[i]!.off) return; button.current?.focus(); items[i]!.run(); };
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Tab") return onClose();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") setOn((on + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length);
+    else if (e.key === "Enter" || e.key === " ") { if (!e.repeat) pick(on); }
+    else return;
+    e.preventDefault();
+  };
+  return (
+    <Popover onClose={onClose} anchor={button} className="more-menu">
+      <div ref={list} className="items" role="menu" tabIndex={-1} aria-label="More" aria-activedescendant={`more-${on}`} onKeyDown={onKeyDown}>
+        {items.map((m, i) => (
+          <div key={m.label} id={`more-${i}`} role="menuitem" aria-disabled={m.off} className={`mi${i === on ? " on" : ""}${m.off ? " off" : ""}`} onPointerMove={() => setOn(i)} onClick={() => pick(i)}>
+            <Icon name={m.icon} size={18} /><span className="lbl">{m.label}</span><span className="num">{m.meta}</span>
+          </div>
+        ))}
+      </div>
+      <div className="foot"><span><Key>Space</Key>play</span><span><Key>←</Key><Key>→</Key>move</span><span><Key>A</Key>add</span></div>
+    </Popover>
   );
 }

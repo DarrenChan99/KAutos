@@ -1,22 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { Banner } from "./Banner";
-import { findStep, removeStep, setPoints, walk } from "../model/project";
+import { Deck } from "./Deck";
+import { findStep, setPoints, walk } from "../model/project";
 import type { Project } from "../model/types";
 import { optsOf, type Cause } from "../sim/outcomes";
 import { simulate } from "../sim/simulate";
 import { KEYS, listAutos, loadAuto, saveAuto } from "../store/library";
 import { ExportSheet } from "./ExportSheet";
 import { Field } from "./Field";
-import { Ask, FirstSteps, PlaceStart } from "./FirstRun";
-import { Inspector } from "./Inspector";
-import { TestBar } from "./Outcomes";
+import { tripColor } from "./fieldGeom";
+import { FirstSteps, Guide, PlaceStart } from "./FirstRun";
+import { BranchBar, Outcomes } from "./Outcomes";
 import { PathEditor } from "./PathEditor";
-import { entryAt } from "./problems";
+import { PollenEditor } from "./PollenEditor";
 import { PromptSheet } from "./AgentMenu";
 import { ImportSheet } from "./ImportSheet";
 import { keyAction, openAuto, type KeyCmd } from "./session";
 import { Settings } from "./Settings";
-import { StepTree } from "./StepTree";
+import { Status } from "./Status";
 import { Timeline } from "./Timeline";
 import { TopBar } from "./TopBar";
 import { download, Toast } from "./ui";
@@ -29,9 +30,9 @@ const fixture = import.meta.env.DEV ? params.get("fixture") : null;
 const TEXT = "input:not([type=range], [type=checkbox])";
 
 /** Commands a held key gives only once. */
-const ONCE: KeyCmd[] = ["play", "deleteStep", "deleteNode"];
+const ONCE: KeyCmd[] = ["play", "duplicate", "deleteStep", "deleteNode"];
 
-/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&theme=light|dark&open=add|settings|library|export&tab=outcomes&tool=draw&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
+/** Dev only: `?fixture=<name>|all&select=<stepName>|start&point=<n>&t=<ms>&open=add|settings|library|export&tab=outcomes&tool=draw&miss=<stepName>:<n>&blind=<stepName>`. `all` stores every fixture and opens the first. */
 async function bootFixture(name: string): Promise<Boot> {
   const makers: Record<string, () => Project> = await import("../../tests/fixtures/projects");
   const stored = (make: () => Project): Project => {
@@ -47,8 +48,6 @@ async function bootFixture(name: string): Promise<Boot> {
   remember(KEYS.open, id);
 
   const boot: Boot = openAuto(store, id);
-  const theme = params.get("theme");
-  if (theme === "light" || theme === "dark") boot.theme = theme;
   boot.adding = params.get("open") === "add";
   boot.settings = params.get("open") === "settings";
   boot.library = params.get("open") === "library";
@@ -75,29 +74,20 @@ export function App() {
   return boot && <SessionProvider boot={boot}><Shell /></SessionProvider>;
 }
 
-/** The one thing to say over the field: that work isn't being saved, or that an auto couldn't be opened, or else the problems. */
+/** What can cost work, over the field: that it isn't being saved, or that an auto couldn't be opened. Other problems are listed under the steps. */
 function Notice() {
-  const { auto, save, saveFile, openError, dismissOpenError, problems, showProblem, lookBefore, select } = useSession();
-  const [was, setWas] = useState({ key: "", at: 0, stepped: false }), at = entryAt(problems, was), q = problems[at];
-  if (q && (q.key !== was.key || at !== was.at)) setWas({ key: q.key, at, stepped: was.stepped && q.key === was.key }); // what is being read, for when the list changes
-  const go = (by: number) => { const to = (at + by + problems.length) % problems.length; setWas({ key: problems[to]!.key, at: to, stepped: true }); };
-  const alone = { index: 0, count: 1, onPrev: () => {}, onNext: () => {} };
-
+  const { auto, save, saveFile, openError, dismissOpenError, select } = useSession();
   const copy = openError && { label: "Download copy", onClick: () => download(openError.file, openError.text) };
   if (typeof save === "object") {
-    const rename = () => { select({ kind: "none" }); setTimeout(() => document.querySelector<HTMLInputElement>('[aria-label="Inspector"] input')?.focus()); };
-    return <Banner severity="error" title="Not saved" detail={`${save.error.replace(/^Could not save: |\.$/g, "")}. ${save.rename ? "Rename this auto to save it" : copy ? "Download both to keep them" : "Download a copy to keep your work"}`} {...alone}
+    const rename = () => { select({ kind: "start" }); setTimeout(() => document.querySelector<HTMLInputElement>(".editor .title")?.focus()); };
+    return <Banner title="Not saved" detail={`${save.error.replace(/^Could not save: |\.$/g, "")}. ${save.rename ? "Rename this auto to save it" : copy ? "Download both to keep them" : "Download a copy to keep your work"}`}
       actions={[save.rename ? { label: "Rename", onClick: rename } : { label: "Save as file", onClick: () => saveFile(auto) }, ...(copy ? [{ ...copy, label: "Unreadable copy" }] : [])]} />;
   }
-  if (openError) return <Banner severity="error" title={openError.title} detail={openError.detail} {...alone} actions={[copy!]} onClose={dismissOpenError} />;
-  if (!q) return null;
-  const { stepId } = q;
-  return <Banner severity={q.severity} title={q.title} detail={q.detail} index={at} count={problems.length} onPrev={() => go(-1)} onNext={() => go(1)}
-    actions={!stepId ? [] : [q.fix === "look" ? { label: "Add a look", onClick: () => lookBefore(stepId) } : { label: "Show", onClick: () => showProblem(q) }]} />;
+  return openError && <Banner title={openError.title} detail={openError.detail} actions={[copy!]} onClose={dismissOpenError} />;
 }
 
 function Shell() {
-  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, setAdding, settings, exporting, setExporting, importing, setImporting, uncopied, dismissUncopied, placing, turnStart, toast, showToast, closeToast } = useSession();
+  const { project, sel, tool, setTool, t, setT, togglePlay, undo, redo, apply, discard, select, editor, closeEditor, trip, setAdding, duplicateSelected, moveSelected, deleteStep, settings, tab, exporting, setExporting, importing, setImporting, uncopied, dismissUncopied, placing, turnStart, toast, closeToast } = useSession();
 
   // Space presses a button reached with Tab, but plays after a click on one. Read at focus time:
   // Chrome turns :focus-visible on for a clicked button as soon as any key goes down.
@@ -109,13 +99,6 @@ function Shell() {
     addEventListener("focusout", onBlur);
     return () => { removeEventListener("focusin", onFocus); removeEventListener("focusout", onBlur); };
   }, []);
-
-  const deleteStep = () => {
-    const hit = sel.kind === "step" && findStep(project, sel.id);
-    if (!hit) return;
-    apply(p => removeStep(p, hit.step.id));
-    showToast({ text: `Deleted "${hit.step.name}"`, onUndo: undo });
-  };
 
   /** The next point is selected, so pressing again takes that one, not the whole step. */
   const deleteNode = () => {
@@ -134,20 +117,24 @@ function Shell() {
       undo, redo,
       export: () => setExporting(true),
       addStep: () => setAdding("selection"),
-      deleteStep, deleteNode,
+      deleteStep: () => { if (sel.kind === "step") deleteStep(sel.id); },
+      deleteNode,
+      duplicate: duplicateSelected,
+      moveUp: () => moveSelected(-1),
+      moveDown: () => moveSelected(1),
       drawUndoPoint: () => { if (sel.kind === "step") apply(p => setPoints(p, sel.id, was => was.slice(0, -1)), "live"); },
       drawFinish: () => setTool("select"),
       drawCancel: discard,
-      deselect: () => select({ kind: "none" }),
+      deselect: () => editor ? closeEditor() : select({ kind: "none" }),
       turnStart,
     };
     const onKey = (e: KeyboardEvent) => {
       const at = document.activeElement, combo = e.metaKey || e.ctrlKey;
-      if (e.altKey || (tabbed.current && (e.key === " " || e.key === "Enter"))) return;
+      if (tabbed.current && (e.key === " " || e.key === "Enter")) return; // presses that button
       if (e.key === "Enter" && at instanceof HTMLElement && at.dataset.row && sel.kind === "step" && at.dataset.row !== sel.id) return; // picks that row
-      if (e.key === "Escape" && settings) return; // closes them
+      if (e.key === "Escape" && (settings || tab === "outcomes")) return; // closes them
       const cmd = keyAction(
-        { key: e.key, meta: combo, shift: e.shiftKey, typing: !!at?.matches(combo ? TEXT : `${TEXT}, input, select`) },
+        { key: e.key, meta: combo, shift: e.shiftKey, alt: e.altKey, typing: !!at?.matches(combo ? TEXT : `${TEXT}, input, select`) },
         { tool, sel, overlay: document.querySelector("[data-overlay]") !== null, placing },
       );
       const fn = cmd && run[cmd];
@@ -160,15 +147,20 @@ function Shell() {
     return () => removeEventListener("keydown", onKey, true);
   });
 
+  // The one colour among the steps, the timeline and the field: the trip in front's.
+  useEffect(() => { document.documentElement.style.setProperty("--c", tripColor(project, trip)); }, [project, trip]);
+
   return (
     <>
       <TopBar />
-      {placing ? <FirstSteps /> : <StepTree />}
       <main>
-        <div className={placing ? "canvas placing" : "canvas"}><Field tool={tool}>{placing ? <PlaceStart key={project.id} /> : <PathEditor />}</Field><div className="bars"><TestBar /><Notice key={project.id} />{placing && <Ask />}</div></div>
-        <Timeline />
+        <Field tool={tool}>{placing ? <PlaceStart key={project.id} /> : <><PathEditor />{tool === "pollen" && <PollenEditor />}</>}</Field>
+        <div className="bars"><Notice key={project.id} /></div>
       </main>
-      {settings ? <Settings /> : <Inspector />}
+      <aside aria-label="Auto">
+        {placing ? <FirstSteps /> : <><div className="slot"><Guide /><BranchBar /></div>{settings ? <Settings /> : tab === "outcomes" ? <Outcomes /> : <Deck />}<Status /></>}
+      </aside>
+      <Timeline />
       {exporting && <ExportSheet onClose={() => setExporting(false)} />}
       {importing && <ImportSheet onClose={() => setImporting(false)} />}
       {uncopied !== null && <PromptSheet text={uncopied} onClose={dismissUncopied} />}

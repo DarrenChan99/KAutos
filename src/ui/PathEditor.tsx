@@ -2,11 +2,10 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEven
 import { samePose } from "../export/fmt";
 import { toDeg, toRad, type Vec } from "../field/geom";
 import { findStep, posesOf, setPoints } from "../model/project";
-import { trips } from "../model/trips";
 import type { Step, Waypoint } from "../model/types";
 import { startPose } from "./branch";
 import { useFieldSpace } from "./Field";
-import { polyD, rounded, TILES, tripColor } from "./fieldGeom";
+import { polyD, rounded, TILES } from "./fieldGeom";
 import { fmtMm, fmtNum } from "./format";
 import { Robot } from "./Robot";
 import { insertIndex, placeAt, poseLabel, snapHeading, type Guide } from "./snap";
@@ -15,7 +14,7 @@ import { useSession } from "./useSession";
 type Drive = Extract<Step, { kind: "drive" }>;
 
 // On screen, in px.
-const NODE = 7, KNOB = 5, STICK = 60;
+const NODE = 9, KNOB = 5, STICK = 54;
 const HIT = 24;        // across a node or the heading knob, and a path's width
 const SLOP = 3;        // a press that moves less is a click
 const LOOSE_SLOP = 12; // the same on a path and while drawing: a quick click often ends on the move, and nothing there can be dragged
@@ -35,7 +34,6 @@ const at = (e: PointerEvent | MouseEvent): At => {
 export function PathEditor() {
   const { project, sim, sel, tool, select, apply } = useSession();
   const { s, toField } = useFieldSpace(), { size } = project.field;
-  const tm = useMemo(() => trips(project), [project]);
   const lines = useMemo(() => [...sim.trails].filter(([id]) => id !== "forcePark").map(([id, pts]) => ({ id, d: polyD(pts) })), [sim]);
   const pressed = useRef<Vec | null>(null), armed = useRef<string | null>(null); // armed: the path that was selected before the first click of a double-click
 
@@ -69,7 +67,7 @@ export function PathEditor() {
         <path key={l.id} className="pathhit" d={l.d} style={{ strokeWidth: HIT / s }}
           onPointerDown={e => { pressed.current = client(e); }} onClick={e => onClick(e, l.id)} onDoubleClick={insert} />
       ))}
-      {drive && <DriveEditor key={drive.id} step={drive} start={start} plan={plan!} color={tripColor(project, tm.get(drive.id) ?? null)} />}
+      {drive && <DriveEditor key={drive.id} step={drive} start={start} plan={plan!} />}
     </>
   );
 }
@@ -78,11 +76,11 @@ export function PathEditor() {
 interface Drag { part: "node" | "knob"; pointer: number; i: number; from: Vec; grab: Vec; turn: number; was: Waypoint; moved: boolean; wrote: boolean }
 const bearing = (from: Vec, to: Vec) => toDeg(Math.atan2(to.y - from.y, to.x - from.x));
 
-function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoint; plan: string; color: string }) {
+function DriveEditor({ step, start, plan }: { step: Drive; start: Waypoint; plan: string }) {
   const { project, sel, tool, setTool, select, apply, commit, discard, isLive } = useSession();
   const { s, toField } = useFieldSpace();
   const { waypoints } = step.params, { size } = project.field, drawing = tool === "draw", editing = tool === "select";
-  const px = (v: number) => v / s;
+  const px = (v: number) => v / s, color = "var(--c)"; // the edited step is in the trip in front
   const poses = useMemo(() => posesOf(project), [project]);
   const change = (fn: (was: Waypoint[]) => Waypoint[]) => apply(p => setPoints(p, step.id, fn), "live");
   const before = (i: number): Waypoint => waypoints[i - 1] ?? { x: start.x, y: start.y, deg: +start.deg.toFixed(1) };
@@ -177,11 +175,11 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
         {shownGuides.map(g => <line key={g.axis} {...(g.axis === "x" ? { x1: g.at, x2: g.at, y1: 0, y2: size } : { x1: 0, x2: size, y1: g.at, y2: g.at })} style={{ stroke: "var(--text)", strokeWidth: px(1) }} />)}
         <path d={plan} style={{ stroke: color, strokeOpacity: 0.5, strokeWidth: px(1) }} />
         {next && <>
-          <line x1={last.x} y1={last.y} x2={next.w.x} y2={next.w.y} style={{ stroke: color, strokeOpacity: "var(--trip-band)", strokeWidth: project.robot.width }} />
+          <line x1={last.x} y1={last.y} x2={next.w.x} y2={next.w.y} style={{ stroke: color, strokeOpacity: 0.1, strokeWidth: project.robot.width }} />
           <line x1={last.x} y1={last.y} x2={next.w.x} y2={next.w.y} strokeDasharray={`${px(6)} ${px(5)}`} style={{ stroke: color, strokeWidth: px(2) }} />
         </>}
         {live && <g style={{ color }}><Robot ghost {...live} size={project.robot} s={s} /></g>}
-        {live?.pose && <circle cx={live.x} cy={live.y} r={px(14)} style={{ stroke: "var(--ink)", strokeWidth: px(1.5) }} />}
+        {live?.pose && <circle cx={live.x} cy={live.y} r={px(14)} style={{ stroke: "var(--text)", strokeWidth: px(1.5) }} />}
         {knob && <Stick {...knob} px={px} />}
       </g>
       <g className="nodes" pointerEvents={editing ? undefined : "none"}
@@ -189,10 +187,11 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
         {waypoints.map((w, i) => (
           <g key={i} className={i === chosen || i === held?.i ? "node on" : "node"} style={{ color }}>
             <circle cx={w.x} cy={w.y} r={px(HIT / 2)} fill="transparent" />
-            <rect x={w.x - px(NODE / 2)} y={w.y - px(NODE / 2)} width={px(NODE)} height={px(NODE)} style={{ strokeWidth: px(1.5) }} />
+            <circle className="halo" cx={w.x} cy={w.y} r={px(13)} style={{ strokeWidth: px(1.25) }} />
+            <circle className="pip" cx={w.x} cy={w.y} r={px(NODE / 2 + 1)} style={{ strokeWidth: px(2) }} />
           </g>
         ))}
-        {next && <g className="node on" style={{ color }}><rect x={next.w.x - px(NODE / 2)} y={next.w.y - px(NODE / 2)} width={px(NODE)} height={px(NODE)} style={{ strokeWidth: px(1.5) }} /></g>}
+        {next && <g className="node on" style={{ color }}><circle className="pip" cx={next.w.x} cy={next.w.y} r={px(NODE / 2 + 1)} style={{ strokeWidth: px(2) }} /></g>}
       </g>
       {editing && knob && <circle className="knob" {...tip(knob, px(STICK))} r={px(HIT / 2)} fill="transparent" onPointerDown={onDown("knob", () => turned)} />}
       {live && pointer && (
@@ -214,11 +213,11 @@ function DriveEditor({ step, start, plan, color }: { step: Drive; start: Waypoin
 const tip = ({ x, y, deg }: Waypoint, len: number) => ({ cx: x + Math.cos(toRad(deg)) * len, cy: y + Math.sin(toRad(deg)) * len });
 
 function Stick({ px, ...w }: Waypoint & { px: (v: number) => number }) {
-  const from = tip(w, px(NODE)), to = tip(w, px(STICK - KNOB)), line = { stroke: "var(--ink)", strokeWidth: px(1.5) };
+  const from = tip(w, px(14)), to = tip(w, px(STICK - KNOB)), line = { stroke: "var(--text)", strokeWidth: px(1.5) };
   return (
     <>
       <line x1={from.cx} y1={from.cy} x2={to.cx} y2={to.cy} style={line} />
-      <circle {...tip(w, px(STICK))} r={px(KNOB)} style={{ ...line, fill: "var(--surface)" }} />
+      <circle {...tip(w, px(STICK))} r={px(KNOB)} style={{ ...line, fill: "var(--field-solid)" }} />
     </>
   );
 }

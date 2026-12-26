@@ -2,7 +2,7 @@ import type { Project } from "../model/types";
 import { distPointSeg, obbCorners, obbOverlapsRect, toDeg, toRad, type Vec } from "../field/geom";
 import type { RobotPose } from "./follower";
 
-export interface Ball { id: string; x: number; y: number; source: "garden"; taken: boolean }
+export interface Ball { id: string; x: number; y: number; source: "garden" | "pollen"; taken: boolean }
 export interface SimEvent { t: number; stepId: string; type: "shot" | "tip" | "collect" | "flower" | "look"; cell?: "A" | "B"; balls?: number; ballId?: string; wasted?: number; missed?: number; up?: "A" | "B"; far?: true; misread?: true } // up: what a look saw, absent when the camera saw nothing; far: from too far away to trust it
 /** One ball in the air. `ball` counts from 0 within its step; `from` is where the robot was. */
 export interface Launch { stepId: string; ball: number; leaveT: number; landT: number; cell: "A" | "B"; from: Vec; result: "in" | "miss" | "wasted" }
@@ -10,7 +10,8 @@ export interface Launch { stepId: string; ball: number; leaveT: number; landT: n
 export interface Mech { front: { down: boolean; running: boolean }; back: { down: boolean; running: boolean; partly?: boolean }; arm: "UP" | "HOVER" | "DOWN" } // partly: a flower raised it a little and the robot still takes it as down, so lowering it does nothing until it has been raised
 
 const PRELOAD = 4;
-const TIP_POINTS = 20, LEAVE_POINTS = 3, PARK_POINTS = 5, WALL_TOUCH_MM = 10;
+export const TIP_POINTS = 20;
+const LEAVE_POINTS = 3, PARK_POINTS = 5, WALL_TOUCH_MM = 10;
 
 export const other = (cell: "A" | "B"): "A" | "B" => cell === "A" ? "B" : "A";
 
@@ -19,7 +20,8 @@ export class World {
   held: number;
   balls: Ball[];
   flowerBalls: Record<1 | 2 | 3 | 4, number> = { 1: 4, 2: 4, 3: 4, 4: 4 };
-  hive: { up: "A" | "B"; count: number; tips: number } = { up: "A", count: 0, tips: 0 };
+  /** `need`: how many balls tip the up Cell. */
+  hive: { up: "A" | "B"; count: number; need: number; tips: number };
   /** The robot's own answer for the up Cell. The exported OpMode starts by assuming A; only a look changes it here. `look`: the one that did. */
   known: { up: "A" | "B"; why: "reading" | "oldReading" | "noReading"; look?: string } = { up: "A", why: "noReading" };
   events: SimEvent[] = [];
@@ -30,12 +32,14 @@ export class World {
   mech: Mech = { front: { down: false, running: false }, back: { down: false, running: false }, arm: "UP" };
 
   constructor(private p: Project) {
+    this.hive = { up: "A", count: 0, need: p.robot.firstTipThreshold, tips: 0 };
     this.held = Math.min(PRELOAD, p.robot.capacity);
     this.pose = { x: p.start.x, y: p.start.y, theta: toRad(p.start.deg) };
-    this.balls = p.field.gardenBalls.map((b, i) => ({ id: `garden${i + 1}`, x: b.x, y: b.y, source: "garden", taken: false }));
+    const loose = (source: Ball["source"], at: Vec[]) => at.map(({ x, y }, i): Ball => ({ id: `${source}${i + 1}`, x, y, source, taken: false }));
+    this.balls = [...loose("garden", p.field.gardenBalls), ...loose("pollen", p.pollen ?? [])];
   }
 
-  /** Every garden ball within captureReach of a running mouth segment, until capacity. */
+  /** Every loose ball within captureReach of a running mouth segment, until capacity. */
   collect(t: number, stepId: string): void {
     const r = this.p.robot, { x, y, theta } = this.pose;
     const hx = Math.cos(theta), hy = Math.sin(theta), w = r.mouthWidth / 2;
@@ -76,8 +80,8 @@ export class World {
       this.claimed--;
       if (l.result === "miss") return false;
       if (l.cell !== h.up) l.result = "wasted";
-      else if (++h.count >= this.p.robot.tipThreshold) {
-        h.count = 0; h.tips++;
+      else if (++h.count >= h.need) {
+        h.count = 0; h.need = this.p.robot.tipThreshold; h.tips++;
         h.up = other(h.up);
         this.events.push({ t, stepId: l.stepId, type: "tip", cell: l.cell });
       }
@@ -109,7 +113,7 @@ export class World {
 
   /** Another robot turned the HIVE. */
   turn(up: "A" | "B"): void {
-    if (this.hive.up !== up) this.hive = { ...this.hive, up, count: 0 };
+    if (this.hive.up !== up) this.hive = { ...this.hive, up, count: 0, need: this.p.robot.tipThreshold };
   }
 
   takeFlower(t: number, stepId: string, flower: 1 | 2): void {

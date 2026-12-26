@@ -230,6 +230,16 @@ const drain = <T>(s: Search<T>): T => { for (;;) { const r = s.next(); if (r.don
 /** Every way something real can make the auto go, the plan first, and what must be assumed to get to the other steps. At most LIMIT. */
 export const outcomes = (p: Project): Outcome[] => drain(search(p));
 
+/** Each way the branches can go by shots alone, once, the plan first: no camera that fails, and nothing assumed. */
+export function routesOf(p: Project, list: Outcome[]): Outcome[] {
+  const out = new Map<string, Outcome>();
+  for (const o of list) {
+    const key = o.picks.map(k => `${k.stepId}:${k.side}`).join(), cause = [o.cause, ...o.also].find(way => way.every(c => c.kind === "miss" || c.kind === "asPlanned"));
+    if (cause && !out.has(key)) out.set(key, cause === o.cause ? o : { ...o, cause, opts: optsOf(cause), sim: simulate(unforced(p), optsOf(cause)) });
+  }
+  return [...out.values()];
+}
+
 /** Does what is being tested still happen in this run, which was made with it? */
 export const holds = (p: Project, sim: SimResult, cause: Cause[]): boolean => cause.every(c => {
   switch (c.kind) {

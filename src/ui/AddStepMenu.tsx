@@ -1,6 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
 import type { StepKind } from "../model/types";
-import { tripColor } from "./fieldGeom";
 import { Icon, type IconName } from "./Icon";
 import { landingTrip, stepBefore, type Spot } from "./tree";
 import { Key, Popover } from "./ui";
@@ -35,10 +34,11 @@ export function AddStepMenu({ spot, button, onChoose, onClose }: { spot: Spot; b
 
   useLayoutEffect(() => {
     const gap = document.querySelector(".gap.on") ?? button.current!; // a closed group hides its gaps
-    gap.scrollIntoView({ block: "nearest" });
+    gap.closest(".steps") && gap.scrollIntoView({ block: "nearest" });
     const at = gap.getBoundingClientRect(), need = input.current!.closest(".pop")!.getBoundingClientRect().height;
     const above = at.top - 2 * EDGE, below = innerHeight - at.bottom - 2 * EDGE, up = below < need && above > below;
-    setPlace(up ? { bottom: innerHeight - at.top + EDGE, maxHeight: above } : { top: at.bottom + EDGE, maxHeight: below });
+    const left = Math.max(EDGE, Math.min(at.left + 12, innerWidth - WIDTH - EDGE));
+    setPlace(up ? { left, bottom: innerHeight - at.top + EDGE, maxHeight: above } : { left, top: at.bottom + EDGE, maxHeight: below });
     input.current!.focus();
   }, [button]);
 
@@ -60,11 +60,10 @@ export function AddStepMenu({ spot, button, onChoose, onClose }: { spot: Spot; b
   };
 
   return (
-    <Popover onClose={onClose} anchor={button} className="add" style={{ position: "fixed", left: 16, width: WIDTH, ...place }}
+    <Popover onClose={onClose} anchor={button} className="add" style={{ position: "fixed", width: WIDTH, ...place }}
       onMouseDown={e => { if (e.target !== input.current) e.preventDefault(); /* the keys work only while the input has focus */ }}>
       <div className="ctx">
         <span className="where">{prev ? <>Insert after <b>{prev.name}</b></> : <>Insert as the <b>first step</b></>}</span>
-        {trip && <span className="swatch" style={{ background: tripColor(project, trip) }} />}
         <span>{[trip && `Trip ${trip}`, ghostAt !== null && `${(ghostAt / 1000).toFixed(1)} s`].filter(Boolean).join(" · ")}</span>
       </div>
       <div className="search">

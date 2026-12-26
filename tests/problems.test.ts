@@ -2,7 +2,7 @@ import { addLook, findStep, insertStep, newProject, newStep, removeStep, updateS
 import type { Branching, Project, Step, StepKind } from "../src/model/types";
 import { LIMIT, neverRuns, optsOf, outcomes, PLAN, withMiss, type Cause } from "../src/sim/outcomes";
 import { simulate } from "../src/sim/simulate";
-import { askText, entryAt, exportNow, problems as merged, problemsIn, runProblems, othersNow, safeExport, stillShown, survey, type Problem } from "../src/ui/problems";
+import { askText, exportNow, problems as merged, problemsIn, runProblems, othersNow, safeExport, stillShown, survey, type Problem } from "../src/ui/problems";
 import { branchAfterTip, flowerTrip, longWait, nested, shootOnly, tipOnce } from "./fixtures/projects";
 
 type Side = "a" | "b" | null;
@@ -15,16 +15,18 @@ const add = (p: Project, kind: StepKind, params: object = {}, owner: string | nu
 };
 const id = (p: Project, name: string): string => { let hit = ""; walk(p.steps, s => { if (s.name === name) hit = s.id; }); return hit; };
 const params = (p: Project, name: string, v: object) => updateStep(p, id(p, name), s => ({ ...s, params: { ...s.params, ...v } }) as Step);
-const robot = (p: Project, v: Partial<Project["robot"]>): Project => ({ ...p, robot: { ...p.robot, ...v } });
+const robot = (p: Project, v: Partial<Project["robot"]>): Project => ({ ...p, robot: { ...p.robot, ...(v.tipThreshold && { firstTipThreshold: v.tipThreshold }), ...v } });
 const to = (...points: To) => ({ waypoints: points.map(([x, y, deg = 0]) => ({ x, y, deg })) });
 /** The camera can judge from anywhere. */
 const clear = (p: Project) => robot(p, { hiveLookMaxMm: 5000 });
 
+/** What the robot runs into has its own tests, in crash.test.ts, and these autos weren't drawn to avoid it. */
+const uncrashed = (list: Problem[]) => list.filter(q => !/:hit-/.test(q.key));
 /** What the plan alone shows, at once. */
-const problems = (p: Project) => merged(p, simulate(p), { state: "checking" });
+const problems = (p: Project) => uncrashed(merged(p, simulate(p), { state: "checking" }));
 const found = (p: Project) => { const s = survey(p); for (;;) { const r = s.next(); if (r.done) return r.value; } };
 /** What there is to show once every outcome is known. */
-const all = (p: Project) => { const { list, problems } = found(p); return merged(p, simulate(p), safeExport(p, list), problems); };
+const all = (p: Project) => { const { list, problems } = found(p); return uncrashed(merged(p, simulate(p), safeExport(p, list), problems)); };
 const say = (list: Problem[]) => list.map(q => `${q.severity}: ${q.title}. ${q.detail}`);
 const titles = (list: Problem[]) => list.map(q => q.title);
 
@@ -118,7 +120,7 @@ describe("one run", () => {
     expect(problems(params(base, "look1", { timeoutMs: 200 }))).toMatchObject([{ stepId: pick, detail: "look1 gives up before it can read. Set its Give up after to 300 ms or more" }]);
     const blind: Cause[] = [{ kind: "blind", stepId: pick, look }], sim = simulate(base, optsOf(blind));
     expect(sim.picks.get(pick)!.why).toBe("noReading");
-    expect(runProblems(base, sim, blind)).toEqual([]);
+    expect(uncrashed(runProblems(base, sim, blind))).toEqual([]);
   });
   it("a HIVE branch with no look that no outcome reaches", () => {
     const base = clear(branchAfterTip()), bare = { ...removeStep(base, id(base, "look1")), startDelayMs: 28000 };
@@ -483,23 +485,6 @@ it("asks for a Cell in plain words", () => {
   let [r, side] = add(newProject("T"), "pickBySide");
   [r] = add(r, "shoot", {}, side, "a");
   expect(ask(r)).toEqual(["shoot1 is on the Low y side of pickBySide1, and no drive or flower there is sure to be over before it, so KAutos can't tell which Cell it aims at."]);
-});
-
-describe("the banner's entry", () => {
-  /** Keys in capitals are errors. */
-  const at = (...keys: string[]) => (was: { key: string; at: number; stepped?: boolean }) => entryAt(keys.map(key => ({ key, severity: key < "a" ? "error" : "warning" }) as Problem), was);
-  it("stays on the one being read while others come and go, and then on the one in its place", () => {
-    expect(at("a", "b", "c")({ key: "b", at: 0 })).toBe(1);
-    expect(at("a", "c")({ key: "b", at: 1 })).toBe(1);
-    expect(at("a")({ key: "b", at: 1 })).toBe(0);
-    expect(at("a", "b")({ key: "", at: 0 })).toBe(0);
-  });
-  it("an error takes it from a warning, unless the user stepped to that and it is still there", () => {
-    expect(at("E", "a", "b")({ key: "b", at: 1 })).toBe(0);
-    expect(at("E", "a", "b")({ key: "b", at: 1, stepped: true })).toBe(2);
-    expect(at("E", "a", "c")({ key: "b", at: 1, stepped: true })).toBe(0);
-    expect(at("D", "E", "a")({ key: "E", at: 0 })).toBe(1); // already on an error
-  });
 });
 
 it("problemsIn counts what is inside groups and both sides of a branch", () => {

@@ -4,7 +4,7 @@ import { DEFAULT_FIELD } from "../field/field";
 import { DEFAULT_SETTINGS, read, SETTINGS } from "../model/settings";
 import type { Pose, Project, Step, StepKind } from "../model/types";
 import { DEFAULT_INTAKE_POSE } from "../sim/build";
-import { REQUIRED, RULES, type Rule } from "./autoFile";
+import { POLLEN, REQUIRED, RULES, type Rule } from "./autoFile";
 
 export type PromptKind = "addToTeamCode" | "updateTeamCode" | "importFromTeamCode" | "checkNumbers";
 
@@ -102,10 +102,10 @@ type Params<K extends StepKind> = Extract<Step, { kind: K }>["params"];
 /** What each kind of step does, the Java it stands for, and what its values mean. */
 const ABOUT: { [K in StepKind]: { what: string; java: string; params: { [P in keyof Params<K>]-?: string } } } = {
   drive: {
-    what: "Drives along a path.", java: "`AdaptivePurePursuitAction` or `PurePursuitAction`, with one `addPosition` for each point",
+    what: "Drives along a path.", java: "`AdaptivePurePursuitAction` or `PurePursuitAction`, with one `addPosition` for each point, or `FollowPathAction`, with one `addPoint`",
     params: {
-      waypoints: "Every point it drives to, without the one it starts from. A named position in the Java becomes its numbers. An `addPosition` with gains after the heading gives only its position; list the gains as not in KAutos.", follower: '"adaptive" is `AdaptivePurePursuitAction`, "legacy" is `PurePursuitAction`.', timeoutMs: "`setMaxTimeOutMS`. Without it KAutos works one out.",
-      finalRadiusMm: "`setFinalSearchRadiusMM`.", angleLockDeg: "`setFinalAngleLockingThresholdDeg`.", planStart: "`setPlanStartPosition`. Leave it out: KAutos works it out.",
+      waypoints: "Every point it drives to, without the one it starts from. A named position in the Java becomes its numbers. An `addPosition` with gains after the heading gives only its position; list the gains as not in KAutos.", follower: '"adaptive" is `AdaptivePurePursuitAction`, "legacy" is `PurePursuitAction` and "followPath" is `FollowPathAction`.', timeoutMs: "`setMaxTimeOutMS` or `setTimeoutMs`. Without it KAutos works one out.",
+      finalRadiusMm: "`setFinalSearchRadiusMM`.", angleLockDeg: "`setFinalAngleLockingThresholdDeg`. `FollowPathAction` has neither of these two: leave them out for it.", planStart: "`setPlanStartPosition`. Leave it out: KAutos works it out.",
     },
   },
   shoot: {
@@ -118,7 +118,7 @@ const ABOUT: { [K in StepKind]: { what: string; java: string; params: { [P in ke
   },
   flower: {
     what: "Drives to a wall flower, pushes against it and takes its balls.", java: "`FullFlowerAction`",
-    params: { flower: `The one whose intake pose is nearest: ${[1, 2].map(n => `flower ${n} is at ${at(DEFAULT_INTAKE_POSE[n as 1 | 2])}`).join(", ")}.`, intakeTimeMs: "The time given to the constructor. Ignore `setIntakeTime`: the wait is already made from the constructor's time by then.", intakePose: "The first position given to the constructor. Without it KAutos uses the one above. An x and y of 0 usually mean that nobody measured it yet. The robot doesn't skip it: it would drive to that corner of the field. Leave the step out and list it.", flowerSideOnly: "The constructor's last value, when that is true or false. When the last value is a position instead, both intakes run and the robot never uses that position: write false, and list the position as not in KAutos.", planStart: "Leave it out: KAutos works it out." },
+    params: { flower: `The one whose intake pose is nearest: ${[1, 2].map(n => `flower ${n} is at ${at(DEFAULT_INTAKE_POSE[n as 1 | 2])}`).join(", ")}.`, intakeTimeMs: "The time given to the constructor. Ignore `setIntakeTime`: the wait is already made from the constructor's time by then.", intakePose: "The first position given to the constructor. Without it KAutos uses the one above. An x and y of 0 usually mean that nobody measured it yet. The robot doesn't skip it: it would drive to that corner of the field. Leave the step out and list it.", flowerSideOnly: "The constructor's last value, when that is true or false. When the last value is a position instead, both intakes run and the robot never uses that position: write false, and list the position as not in KAutos.", planStart: "Leave it out: KAutos works it out.", follower: 'Leave it out for `FullFlowerAction`. "followPath" is a set of the auto\'s own that does the same steps, but drives there with `FollowPathAction`.', via: 'Only with "followPath": the point it drives through just before the intake pose. Without it that is 100 mm higher in y than the intake pose.' },
   },
   pivot: { what: "Lowers or raises one intake.", java: "`IntakeModuleLower` or `IntakeModuleRaise`", params: { side: "`IntakeSide`.", pos: '"down" lowers it, "up" raises it.' } },
   wait: { what: "Waits.", java: "`WaitAction`", params: { ms: "How long." } },
@@ -181,7 +181,7 @@ ${FRAME}
 ## What to do
 
 1. Read the auto's class, and every class, method and constant it takes a value from. Work out each number the robot would really use, also when it comes from a constant or a sum. Read the source; don't guess from a name.
-2. Look at every drive among the auto's own actions. KAutos only has the \`drive\` and \`flower\` steps below. If a drive uses any other action, such as \`FollowPathAction\` or \`MoveStraightPIDAction\`, stop: write no file, tell me which drives those are, with file and line, and wait for my answer. The drives inside \`FullFlowerAction\` don't count, because it is one step. If I tell you to go on, leave them out and list them.
+2. Look at every drive among the auto's own actions. KAutos only has the \`drive\` and \`flower\` steps below. If a drive uses any other action, such as \`MoveStraightPIDAction\`, stop: write no file, tell me which drives those are, with file and line, and wait for my answer. The drives inside \`FullFlowerAction\` don't count, because it is one step. If I tell you to go on, leave them out and list them.
 3. Write the auto in the format below: the same steps, in the same order, waiting for the same steps.
 4. Never invent a value. When you can't find one, leave its key out and list it as missing. KAutos then uses the default given below, so I have to check it. If the key is required, KAutos won't take the file without it: ask me for the value before you write the file.
 5. When the Java leaves a value to the robot code, look up the default there and write that.
@@ -210,6 +210,7 @@ The file is \`{ "app": "kautos", "version": 1, "project": { … } }\`. The proje
 - \`alliance\`: "RED" or "BLUE". "RED" when left out.
 - \`start\`: ${RULES.drive.planStart.is}. Required. The Java usually has it as \`ROBOT_START_POS\`.
 - \`park\`: the same, usually \`PARK_POSITION\`. When left out, the auto gets KAutos' usual park position.
+- \`pollen\`: ${POLLEN}. Loose balls the auto picks up that aren't in the garden or a flower, such as an ally's preload. Leave it out when there are none. When the Java only has the place the robot drives to, put them there and list that you guessed.
 - \`startDelayMs\`: how long the auto waits before its first step, from 0 to 30000. ${startDelayMs} when left out.
 - \`forceParkMsLeft\`: how much of the 30 s is left when the robot drops everything and parks, from 0 to 30000. ${forceParkMsLeft} when left out.
 - \`steps\`: the list of steps. Required.
