@@ -14,6 +14,12 @@ export function resolveDeps(list: Step[]): Map<string, string[]> {
   return out;
 }
 
+/** The Flowers a look waits for only until the robot is parked in them, so it looks during the pickup. */
+export function parkedIn(list: Step[], s: Step, deps = resolveDeps(list)): Extract<Step, { kind: "flower" }>[] {
+  if (s.kind !== "look" || !s.params.whileParked) return [];
+  return list.filter((x): x is Extract<Step, { kind: "flower" }> => x.kind === "flower" && !!x.params.follower && deps.get(s.id)!.includes(x.id));
+}
+
 /** What must be over before each step can end: its dependencies, and for an intake with no time of its own the step it stops with. */
 export function endWaits(list: Step[]): Map<string, string[]> {
   const out = resolveDeps(list);

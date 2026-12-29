@@ -88,7 +88,7 @@ describe("moveTo", () => {
     const q = moveTo(insertStep(p, null, null, 4, section), named(p, "drive1").id, { owner: section.id, branch: null, index: 0 });
     expect(findStep(q, named(p, "drive1").id)!.parent!.id).toBe(section.id);
     expect(named(q, "intake1")).not.toHaveProperty("params.stopAfter");
-    expect(named(q, "shoot2").after).toEqual({ mode: "none" });
+    expect(named(q, "shoot2").after).toEqual({ mode: "custom", ids: [named(p, "shoot1").id] }); // what the drive waited for
     expect(() => simulate(q)).not.toThrow();
   });
 });

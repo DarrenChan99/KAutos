@@ -38,6 +38,14 @@ export function insertIndex(start: Vec, wps: Vec[], p: Vec): number {
   return Math.max(0, off.indexOf(Math.min(...off)));
 }
 
+/** Where a new bend goes between two places: beside the middle, so that there is a curve to see. */
+export function newBend(from: Vec, to: Vec, size: number): Vec {
+  const inside = (n: number) => tenth(Math.min(size, Math.max(0, n))), dx = to.x - from.x, dy = to.y - from.y, x = (from.x + to.x) / 2, y = (from.y + to.y) / 2;
+  const beside = (k: number) => ({ x: x - dy * k, y: y + dx * k }), out = ({ x, y }: Vec) => Math.max(-x, x - size, -y, y - size, 0);
+  const at = out(beside(0.3)) <= out(beside(-0.3)) ? beside(0.3) : beside(-0.3);
+  return { x: inside(at.x), y: inside(at.y) };
+}
+
 /** B_SHOOT_POS → B shoot pose */
 export function poseLabel(name: string): string {
   const words = name.toLowerCase().replaceAll("_", " ").replace(/\bpos$/, "pose");

@@ -158,6 +158,23 @@ export function validatePoseName(name: string): string | null {
   return null;
 }
 
+// ---- the shape of a drive's path
+/** More than any real curve needs. */
+export const MAX_BENDS = 8;
+type Shape = Pick<Waypoint, "curve" | "bends" | "heading">;
+
+/** A point put somewhere else, still reached the same way. */
+export const moved = ({ curve, bends, heading }: Waypoint, to: Waypoint): Waypoint => ({ ...to, ...(curve && { curve, ...(bends && { bends }) }), ...(heading && { heading }) });
+
+/** Changes how a drive gets to one of its points. Only the followPath follower can drive a curve or keep a heading, so that is what the drive then uses. */
+export const shapePoint = (p: Project, id: string, i: number, change: Shape): Project => updateStep(p, id, s => {
+  const was = s.kind === "drive" && s.params.waypoints[i];
+  if (!was) return s;
+  const { x, y, deg, pose, ...shape } = { ...was, ...change }, w = moved(shape as Waypoint, { x, y, deg, ...(pose !== undefined && { pose }) });
+  if (w.bends) w.bends = w.bends.slice(0, MAX_BENDS);
+  return { ...s, params: { ...s.params, waypoints: s.params.waypoints.with(i, w), ...((w.curve || w.heading) && { follower: "followPath" as const }) } };
+});
+
 // ---- pollen placed on the field by hand
 export const MAX_POLLEN = 40;
 
@@ -259,12 +276,24 @@ function dropRefs(p: Project, bad: (id: string) => boolean, only?: string): void
   });
 }
 
+/** Before `gone` leaves its list: what waited for it waits for what it waited for instead. Waiting for nothing, it would start with the auto. */
+function bridge(list: Step[], gone: Step): void {
+  const instead = resolveDeps(list).get(gone.id)!, next = list[list.indexOf(gone) + 1];
+  if (next?.after.mode === "withPrev") next.after = clone(gone.after); // it starts when that one did, not with the step before it
+  for (const s of list) {
+    if (s === gone || s.after.mode !== "custom" || !s.after.ids.includes(gone.id)) continue;
+    const ids = [...new Set(s.after.ids.flatMap(id => id === gone.id ? instead : [id]))].filter(id => id !== s.id && id !== gone.id);
+    s.after = ids.length ? { mode: "custom", ids } : { mode: "none" };
+  }
+}
+
 export function removeStep(p: Project, id: string): Project {
   const q = clone(p);
   const hit = findStep(q, id);
   if (!hit) return p;
   const gone = new Set<string>();
   walk([hit.step], s => gone.add(s.id));
+  bridge(hit.list, hit.step);
   hit.list.splice(hit.list.indexOf(hit.step), 1);
   dropRefs(q, s => gone.has(s));
   endIntakes(q);
@@ -305,9 +334,10 @@ export function moveStep(p: Project, id: string, owner: string | null, branch: B
   }
   const q = clone(p);
   const h = findStep(q, id)!;
-  h.list.splice(h.list.indexOf(h.step), 1);
   const dest = listOf(q, owner, branch);
   if (!dest) return p;
+  if (dest !== h.list) bridge(h.list, h.step);
+  h.list.splice(h.list.indexOf(h.step), 1);
   dest.splice(index, 0, h.step);
   if (dest !== h.list) {
     const sib = new Set(dest.map(x => x.id));

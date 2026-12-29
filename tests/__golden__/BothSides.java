@@ -290,7 +290,7 @@ public class BothSides extends KOpMode {
 
         IPurePursuitAction drive4 = new AdaptivePurePursuitAction(driveTrain);
         drive4.setName("drive4");
-        drive4.setPlanStartPosition(new Position(1206.09, 345.5, Math.toRadians(90)));
+        drive4.setPlanStartPosition(new Position(1205.01, 345.5, Math.toRadians(90)));
         drive4.addPosition(900, 1700, 0);
         drive4.setMaxTimeOutMS(4100);
         drive4.setFinalSearchRadiusMM(50);

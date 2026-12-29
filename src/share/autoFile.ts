@@ -1,8 +1,9 @@
 import { DEFAULT_FIELD, DEFAULT_POSES } from "../field/field";
 import { wrapDeg, type Vec } from "../field/geom";
-import { freeName, LIMITS, MAX_POLLEN, newProject, newStep, repair, validatePoseName, validateProjectName, validateStepName, walk } from "../model/project";
+import { freeName, LIMITS, MAX_BENDS, MAX_POLLEN, newProject, newStep, repair, validatePoseName, validateProjectName, validateStepName, walk } from "../model/project";
 import { DEFAULT_SETTINGS, FIELD_MAX, rangeOf, read, SETTINGS, write } from "../model/settings";
 import type { After, NamedPose, Pose, Project, Step, StepKind, Waypoint } from "../model/types";
+import { isShaped } from "../sim/pursuit";
 import { simulate } from "../sim/simulate";
 
 const APP = "kautos", VERSION = 1;
@@ -102,12 +103,19 @@ function readPose(v: unknown, key: string, at: At, ...more: string[]): Pose {
   const deg = DEG.read(o.deg, "deg", here);
   return { x: MM.read(o.x, "x", here), y: MM.read(o.y, "y", here), deg: Math.abs(deg) > 180 ? wrapDeg(deg) : deg };
 }
+const CURVE = oneOf("bezier", "spline"), TURNS = oneOf("constant", "tangent", "reverse");
 const points: Rule<Waypoint[]> = {
-  is: `a list, in driving order, of ${pose.is}`,
+  is: `a list, in driving order, of ${pose.is}. With the follower "followPath" a point can also have "curve", ${CURVE.is}, with "bends", a list of at most ${MAX_BENDS} \`{ "x", "y" }\`, and "heading", ${TURNS.is}`,
   read: (v, key, at) => list(v, key, MAX_POINTS, at).map((w, i) => {
-    const part = `point ${i + 1}`, out: Waypoint = readPose(w, part, at, "pose"), tag = (w as Obj).pose;
+    const part = `point ${i + 1}`, out: Waypoint = readPose(w, part, at, "pose", "curve", "bends", "heading"), { pose: tag, curve, bends, heading } = w as Obj, here = { ...at, part };
+    if (curve !== undefined) out.curve = CURVE.read(curve, "curve", here);
+    if (heading !== undefined) out.heading = TURNS.read(heading, "heading", here);
+    if (bends !== undefined) {
+      if (!out.curve) refuse("bends need a curve", here);
+      out.bends = readVecs(bends, "bends", MAX_BENDS, `bend %d of ${part}`, at);
+    }
     if (tag === undefined) return out;
-    if (!at.poses!.has(tag as string)) refuse(`there is no pose ${quoted(tag)}`, { ...at, part });
+    if (!at.poses!.has(tag as string)) refuse(`there is no pose ${quoted(tag)}`, here);
     return { ...out, pose: tag as string };
   }),
 };
@@ -123,7 +131,7 @@ export const RULES: { [K in StepKind]: { [P in keyof Params<K>]-?: Rule<NonNulla
   pivot: { side: oneOf("front", "back"), pos: oneOf("up", "down") },
   wait: { ms: MS },
   arm: { pos: oneOf("UP", "HOVER", "DOWN"), waitBeforeMs: MS, waitAfterMs: MS },
-  look: { cell: CELL, timeoutMs: MS },
+  look: { cell: CELL, timeoutMs: MS, whileParked: FLAG },
   section: { description: text },
   pickByHive: { cell: CELL, force: SIDE },
   pickBySide: { force: SIDE },
@@ -197,11 +205,13 @@ function readPoses(v: unknown): NamedPose[] {
 }
 
 export const POLLEN = `a list of \`{ "x", "y" }\`, with x and y in ${MM.is}, and ${MAX_POLLEN} at most`;
-function readPollen(v: unknown): Vec[] {
-  return list(v, "pollen", MAX_POLLEN).map((b, i) => {
-    const part = `pollen ${i + 1}`, o = obj(b, part);
-    known(o, ["x", "y"], { part });
-    return { x: MM.read(o.x, "x", { part }), y: MM.read(o.y, "y", { part }) };
+const readPollen = (v: unknown): Vec[] => readVecs(v, "pollen", MAX_POLLEN, "pollen %d", {});
+/** Places without a heading. `each`: what one is called, with its number for %d. */
+function readVecs(v: unknown, key: string, max: number, each: string, at: At): Vec[] {
+  return list(v, key, max, at).map((b, i) => {
+    const part = each.replace("%d", String(i + 1)), o = obj(b, part, at), here = { ...at, part };
+    known(o, ["x", "y"], here);
+    return { x: MM.read(o.x, "x", here), y: MM.read(o.y, "y", here) };
   });
 }
 
@@ -238,6 +248,7 @@ function readSteps(v: unknown, at: At, left: Left[]): Step[] {
         if (params[key] !== undefined) (step.params as Obj)[key] = rule.read(params[key], key, here);
         else if (CHOICES.includes(key)) left.push({ step, key });
       }
+      if (step.kind === "drive" && step.params.follower !== "followPath" && step.params.waypoints.some(isShaped)) refuse('only the follower "followPath" can drive a curve or a heading of its own', here);
       if (o.id !== undefined && UUID.test(str(o.id, "id", here)) && !ids.has(o.id as string)) step.id = o.id as string;
       ids.add(step.id);
       if (o.color !== undefined) { step.color = str(o.color, "color", here); if (!/^#[\da-f]{6}$/i.test(step.color)) refuse("color must be like #a1b2c3", here); }

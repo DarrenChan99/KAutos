@@ -1,12 +1,14 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { driveTimeoutMs, limitOf } from "../export/values";
 import { samePose } from "../export/fmt";
+import { exportDrive } from "../export/java";
 import { wrapDeg } from "../field/geom";
-import { addsLoop, INTAKE_MS, isDefaultPose, LIMITS, LOOK_TIMEOUT_MS, overBefore, poseProblem, posesOf, updateStep, findStep, validateProjectName, validateStepName } from "../model/project";
-import { neighbours, resolveDeps } from "../model/deps";
+import { addsLoop, INTAKE_MS, isDefaultPose, LIMITS, LOOK_TIMEOUT_MS, overBefore, poseProblem, posesOf, updateStep, findStep, MAX_BENDS, moved, shapePoint, validateProjectName, validateStepName } from "../model/project";
+import { neighbours, resolveDeps, parkedIn } from "../model/deps";
 import { withCause, withMiss, without, PLAN, type Cause, type Outcome } from "../sim/outcomes";
 import type { After, Branching, NamedPose, Pose, Project, Step, Waypoint } from "../model/types";
 import { DEFAULT_INTAKE_POSE, viaPose } from "../sim/build";
+import { isShaped, planPath } from "../sim/pursuit";
 import type { SimResult } from "../sim/simulate";
 import { poseAt } from "./fieldGeom";
 import { plural, sideCondition } from "../sim/words";
@@ -18,6 +20,7 @@ import { Icon } from "./Icon";
 import { NumField, TextField, TitleField } from "./NumField";
 import { problemsIn, type Problem } from "./problems";
 import type { Sel } from "./session";
+import { newBend } from "./snap";
 import { Dot, iconOf } from "./Deck";
 import { shownSide, startOf } from "./tree";
 import { Button, Seg, Stepper } from "./ui";
@@ -25,6 +28,7 @@ import { useSession } from "./useSession";
 
 const MS: Range = LIMITS.ms;
 const CELLS = [{ value: "A", label: "Cell A" }, { value: "B", label: "Cell B" }] as const;
+const CURVES = [{ value: "line", label: "Straight" }, { value: "bezier", label: "Bézier" }, { value: "spline", label: "Spline" }] as const;
 const SIDES = [{ value: "front", label: "Front" }, { value: "back", label: "Back" }] as const;
 
 interface Edit { project: Project; sim: SimResult; list: Outcome[]; apply: (fn: (p: Project) => Project) => void; select: (s: Sel) => void; showSide: (s: Branching, side: "a" | "b" | null) => void; test: Cause[] | null; startTest: (cause: Cause[]) => void; problems: Problem[] }
@@ -54,13 +58,13 @@ const Num = ({ children }: { children: ReactNode }) => <span className="num">{ch
 const OptMs = ({ label, value, fallback, range = MS, onChange }: { label: string; value: number | undefined; fallback?: number; range?: Range; onChange: (n: number | undefined) => void }) =>
   <Kv label={label}><NumField label={label} value={value} placeholder={fallback} unit="ms" range={range} onCommit={onChange} onClear={() => onChange(undefined)} /></Kv>;
 
-function PoseFields({ name = "", value, size, onChange }: { name?: string; value: Pose; size: number; onChange: (p: Pose) => void }) {
+function PoseFields({ name = "", value, size, turns = true, onChange }: { name?: string; turns?: boolean; value: Pose; size: number; onChange: (p: Pose) => void }) {
   const mm = { unit: "mm", range: { min: 0, max: size }, fmt: (n: number) => fmtNum(n, 1) };
   return (
     <div className="fields">
       <NumField tag="X" label={`${name} X`} value={value.x} {...mm} onCommit={x => onChange({ ...value, x })} />
       <NumField tag="Y" label={`${name} Y`} value={value.y} {...mm} onCommit={y => onChange({ ...value, y })} />
-      <NumField tag="Heading" label={`${name} heading`} value={value.deg} unit="°" fmt={n => fmtNum(n, 1)} onCommit={n => onChange({ ...value, deg: wrapDeg(n) })} />
+      {turns && <NumField tag="Heading" label={`${name} heading`} value={value.deg} unit="°" fmt={n => fmtNum(n, 1)} onCommit={n => onChange({ ...value, deg: wrapDeg(n) })} />}
     </div>
   );
 }
@@ -125,6 +129,7 @@ function StepPanel({ step, point, drawing, ...edit }: Edit & { step: Step; point
           if (!open) setTimeout(() => { const s = foot.current?.previousElementSibling; s?.scrollTo({ top: s.scrollHeight, behavior: "smooth" }); }, 120); // once it has begun to unfold
         }}>Advanced<span className={open ? "chev open" : "chev"}><Icon name="chev" size={14} /></span></button>}
         <span className="spacer" />
+        {step.kind === "drive" && step.params.waypoints.length > 0 && <CopyDrive step={step} project={project} list={edit.list} />}
         <button type="button" className="quiet" onClick={duplicateSelected}><Icon name="dup" />Duplicate</button>
         <DeleteStep step={step} />
       </footer>
@@ -187,7 +192,7 @@ function KindFields({ step, point, ...edit }: Edit & { step: Step; point?: numbe
   const { project, sim, apply, test, startTest } = edit;
   switch (step.kind) {
     case "drive": return <><Points step={step} at={point} {...edit} />
-      <Fld label="Follower"><Seg label="Follower" value={step.params.follower} options={[{ value: "adaptive", label: "Adaptive" }, { value: "legacy", label: "Legacy" }, { value: "followPath", label: "Follow path" }]} onChange={follower => setter(apply, step)({ follower })} /></Fld><DriveEnd step={step} project={project} sim={sim} /></>;
+      <Fld label="Follower"><Seg label="Follower" value={step.params.follower} options={[{ value: "adaptive", label: "Adaptive", off: onlyFollow(step) }, { value: "legacy", label: "Legacy", off: onlyFollow(step) }, { value: "followPath", label: "Follow path" }]} onChange={follower => setter(apply, step)({ follower })} /></Fld><DriveEnd step={step} project={project} sim={sim} /></>;
     case "shoot": {
       const { target } = step.params, shot = target === "auto" && sim.events.find(e => e.type === "shot" && e.stepId === step.id);
       const fired = sim.launches.filter(l => l.stepId === step.id).length, missed = test?.find(c => c.kind === "miss" && c.stepId === step.id), n = missed?.kind === "miss" ? missed.balls : 0;
@@ -290,13 +295,15 @@ function IntakeFields({ step, project, apply }: Edit & { step: Of<"intake"> }) {
 }
 
 function LookFields({ step, project, sim, apply }: Edit & { step: Of<"look"> }) {
-  const { cell, timeoutMs } = step.params, set = setter(apply, step), start = startOf(sim, step.id), max = project.robot.hiveLookMaxMm;
+  const { cell, timeoutMs, whileParked } = step.params, set = setter(apply, step), start = startOf(sim, step.id), max = project.robot.hiveLookMaxMm;
   const from = start === null ? null : poseAt(sim, start), to = cell === "A" ? project.field.cellA : project.field.cellB;
   const mm = from && Math.hypot(to.x - from.x, to.y - from.y);
+  const { list } = findStep(project, step.id)!, inFlower = parkedIn(list, { ...step, params: { ...step.params, whileParked: true } }).length > 0;
   return (
     <>
       <Fld label="Look at"><Seg label="Look at" value={cell} options={[...CELLS]} onChange={v => set({ cell: v })} /></Fld>
       <OptMs label="Give up after" value={timeoutMs} fallback={LOOK_TIMEOUT_MS} onChange={n => set({ timeoutMs: n })} />
+      {inFlower && <Line label="Flower"><label className="check"><input type="checkbox" checked={!!whileParked} onChange={e => set({ whileParked: e.target.checked || undefined })} /><span className="lbl">Look while picking up</span></label></Line>}
       <Kv label="Distance">{mm === null ? <span className="sec">Not reached</span> : <Num>{Math.round(mm)} mm</Num>}</Kv>
       {mm !== null && mm > max && <p className="why">Too far to trust: the camera can judge the HIVE from {fmtNum(max)} mm or closer.</p>}
     </>
@@ -364,14 +371,16 @@ function Points({ step, at, ...edit }: Edit & { step: Of<"drive">; at?: number }
   const set = (points: Waypoint[]) => setter(apply, step)({ waypoints: points });
   if (!waypoints.length) return <Line label="Points"><span className="sec">No points yet. Draw them with the pen on the left</span></Line>;
   return waypoints.map((w, i) => {
-    const on = i === at, pose = snapped(project, w), name = `Point ${i + 1}`;
+    const on = i === at, pose = snapped(project, w), name = `Point ${i + 1}`, put = (to: Waypoint) => set(waypoints.map((o, j) => j === i ? moved(o, to) : o));
     return (
       <div key={i} className={on ? "point on" : "point"}>
         <Line label={<button type="button" aria-pressed={on} title={on ? "Hide its position" : "Select this point"} onClick={() => select(on ? { kind: "step", id: step.id } : { kind: "waypoint", id: step.id, index: i })}>{name}</button>}>
-          <PoseFields name={name} value={w} size={project.field.size} onChange={({ x, y, deg }) => set(waypoints.map((o, j) => j === i ? { x, y, deg } : o))} />
+          <PoseFields name={name} value={w} size={project.field.size} turns={w.heading !== "tangent" && w.heading !== "reverse"} onChange={({ x, y, deg }) => put({ x, y, deg })} />
+          {!on && waypoints.length > 1 && <button type="button" className="quiet" title="Change the curve and the heading" onClick={() => select({ kind: "waypoint", id: step.id, index: i })}>{CURVES.find(c => c.value === (w.curve ?? "line"))!.label}<Icon name="chev" size={14} /></button>}
         </Line>
+        {(on || waypoints.length === 1) && <Shape step={step} at={i} {...edit} />}
         {on && <Line label="Position" className="use">
-          <UsePosition project={project} at={pose} onPick={q => set(waypoints.map((o, j) => j === i ? { x: q.x, y: q.y, deg: q.deg, pose: q.name } : o))} />
+          <UsePosition project={project} at={pose} onPick={q => put({ x: q.x, y: q.y, deg: q.deg, pose: q.name })} />
           {!pose && <SavePosition project={project} at={w} onSaved={saved => set(waypoints.map((o, j) => j === i ? { ...o, pose: saved } : o))} />}
           <button type="button" className="quiet" onClick={() => { set(waypoints.filter((_, j) => j !== i)); select({ kind: "step", id: step.id }); }}><Icon name="trash" />Delete point</button>
         </Line>}
@@ -380,11 +389,62 @@ function Points({ step, at, ...edit }: Edit & { step: Of<"drive">; at?: number }
   });
 }
 
+const onlyFollow = (s: Of<"drive">): string | null => s.params.waypoints.some(isShaped) ? "Only Follow path can drive a curve, or a heading that isn't linear" : null;
+
+/** How the robot gets to a point: the line it drives, and the way it faces meanwhile. */
+function Shape({ step, at, project, sim, apply }: Edit & { step: Of<"drive">; at: number }) {
+  const { waypoints } = step.params, w = waypoints[at]!, { size } = project.field, start = startPose(project, sim, step.id), from = waypoints[at - 1] ?? start;
+  const bends = w.bends ?? [], what = w.curve === "spline" ? "Through" : "Control", facing = w.heading === "reverse" ? "tangent" : w.heading ?? "linear";
+  const shape = (change: Pick<Waypoint, "curve" | "bends" | "heading">) => apply(p => shapePoint(p, step.id, at, change));
+  const more = () => newBend(bends.at(-1) ?? from, w, size);
+  const end = facing === "tangent" ? planPath(start, waypoints)[at]!.at(-1)!.deg : 0;
+  return (
+    <>
+      <Line label="Curve">
+        <Seg label="Curve" value={w.curve ?? "line"} options={[...CURVES]}
+          onChange={curve => shape(curve === "line" ? { curve: undefined, bends: undefined } : { curve, bends: bends.length ? bends : [more()] })} />
+        {w.curve && <button type="button" className="quiet" disabled={bends.length >= MAX_BENDS} onClick={() => shape({ bends: [...bends, more()] })}><Icon name="plus" />{what} point</button>}
+      </Line>
+      <Line label="Heading">
+        <Seg label="Heading" value={facing} options={[{ value: "linear", label: "Linear" }, { value: "constant", label: "Constant" }, { value: "tangent", label: "Tangential" }]}
+          onChange={to => shape({ heading: to === "linear" ? undefined : to })} />
+        {facing === "tangent" && <label className="check"><input type="checkbox" checked={w.heading === "reverse"} onChange={e => shape({ heading: e.target.checked ? "reverse" : "tangent" })} /><span className="lbl">Drive backward</span></label>}
+        <span className="sec">{facing === "linear" ? "Turns evenly on the way" : facing === "constant" ? `Faces ${fmtNum(w.deg, 1)}° all the way` : `Follows the path, ends at ${fmtNum(end, 1)}°`}</span>
+      </Line>
+      {w.curve && bends.map((b, j) => {
+        const name = `${what} ${j + 1}`, mm = { unit: "mm", range: { min: 0, max: size }, fmt: (n: number) => fmtNum(n, 1) }, to = (next: Partial<typeof b>) => shape({ bends: bends.with(j, { ...b, ...next }) });
+        return (
+          <Line key={j} label={name}>
+            <div className="fields">
+              <NumField tag="X" label={`${name} X`} value={b.x} {...mm} onCommit={x => to({ x })} />
+              <NumField tag="Y" label={`${name} Y`} value={b.y} {...mm} onCommit={y => to({ y })} />
+              <Button className="ghost icon" aria-label={`Delete ${name}`} title="Delete" onClick={() => shape({ bends: bends.toSpliced(j, 1) })}><Icon name="trash" /></Button>
+            </div>
+          </Line>
+        );
+      })}
+    </>
+  );
+}
+
+/** Copies the Java of this drive alone. */
+function CopyDrive({ step, project, list }: { step: Of<"drive">; project: Project; list: Outcome[] }) {
+  const { showToast } = useSession();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(exportDrive(project, step.id, list));
+      showToast({ text: `Copied the Java of ${step.name}`, brief: true });
+    } catch (e) { showToast({ text: `Couldn't copy: ${e instanceof Error ? e.message : String(e)}` }); }
+  };
+  return <button type="button" className="quiet" title="Copy the Java of this drive, to paste into any auto" onClick={copy}><Icon name="copy" />Copy Java</button>;
+}
+
 function DriveEnd({ step, project, sim }: { step: Of<"drive">; project: Project; sim: SimResult }) {
   const { waypoints } = step.params, last = waypoints.at(-1), span = sim.spans.get(step.id);
   if (!last) return null;
   const ms = span && !span.disabled ? (span.end ?? sim.forceParkT) - span.start : null, cut = span?.timedOut ? "timed out" : span?.cut ? "cut off" : null;
-  return <Line label="Drive"><span>{Math.round(pathLength(startPose(project, sim, step.id), waypoints))} mm{ms !== null && `, about ${fmtS(ms)}`}{cut && <span className="bad-ink">, {cut}</span>}</span></Line>;
+  const start = startPose(project, sim, step.id), path = waypoints.some(isShaped) ? planPath(start, waypoints).flat() : waypoints;
+  return <Line label="Drive"><span>{Math.round(pathLength(start, path))} mm{ms !== null && `, about ${fmtS(ms)}`}{cut && <span className="bad-ink">, {cut}</span>}</span></Line>;
 }
 
 /** The saved pose a point is on. A tag whose pose has moved away no longer counts, as in the export. */

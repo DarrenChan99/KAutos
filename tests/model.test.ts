@@ -1,7 +1,7 @@
 import { addsLoop, INTAKE_MS, repair, newProject, newStep, newStepAt, newStepsAt, updateStep, validateProjectName, validateStepName, validatePoseName, insertStep, removeStep, moveStep, findStep } from "../src/model/project";
 import { neighbours, resolveDeps, findCycles } from "../src/model/deps";
 import { Draft, History } from "../src/model/history";
-import type { Project, Step, StepKind } from "../src/model/types";
+import type { After, Project, Step, StepKind } from "../src/model/types";
 import { simulate } from "../src/sim/simulate";
 
 const wait = (id: string, after: Step["after"]): Step => ({ id, name: id, kind: "wait", after, params: { ms: 1 } });
@@ -164,7 +164,7 @@ test("moveStep across lists drops cross-list references", () => {
   expect(moved.after).toEqual({ mode: "none" });            // (a)
   expect(moved.params.stopAfter).toBeUndefined();           // (b)
   const r = findStep(q, "ref")!.step as any;                // (c)
-  expect(r.after).toEqual({ mode: "custom", ids: ["b"] });
+  expect(r.after).toEqual({ mode: "custom", ids: ["a", "b"] }); // what m waited for, not m
   expect(r.params.stopAfter).toBeUndefined();
   // same-list move keeps everything
   const s = moveStep(p, "m", null, null, 0);
@@ -328,4 +328,30 @@ it("neighbours are what a step waits for and what waits for it", () => {
 it("an auto can't have the name of a class its Java uses", () => {
   for (const name of ["DriveTrain", "Cell", "PickBySideAction", "Math"]) expect(validateProjectName(name)).toBe(`"${name}" is a class the Java uses. Choose another name`);
   for (const name of ["TwoTips", "Red", "Auto"]) expect(validateProjectName(name)).toBeNull();
+});
+
+describe("what waited for a step that goes", () => {
+  const list = (...steps: [id: string, after: After][]): Project => steps.reduce((p, [id, after]) => insertStep(p, null, null, 99, { ...newStep(p, "wait"), id, name: id, after }), newProject());
+  const custom = (...ids: string[]): After => ({ mode: "custom", ids }), prev: After = { mode: "prev" }, withPrev: After = { mode: "withPrev" };
+  const deps = (p: Project) => Object.fromEntries(resolveDeps(p.steps));
+  test("waits for what that one waited for", () => {
+    const p = list(["shot", prev], ["garden", custom("shot")], ["back", custom("garden")], ["look", custom("back")]);
+    expect(deps(removeStep(p, "garden"))).toEqual({ shot: [], back: ["shot"], look: ["back"] });
+    expect(deps(removeStep(p, "back"))).toEqual({ shot: [], garden: ["shot"], look: ["garden"] });
+    expect(deps(removeStep(removeStep(p, "garden"), "back"))).toEqual({ shot: [], look: ["shot"] });
+    expect(removeStep(p, "shot").steps[0]!.after).toEqual({ mode: "none" }); // it waited for nothing
+  });
+  test("keeps the others it waits for, each once", () => {
+    const p = list(["a", prev], ["b", custom("a")], ["c", custom("a")], ["d", custom("a", "b", "c")]);
+    expect(deps(removeStep(p, "b")).d).toEqual(["a", "c"]);
+  });
+  test("never waits for itself", () => expect(deps(removeStep(list(["a", custom("b")], ["b", custom("a")]), "a"))).toEqual({ b: [] }));
+  test("a step beside it doesn't start with the one before", () => {
+    expect(deps(removeStep(list(["shot", prev], ["drive", prev], ["intake", withPrev], ["raise", withPrev]), "drive"))).toEqual({ shot: [], intake: ["shot"], raise: ["shot"] });
+    expect(deps(removeStep(list(["x", prev], ["shot", prev], ["drive", custom("x")], ["intake", withPrev]), "drive")).intake).toEqual(["x"]);
+  });
+  test("the same when it moves to another list", () => {
+    const p = insertStep(list(["shot", prev], ["garden", custom("shot")], ["back", custom("garden")]), null, null, 99, { ...newStep(newProject(), "section"), id: "trip", name: "trip" });
+    expect(deps(moveStep(p, "garden", "trip", null, 0)).back).toEqual(["shot"]);
+  });
 });

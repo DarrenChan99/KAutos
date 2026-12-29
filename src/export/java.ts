@@ -1,12 +1,13 @@
-import type { NamedPose, Pose, Project, Step } from "../model/types";
-import { findCycles, resolveDeps } from "../model/deps";
-import { findStep, LOOK_TIMEOUT_MS, posesOf } from "../model/project";
+import type { NamedPose, Pose, Project, Step, Waypoint } from "../model/types";
+import { findCycles, resolveDeps, parkedIn } from "../model/deps";
+import { findStep, LOOK_TIMEOUT_MS, posesOf, walk } from "../model/project";
 import { DEFAULT_ROBOT } from "../field/robot";
 import { outcomes, PLAN, sameCause, type Outcome } from "../sim/outcomes";
-import { DEFAULT_INTAKE_POSE, viaPose } from "../sim/build";
+import { DEFAULT_INTAKE_POSE, facesFlower, viaPose } from "../sim/build";
+import { isShaped, planPath } from "../sim/pursuit";
 import { lowerFirst, whenText } from "../sim/words";
 import { cap, num, posExpr, samePose } from "./fmt";
-import { classHead, classTail, FLOWER_PICKUP, imports, initMethods, runOpModeHead, runOpModeTail, TEMPLATE_IDENTIFIERS } from "./template";
+import { classHead, classTail, CURVE_IMPORTS, FLOWER_PICKUP, FLOWER_PUSH_FORWARD, imports, initMethods, runOpModeHead, runOpModeTail, TEMPLATE_IDENTIFIERS } from "./template";
 import { aimsOf, cellOf } from "./aim";
 import { limitOf, startOf } from "./values";
 
@@ -14,7 +15,7 @@ export { num, posExpr } from "./fmt";
 
 const IND = "        ";
 
-interface Ctx { p: Project; list: Outcome[]; poses: NamedPose[]; builders: string[]; pickBySide: boolean; followPath: boolean; declared: Set<string> }
+interface Ctx { p: Project; list: Outcome[]; poses: NamedPose[]; builders: string[]; pickBySide: boolean; followPath: boolean; curves: boolean; declared: Set<string> }
 
 /** Record a Java identifier; two declarations of one name (or a builder method twice) would not compile. */
 function declare(ctx: Ctx, id: string): void {
@@ -29,7 +30,7 @@ export function errorHeader(n: number): string {
 /** `poses`: the ones the text can name. */
 function context(p: Project, list: Outcome[], poses: NamedPose[]): Ctx {
   if (p.unplaced) throw new Error("KAutos export: The robot isn't on the field yet. Choose where it starts first");
-  return { p, list, poses, builders: [], pickBySide: false, followPath: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
+  return { p, list, poses, builders: [], pickBySide: false, followPath: false, curves: false, declared: new Set(TEMPLATE_IDENTIFIERS) };
 }
 
 /** Every step list in the project: the top level, section children and branch lists. */
@@ -55,6 +56,35 @@ function planStart(ctx: Ctx, s: Step & { params: { planStart?: Pose } }, lastEnd
   return found ? { start: found.pose, note: source(ctx, "plan start", found.from) } : { start: lastEnd ?? ctx.p.start, note: " // plan start not simulated" };
 }
 
+/**
+ * The setPath of a drive with curves or headings of its own. It starts from the robot's pose at that moment, so it fits wherever the auto has got to.
+ * The follower's y and headings run the other way from ours: KalipsoFrame turns points over, and a heading changes its sign.
+ */
+function pathLines(ctx: Ctx, v: string, points: Waypoint[]): string[] {
+  const names = new Set<string>();
+  walk(ctx.p.steps, s => { names.add(s.name); });
+  const free = (name: string) => names.has(name) ? `${name}_` : name; // no lambda may reuse the name of a step's variable, and no step has a _
+  const tagged = (w: Waypoint) => ctx.poses.some(n => n.name === w.pose && samePose(n, w));
+  const pose = (w: Waypoint) => tagged(w) ? `KalipsoFrame.toPedro(${w.pose})` : `KalipsoFrame.toPedro(${num(w.x)}, ${num(w.y)}, Math.toRadians(${num(w.deg)}))`;
+  const point = (w: { x: number; y: number }) => `KalipsoFrame.toPedro(${num(w.x)}, ${num(w.y)}, 0).position()`;
+  const heading = (w: Waypoint) => {
+    const to = tagged(w) ? `${pose(w)}.heading` : `Math.toRadians(${num(-w.deg)})`;
+    return w.heading === "tangent" ? "Heading.tangent()" : w.heading === "reverse" ? "Heading.tangent().plus(Math.PI)"
+      : w.heading === "constant" ? `(${["part", "from", "onPath"].map(free).join(", ")}) -> ${to}` : `Heading.linearTo(${to})`;
+  };
+  const calls: string[][] = [];
+  for (let i = 0; i < points.length; i++) {
+    const w = points[i]!;
+    if (isShaped(w)) {
+      const bends = w.curve ? w.bends ?? [] : [];
+      calls.push([`.${w.curve ?? "line"}To(${heading(w)}`, ...bends.map(point), tagged(w) ? `${pose(w)}.position()` : point(w)]);
+    } else if (i > 0 && !isShaped(points[i - 1]!)) calls.at(-1)!.push(pose(w)); // rounds the corner, as addPoint does
+    else calls.push([".waypoints(DriveConstants.FOLLOWER.lookahead", pose(w)]);
+  }
+  const at = free("robot"), lines = calls.flatMap(c => c.map((x, i) => `${i ? "                " : "        "}${x}${i < c.length - 1 ? "," : ")"}`));
+  return [`${v}.setPath(${at} -> Path.from(${at})`, ...lines.slice(0, -1), `${lines.at(-1)});`];
+}
+
 /** `new` through the setters for one step (not deps, not addAction). Returns the lines and the drive end, if any. */
 function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; end?: Pose | null } {
   const v = s.name, named = `${v}.setName("${v}");`;
@@ -67,11 +97,13 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
       const timeout = q.timeoutMs !== undefined ? `${num(q.timeoutMs)});`
         : limit ? `${limit.ms});${source(ctx, "longest", limit.from)}` : `15000); // ${startOf(ctx.list, s.id) ? "always cut short by force park" : "not reached"} in the sim`;
       if (q.follower === "followPath") {
+        const curves = q.waypoints.some(isShaped);
         ctx.followPath = true;
-        return { end: q.waypoints.at(-1)!, lines: [
-          `FollowPathAction ${v} = new FollowPathAction(pathDrive);`,
+        ctx.curves ||= curves;
+        return { end: curves ? planPath(start, q.waypoints).at(-1)!.at(-1)! : q.waypoints.at(-1)!, lines: [
+          `FollowPathAction ${v} = new FollowPathAction(follower);`,
           named,
-          ...q.waypoints.map(w => ctx.poses.some(n => n.name === w.pose && samePose(n, w))
+          ...curves ? pathLines(ctx, v, q.waypoints) : q.waypoints.map(w => ctx.poses.some(n => n.name === w.pose && samePose(n, w))
             ? `${v}.addPoint(${w.pose}.getX(), ${w.pose}.getY(), Math.toDegrees(${w.pose}.getTheta()));`
             : `${v}.addPoint(${num(w.x)}, ${num(w.y)}, ${num(w.deg)});`),
           `${v}.setTimeoutMs(${timeout}`,
@@ -112,8 +144,10 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null): { lines: string[]; e
       const pose = posExpr(q.intakePose ?? DEFAULT_INTAKE_POSE[q.flower], ctx.poses);
       if (q.follower) {
         ctx.followPath = true;
-        if (!ctx.builders.includes(FLOWER_PICKUP)) { declare(ctx, "newFlowerPickup"); ctx.builders.push(FLOWER_PICKUP); }
-        return { lines: [`KActionSet ${v} = newFlowerPickup(${posExpr(viaPose(s), ctx.poses)}, ${pose}, ${num(q.intakeTimeMs)}, ${q.flowerSideOnly});`, named] };
+        if (!ctx.builders.includes(FLOWER_PICKUP)) { declare(ctx, "newFlowerPickup"); declare(ctx, "newFlowerPushIn"); ctx.builders.push(FLOWER_PICKUP); }
+        const front = facesFlower(ctx.p, s);
+        if (front && !ctx.builders.includes(FLOWER_PUSH_FORWARD)) { declare(ctx, "newFlowerPushInForward"); ctx.builders.push(FLOWER_PUSH_FORWARD); }
+        return { lines: [`KActionSet ${v} = newFlowerPickup(${posExpr(viaPose(s), ctx.poses)}, ${pose}, ${num(q.intakeTimeMs)}, ${q.flowerSideOnly}, newFlowerPushIn${front ? "Forward" : ""}());`, named] };
       }
       return { lines: [
         `FullFlowerAction ${v} = new FullFlowerAction(stopper, intake, ${num(q.intakeTimeMs)}, IntakeConfig.intakePower, flowerMech, driveTrain, ${pose}, ${q.flowerSideOnly});`,
@@ -187,7 +221,13 @@ function listLines(ctx: Ctx, list: Step[], set: string, top: boolean, lastEnd: P
   while (pending.length) {
     const i = pending.findIndex(s => cyc.has(s.id) || deps.get(s.id)!.every(d => declared.has(d)));
     const s = pending.splice(i, 1)[0]!;
-    const r = stepLines(ctx, s, deps.get(s.id)!.map(name), cyc.has(s.id), top, set, lastEnd);
+    const during = parkedIn(list, s, deps), waits = deps.get(s.id)!.map(id => name(id) + (during.some(f => f.id === id) ? "Parked" : ""));
+    const r = stepLines(ctx, s, waits, cyc.has(s.id), top, set, lastEnd);
+    if (list.some(x => parkedIn(list, x, deps).includes(s as never))) { // a look waits for the push into this Flower, so it gets a name
+      const v = `${s.name}Parked`;
+      declare(ctx, v);
+      r.lines = [`MoveStraightPIDAction ${v} = newFlowerPushIn();`, ...r.lines.map(l => l.replace("newFlowerPushIn());", `${v});`))];
+    }
     if (r.end) lastEnd = r.end;
     out.push(...(out.length ? [""] : []), ...r.lines);
     declared.add(s.id);
@@ -229,7 +269,7 @@ export function exportOpMode(p: Project, list: Outcome[] = outcomes(p)): string 
   ].join("\n");
   const errors = allLists(p.steps).reduce((n, l) => n + findCycles(l).size, 0);
   return (errors ? errorHeader(errors) + "\n" : "")
-    + imports(ctx.pickBySide, ctx.followPath)
+    + imports(ctx.pickBySide, ctx.followPath, ctx.curves)
     + classHead(p.name, num(p.forceParkMsLeft), poseFields, ctx.followPath)
     + initMethods(p.alliance, ctx.followPath)
     + runOpModeHead(num(p.startDelayMs))
@@ -250,4 +290,13 @@ export function exportSection(p: Project, sectionId: string, list: Outcome[] = o
   const deps = resolveDeps(hit.list).get(sectionId)!.map(id => hit.list.find(s => s.id === id)!.name);
   const { lines } = stepLines(ctx, hit.step, deps, findCycles(hit.list).has(sectionId), !par, set, null);
   return { method: ctx.builders.join("\n\n"), callLines: lines.map(l => IND + l).join("\n") };
+}
+
+/** Only the lines that make one drive, to paste into any OpMode with a `follower`. It names no poses, as with a section. */
+export function exportDrive(p: Project, id: string, list: Outcome[]): string {
+  const step = findStep(p, id)?.step;
+  if (step?.kind !== "drive") throw new Error(`No drive ${id}`);
+  const ctx = context(p, list, []), { lines } = stepBody(ctx, step, null);
+  const uses = ctx.curves ? CURVE_IMPORTS : "";
+  return [...(uses ? ["// Imports it needs:", ...uses.trimEnd().split("\n").map(l => `// ${l}`)] : []), ...lines].join("\n") + "\n";
 }

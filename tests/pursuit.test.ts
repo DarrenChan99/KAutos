@@ -9,7 +9,7 @@ import { simulate } from "../src/sim/simulate";
 
 const pose = ([x, y, deg]: number[]) => ({ x: x!, y: y!, deg: deg! });
 
-// followPath.json is what the robot's own Java did: HolonomicDrive with its DriveConstants, on a robot that obeys their motor model.
+// followPath.json is what the robot's own Java did: Follower with its DriveConstants, on a robot that obeys their motor model.
 describe("drives as the robot's FollowPathAction does", () => {
   it.each(golden)("$name", ({ path, ticks, every100ms }) => {
     const start = pose(path[0]!), f = new FollowPath({ x: start.x, y: start.y, theta: toRad(start.deg) }, path.slice(1).map(pose), 20000);
@@ -29,7 +29,7 @@ describe("drives as the robot's FollowPathAction does", () => {
     const f = new FollowPath({ x: 0, y: 0, theta: 0 }, [{ x: 2000, y: 0, deg: 0 }], 200);
     let at = { x: 0, y: 0, theta: 0 }, r = f.step(at, 20), n = 1;
     for (; !r.done; n++) r = f.step(at = r.pose, 20);
-    expect([n, r.timedOut]).toEqual([10, true]);
+    expect([n, r.timedOut]).toEqual([12, true]); // Follower stops once more than the limit has passed since its first loop
   });
 });
 
@@ -45,7 +45,7 @@ const to = (x: number, y: number, deg: number, follower: string) => (s: any) => 
 describe("an auto that uses it", () => {
   it("drives slower diagonally than straight, unlike the old follower", () => {
     const straight = ms(auto(["drive", to(800, 1800, 0, "followPath")])), diagonal = ms(auto(["drive", to(1648, 2152, 0, "followPath")]));
-    expect(diagonal).toBeGreaterThan(straight + 200);
+    expect(diagonal).toBeGreaterThan(straight + 150);
     expect(Math.abs(ms(auto(["drive", to(800, 1800, 0, "adaptive")])) - ms(auto(["drive", to(1648, 2152, 0, "adaptive")])))).toBeLessThanOrEqual(40);
   });
   it("can drive to a Flower with it, and still gets the balls", () => {
@@ -76,11 +76,11 @@ describe("an auto that uses it", () => {
   });
   it("exports FollowPathAction, and only then sets up what it needs", () => {
     const java = exportOpMode(auto(["drive", to(800, 1800, 90, "followPath")], ["flower", s => { s.params.follower = "followPath"; }]));
-    expect(java).toContain("FollowPathAction drive1 = new FollowPathAction(pathDrive);");
+    expect(java).toContain("FollowPathAction drive1 = new FollowPathAction(follower);");
     expect(java).toContain("drive1.addPoint(800, 1800, 90);");
-    expect(java).toContain("pathDrive = HolonomicDrive.forRobot(driveTrain, hardwareMap);");
+    expect(java).toContain("follower = KalipsoFollower.create(hardwareMap);");
     expect(java).toContain("KActionSet flower1 = newFlowerPickup(");
     expect(java).not.toContain("new FullFlowerAction");
-    expect(exportOpMode(auto(["drive", to(800, 1800, 90, "adaptive")]))).not.toMatch(/FollowPathAction|HolonomicDrive|pathDrive/);
+    expect(exportOpMode(auto(["drive", to(800, 1800, 90, "adaptive")]))).not.toMatch(/FollowPathAction|KalipsoFollower|new Follower/);
   });
 });

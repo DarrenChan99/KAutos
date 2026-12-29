@@ -94,6 +94,7 @@ export function Library({ button, onClose }: { button: RefObject<HTMLButtonEleme
                 {key === on
                   ? <button ref={more} type="button" tabIndex={-1} className="mo" aria-label={`More for ${name}`} aria-haspopup="menu" aria-expanded={key === menu} title="More (→)" onClick={e => { e.stopPropagation(); if (menu) back(); else setMenu(key); }}><Icon name="more" /></button>
                   : <span className="when">{ago(a!.updatedAt, now)}</span>}
+                <button type="button" tabIndex={-1} className="mo del" aria-label={`Delete ${name}`} title="Delete" onClick={e => { e.stopPropagation(); act.remove(key); }}><Icon name="trash" /></button>
               </div>
             ))}
           {found.length === 0 && <div className="empty-note">No auto matches "{query}"</div>}

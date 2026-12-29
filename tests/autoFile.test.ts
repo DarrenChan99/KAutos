@@ -185,7 +185,7 @@ describe("what is refused, and why", () => {
     ["children of a step that has none", steps({ ...REST, name: "rest", children: [REST] }), 'Step "rest": "children" isn\'t a setting of this kind of step'],
     ["a value of another kind", steps({ kind: "shoot", name: "fire", params: { finalRadiusMm: 50 } }), 'Step "fire": "finalRadiusMm" isn\'t a setting of this kind of step'],
     ["a value of another kind, beside params", steps({ ...go, ms: 5 }), 'Step "go": "ms" isn\'t a setting of this kind of step'],
-    ["a key in a point", steps({ ...go, params: { waypoints: [{ x: 1, y: 1, deg: 0, heading: 5 }] } }), 'Step "go": "heading" isn\'t a KAutos setting in point 1'],
+    ["a key in a point", steps({ ...go, params: { waypoints: [{ x: 1, y: 1, deg: 0, angle: 5 }] } }), 'Step "go": "angle" isn\'t a KAutos setting in point 1'],
     ["a key in a pose", file({ start: { ...START, X: 5 } }), '"X" isn\'t a KAutos setting in start. Did you mean "x"?'],
     ["a key in a named pose", file({ poses: [{ name: "P1", x: 1, y: 1, deg: 0, theta: 1 }] }), '"theta" isn\'t a KAutos setting in the pose P1'],
     ["a key in robot", file({ robot: { vmax: 2000 } }), '"vmax" isn\'t a KAutos setting in robot. Did you mean "vMax"?'],

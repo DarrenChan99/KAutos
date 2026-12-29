@@ -7,6 +7,7 @@ import { addsLoop, findStep, isBranch, updateStep, walk } from "../model/project
 import type { Project, Step } from "../model/types";
 import { isAssumed, picksWithoutLook, PLAN, sameCause, search, unreached, wasRight, type Cause, type Outcome } from "../sim/outcomes";
 import { looksBefore, shotWaitMs } from "../sim/build";
+import { isShaped } from "../sim/pursuit";
 import { crashes, touching } from "../sim/crash";
 import { obbCorners, obbOverlapsRect } from "../field/geom";
 import type { SimResult } from "../sim/simulate";
@@ -155,7 +156,7 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
     const span = sim.spans.get(s.id), stop = s.kind === "intake" && s.params.stopAfter ? steps.get(s.params.stopAfter) : undefined;
     // A group is cut because a step in it is, and an intake because the step that stops it isn't over.
     if (span?.cut && s.kind !== "section" && !isBranch(s) && !stop) add("cut", s, sim.forceParkT, `is still running at ${num(sim.forceParkT / 1000)} s`, "Force park stops it there. Shorten the auto or end this step sooner", { severity: "error" });
-    if (span?.timedOut !== undefined && !crossing.has(s.id)) add("timeout", s, span.timedOut, "hit its timeout", `It gave up at ${fmtS(span.timedOut)} before reaching its last point. ${s.kind === "flower" ? `Start it closer to Flower ${s.params.flower}` : "Raise its time limit or shorten its path"}`);
+    if (span?.timedOut !== undefined && !crossing.has(s.id)) add("timeout", s, span.timedOut, "hit its timeout", `It gave up at ${fmtS(span.timedOut)} before reaching its last point. ${s.kind === "flower" ? `Start it closer to Flower ${s.params.flower}` : s.kind === "drive" && s.params.waypoints.some(isShaped) ? "The robot can get stuck in a very tight bend. Make its curve gentler, or raise its time limit" : "Raise its time limit or shorten its path"}`);
     const skip = skipped(sim, s);
     if (skip !== null && s.kind === "drive") add("skip", s, span!.start, "doesn't move", `Its path is ${Math.floor(skip)} mm and Close enough is ${num(s.params.finalRadiusMm)} mm, so it is over at once. Set Close enough below ${Math.floor(skip)} mm`);
     // Settling at the end takes the robot about 600 ms, and each point 900 ms at most. A limit someone chose is only questioned under that.

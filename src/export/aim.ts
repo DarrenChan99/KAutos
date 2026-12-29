@@ -149,7 +149,7 @@ export function aimsOf(p: Project, shot: Step): Aims {
   /** Does `s` run whenever these do? */
   const runsWith = (s: Step, these: Step[]) => hits.get(s)!.every(h => !h.parent || !isBranch(h.parent) || these.some(x => isIn(x, h.list)));
   const path = (m: Mover): Vec[] => {
-    if (m.kind === "drive") return m.params.waypoints;
+    if (m.kind === "drive") return m.params.waypoints.flatMap(w => [...(w.curve && w.bends ? w.bends : []), w]); // a Bezier stays within its points
     const [at, end] = flowerPoses(p, m);
     return [{ x: at.x, y: at.y + 100 }, at, end];
   };

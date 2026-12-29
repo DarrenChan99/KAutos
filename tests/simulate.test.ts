@@ -1,7 +1,7 @@
 import { simulate } from "../src/sim/simulate";
 import { World } from "../src/sim/world";
 import { insertStep, newProject, newStep, newStepAt, removeStep, updateStep, walk } from "../src/model/project";
-import type { Project, Step } from "../src/model/types";
+import type { Project, Step, StepKind } from "../src/model/types";
 import { DEFAULT_POSES, flowerRect } from "../src/field/field";
 import { obbCorners, obbOverlapsRect } from "../src/field/geom";
 import { branchAfterTip, longWait, shootOnly, tipOnce } from "./fixtures/projects";
@@ -248,9 +248,13 @@ describe("looking at the HIVE", () => {
   const pickOf = (p: Project) => idOf(p, "pickByHive1");
   const withoutLook = () => { const p = branchAfterTip(); return removeStep(p, idOf(p, "look1")); };
 
-  it("a look takes hiveLookMs and the branch goes by what it saw", () => {
+  it("a look answers soonest when its Cell is up, later when it is down, and takes all its time from too far away", () => {
+    const p = branchAfterTip(), near = { ...p, robot: { ...p.robot, hiveLookMaxMm: 5000 } }, miss = { misses: { [idOf(p, "shoot2")]: 1 } };
+    const took = (q: Project, o = {}) => { const span = simulate(q, o).spans.get(idOf(p, "look1"))!; return span.end! - span.start; };
+    expect([took(near, miss), took(near), took(p)]).toEqual([p.robot.hiveLookMs, p.robot.hiveDownMs, 2000]);
+  });
+  it("the branch goes by what a look saw", () => {
     const p = branchAfterTip(), r = simulate(p), span = r.spans.get(idOf(p, "look1"))!;
-    expect(span.end! - span.start).toBe(p.robot.hiveLookMs);
     expect(r.events.find(e => e.type === "look")).toMatchObject({ t: span.end, cell: "A", up: "B" });
     expect(r.picks.get(pickOf(p))).toMatchObject({ side: "b", why: "reading", actual: "B" });
   });
@@ -299,4 +303,18 @@ describe("looking at the HIVE", () => {
     const p = branchAfterTip();
     expect(simulate(p, { force: { [pickOf(p)]: "a" } }).picks.get(pickOf(p))).toMatchObject({ side: "a", why: "forced", actual: "B" });
   });
+});
+
+it("deleting the drives between a shot and the look after it doesn't make the auto look before it has shot", () => {
+  const base = newProject("Garden");
+  let p: Project = { ...base, robot: { ...base.robot, firstTipThreshold: 3 } }, last: string | null = null;
+  const chain = (kind: StepKind, name: string, params: object) => { const s = { ...newStep(p, kind), name, after: last ? { mode: "custom", ids: [last] } : { mode: "prev" } } as Step; Object.assign(s.params, params); last = s.id; p = insertStep(p, null, null, 99, s); return s.id; };
+  const shot = chain("shoot", "shot", { target: "A" });
+  const drives = [chain("drive", "goToGarden", { waypoints: [{ x: 300, y: 3378, deg: 0 }] }), chain("drive", "goToGardenShoot", { waypoints: [{ x: 887, y: 3350, deg: 0 }] })];
+  const look = chain("look", "check", { cell: "A" }), pick = chain("pickByHive", "decide", { cell: "A" });
+  for (const gone of [[], [drives[0]!], [drives[1]!], drives]) {
+    const sim = simulate(gone.reduce(removeStep, p)), end = sim.spans.get(shot)!.end!;
+    for (const id of [...drives, look, pick]) if (!gone.includes(id)) expect(sim.spans.get(id)!.start).toBeGreaterThanOrEqual(end);
+    expect(sim.chosen.get(pick)).toBe("b"); // the shot tipped it
+  }
 });

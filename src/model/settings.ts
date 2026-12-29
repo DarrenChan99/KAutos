@@ -46,6 +46,7 @@ export const SETTINGS: { title: string; rows: Setting[] }[] = [
     { label: "Balls for Cell A's first tip", at: ["robot.firstTipThreshold"], unit: "", min: 1, max: 20, whole: true },
     { label: "Balls to tip a Cell", at: ["robot.tipThreshold"], unit: "", min: 1, max: 20, whole: true },
     ms("Camera look time", "robot.hiveLookMs", 5000, true),
+    { ...ms("Camera look time, Cell down", "robot.hiveDownMs", 5000), robot: { timed: "Timed at # ms without tags for a Cell that is down", constant: "HIVE_NO_TAGS_MS", file: "AprilTagConfig" } },
     { ...mm("Camera can judge the HIVE from", "robot.hiveLookMaxMm", 200, 5000, true), robot: { timed: "Looks are checked against # mm", constant: "HIVE_NO_TAGS_MAX_DIST_MM", file: "AprilTagConfig" } },
     { ...ms("Intake pivot time", "robot.pivotMs", 5000), robot: { timed: "Timed at # ms for an intake pivot", constant: "PIVOT_MOVE_MS", file: "IntakeConfig" } },
     ms("Flower arm time", "robot.servoMs", 5000, true),

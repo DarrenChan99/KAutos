@@ -4,7 +4,10 @@ import type { FieldParams } from "../field/field";
 import type { Vec } from "../field/geom";
 import type { RobotParams } from "../field/robot";
 
-export interface Waypoint extends Pose { pose?: string }
+/** How a drive gets to a point, as in the robot's Path. Only the followPath follower can do more than the default.
+ *  `curve`: without one it is a straight line. `bends`: what a Bezier is pulled toward, or what a spline goes through, before the point itself.
+ *  `heading`: without one it turns evenly to `deg`. "constant" faces `deg` all the way. "tangent" faces the way it drives, "reverse" the other way, and neither uses `deg`. */
+export interface Waypoint extends Pose { pose?: string; curve?: "bezier" | "spline"; bends?: Vec[]; heading?: "constant" | "tangent" | "reverse" }
 export type After = { mode: "prev" } | { mode: "withPrev" } | { mode: "custom"; ids: string[] } | { mode: "none" };
 interface Base { id: string; name: string; after: After; color?: string; note?: string; collapsed?: boolean }
 export type Step =
@@ -15,12 +18,13 @@ export type Step =
   | Base & { kind: "pivot"; params: { side: "front" | "back"; pos: "up" | "down" } }
   | Base & { kind: "wait"; params: { ms: number } }
   | Base & { kind: "arm"; params: { pos: "UP" | "HOVER" | "DOWN"; waitBeforeMs?: number; waitAfterMs?: number } }
-  | Base & { kind: "look"; params: { cell: "A" | "B"; timeoutMs?: number } }
+  | Base & { kind: "look"; params: { cell: "A" | "B"; timeoutMs?: number; whileParked?: boolean } }
   | Base & { kind: "section"; params: { description?: string }; children: Step[] }
   | Base & { kind: "pickByHive"; params: { cell: "A" | "B"; force?: "a" | "b" }; branches: { a: Step[]; b: Step[] } }   // a = whenUp, b = whenDown
   | Base & { kind: "pickBySide"; params: { force?: "a" | "b" }; branches: { a: Step[]; b: Step[] } };                // a = lowY, b = highY
 export type StepKind = Step["kind"];
 export type Branching = Extract<Step, { kind: "pickByHive" | "pickBySide" }>;
+/** A look with `whileParked` that waits for a flower with a `follower` starts once the robot is parked in it, not when the pickup is over. See parkedIn. */
 /** A flower without a `follower` drives there as FullFlowerAction does. `via`, only with one: the point it goes through on the way.
  *  `pollen`: loose balls placed by hand, such as the ones an ally leaves, beside the garden's.
  *  `unplaced`: a new auto whose `start` nobody has chosen yet. */

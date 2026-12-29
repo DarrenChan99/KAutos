@@ -1,10 +1,10 @@
-import type { Pose, Project, Step } from "../model/types";
-import { findCycles, resolveDeps } from "../model/deps";
+import type { Pose, Project, Step, Waypoint } from "../model/types";
+import { findCycles, resolveDeps, parkedIn } from "../model/deps";
 import { isBranch, LOOK_TIMEOUT_MS, walk } from "../model/project";
 import { obbCorners, toDeg, toRad, type Vec } from "../field/geom";
 import { PickAction, SimAction, SimSet, WaitSim, type SimCtx } from "./scheduler";
 import { DriveFollower } from "./follower";
-import { FollowPath } from "./pursuit";
+import { FollowPath, MoveStraight } from "./pursuit";
 import { other, type World } from "./world";
 
 /** Test settings. None of them changes the auto or the exported Java. */
@@ -66,11 +66,11 @@ class Seq extends SimAction {
 
 /** FLOWER_INTAKE_POSITION_1 and _2 in TwoTipSoloAuto. */
 export const DEFAULT_INTAKE_POSE: Record<1 | 2, Pose> = { 1: { x: 1209.27, y: 560.39, deg: 90 }, 2: { x: 472.62, y: 2372.19, deg: 0 } };
-type Wp = { x: number; y: number; deg: number };
 type Flower = Extract<Step, { kind: "flower" }>;
-type DriveOpts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; straight?: boolean; followPath?: boolean };
+type DriveOpts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; pushMm?: number; followPath?: boolean };
 
-const pushTarget = ({ x, y, deg }: Pose): Pose => ({ x: x - 300 * Math.cos(toRad(deg)), y: y - 300 * Math.sin(toRad(deg)), deg });
+const PUSH_IN_MM = 300;
+const pushTarget = ({ x, y, deg }: Pose, mm: number): Pose => ({ x: x + mm * Math.cos(toRad(deg)), y: y + mm * Math.sin(toRad(deg)), deg });
 
 /** The real straight move stalls against the flower: moves a pose whose footprint has passed the flower's front face back to it. */
 function stallAt({ robot, field }: Project, n: 1 | 2): (at: Pose) => Vec {
@@ -97,11 +97,18 @@ export const FLOWER_ARM_DELAY_MS = 1000;
 
 const intakePose = (s: Flower): Pose => s.params.intakePose ?? DEFAULT_INTAKE_POSE[s.params.flower];
 
-/** Where a flower takes the robot: its intake pose, then pushed back against the flower. */
+/** Does the robot face the flower at its intake pose? Then the arm is on the front and it pushes in forward. FullFlowerAction always backs in. */
+export function facesFlower({ field }: Project, s: Flower): boolean {
+  const { x, y, deg } = intakePose(s), to = field.flowers.find(f => f.id === s.params.flower)!.p;
+  return s.params.follower === "followPath" && Math.cos(toRad(deg)) * (to.x - x) + Math.sin(toRad(deg)) * (to.y - y) > 0;
+}
+const pushMm = (p: Project, s: Flower): number => facesFlower(p, s) ? PUSH_IN_MM : -PUSH_IN_MM;
+
+/** Where a flower takes the robot: its intake pose, then pushed against the flower. */
 /** The point a flower's drive goes through first: straight in front of the intake pose, unless it has its own. */
 export const viaPose = (s: Flower): Pose => { const at = intakePose(s); return s.params.follower && s.params.via || { ...at, y: at.y + 100 }; };
 export function flowerPoses(p: Project, s: Flower): [Pose, Pose] {
-  const at = intakePose(s), to = pushTarget(at);
+  const at = intakePose(s), to = pushTarget(at, pushMm(p, s));
   return [at, { ...to, ...stallAt(p, s.params.flower)(to) }];
 }
 
@@ -129,11 +136,11 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
   const reg = <T extends SimAction>(a: T): T => { actions.push(a); return a; };
 
   /** A follower phase built from the world pose when the phase starts; `clamp` may correct the pose after each step. */
-  const drive = (id: string, wps: () => Wp[], o: DriveOpts, flagTimeout = true, clamp?: () => void): Phase => {
-    let f: DriveFollower | FollowPath | undefined;
+  const drive = (id: string, wps: () => Waypoint[], o: DriveOpts, flagTimeout = true, clamp?: () => void): Phase => {
+    let f: DriveFollower | FollowPath | MoveStraight | undefined;
     return ctx => {
       if (!f) {
-        f = o.followPath ? new FollowPath(world.pose, wps(), o.timeoutMs) : new DriveFollower(world.pose, wps(), robot, o);
+        f = o.pushMm ? new MoveStraight(world.pose, o.pushMm, o.timeoutMs) : o.followPath ? new FollowPath(world.pose, wps(), o.timeoutMs) : new DriveFollower(world.pose, wps(), robot, o);
         if (!driveStarts.has(id)) {
           driveStarts.set(id, { x: world.pose.x, y: world.pose.y, deg: toDeg(world.pose.theta) });
           trails.set(id, []);
@@ -149,25 +156,26 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
   };
   const wait = (ms: number): Phase => (ctx, t0) => ctx.t - t0 >= ms;
 
+  const parked = new Set<string>(); // Flowers the robot has got into
   function flower(s: Flower): Phase[] {
-    const n = s.params.flower, ip = intakePose(s), stalled = stallAt(p, n), sides = sidesOf(s.params.flowerSideOnly ? "back" : "both");
+    const n = s.params.flower, ip = intakePose(s), stalled = stallAt(p, n), front = facesFlower(p, s), sides = sidesOf(s.params.flowerSideOnly ? front ? "front" : "back" : "both");
     const here = (): Pose => ({ x: world.pose.x, y: world.pose.y, deg: toDeg(world.pose.theta) });
     const stall = () => { world.pose = { ...stalled(here()), theta: world.pose.theta }; };
-    const back = () => [pushTarget(here())];
     // FullFlowerAction runs the arm DOWN → HOVER → DOWN (one servoMs each) by time from the step's start, whatever the robot is doing.
     let armT0 = -1;
     const withArm = (phase: Phase): Phase => (ctx, t0) => {
       if (armT0 < 0) armT0 = ctx.t + FLOWER_ARM_DELAY_MS;
       const e = ctx.t - armT0;
       if (e >= 0) world.mech.arm = e >= robot.servoMs && e < 2 * robot.servoMs ? "HOVER" : "DOWN";
-      if (e >= 0 && e < 3 * robot.servoMs) world.mech.back.partly = true; // FlowerMoveAction lifts the back pivot with each move, past IntakeModule
+      if (!front && e >= 0 && e < 3 * robot.servoMs) world.mech.back.partly = true; // FlowerMoveAction lifts the back pivot with each move, past IntakeModule
       return phase(ctx, t0);
     };
-    const pushDrive = drive(s.id, back, { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 1000, straight: true }, false, stall);
+    const pushDrive = drive(s.id, () => [], { finalRadiusMm: 0, angleLockDeg: 0, timeoutMs: 1000, pushMm: pushMm(p, s) }, false, stall);
     const phases: Phase[] = [
       () => { sides.forEach(x => { world.mech[x].down = world.mech[x].running = true; }); intakeId = s.id; return true; },
       drive(s.id, () => [viaPose(s), ip], { finalRadiusMm: 75, angleLockDeg: 15, timeoutMs: 5000, followPath: s.params.follower === "followPath" }),
       pushDrive,
+      () => { parked.add(s.id); return true; },
       wait(s.params.intakeTimeMs),
       ctx => { world.takeFlower(ctx.t, s.id, n); sides.forEach(x => { world.mech[x].running = false; }); return true; },
       ctx => ctx.t - armT0 >= 3 * robot.servoMs, // the step isn't over until the arm is
@@ -197,6 +205,14 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
     for (const s of list) {
       const a = byId.get(s.id)!;
       a.deps = deps.get(s.id)!.map(id => byId.get(id)!);
+      for (const f of parkedIn(list, s, deps)) { // until the robot is in the Flower, not until the pickup is over
+        const pickup = byId.get(f.id)!, into = reg(new Seq(`${s.id}:parked`, [() => parked.has(f.id)]));
+        into.deps = deps.get(f.id)!.map(id => byId.get(id)!);
+        if (gate && into.deps.length === 0) into.deps = [gate];
+        into.disabled = pickup.disabled;
+        a.deps = a.deps.map(d => d === pickup ? into : d);
+        out.push(into);
+      }
       if (gate && a.deps.length === 0) a.deps = [gate];
     }
     for (const [stop, id] of stops) stop.deps = [byId.get(id)!];
@@ -240,9 +256,14 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
       case "flower": return reg(new Seq(s.id, flower(s)));
       case "wait": return reg(new WaitSim(s.id, s.params.ms));
       case "look": {
-        const { cell, timeoutMs = LOOK_TIMEOUT_MS } = s.params, sees = !blind.includes(s.id) && robot.hiveLookMs <= timeoutMs;
+        const { cell, timeoutMs = LOOK_TIMEOUT_MS } = s.params, to = cell === "A" ? field.cellA : field.cellB;
+        // As HiveStateDetectionAction: an up Cell's tags answer at once, and no tags for hiveDownMs mean it is down. Too far away nothing answers, and
+        // the robot goes on with what it knew when the time is up. Taken as right here: `blind` and `misread` are for when it isn't.
+        const answerMs = (): number => Math.hypot(to.x - world.pose.x, to.y - world.pose.y) > robot.hiveLookMaxMm ? timeoutMs
+          : (turned.get(s.id) ?? world.hive.up) === cell ? robot.hiveLookMs : robot.hiveDownMs;
+        const sees = !blind.includes(s.id) && Math.min(robot.hiveLookMs, robot.hiveDownMs) <= timeoutMs;
         return reg(new Seq(s.id, [
-          wait(sees ? robot.hiveLookMs : timeoutMs),
+          (ctx, t0) => ctx.t - t0 >= (sees ? Math.min(answerMs(), timeoutMs) : timeoutMs),
           ctx => {
             const up = turned.get(s.id);
             if (up && sees) world.turn(up);

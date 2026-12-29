@@ -1,5 +1,5 @@
 import { insertStep, newProject, newStep, updateStep } from "../../src/model/project";
-import type { Project, Step, StepKind } from "../../src/model/types";
+import type { Project, Step, StepKind, Waypoint } from "../../src/model/types";
 import { DEFAULT_POSES } from "../../src/field/field";
 
 type Cfg = (s: any) => void;
@@ -116,5 +116,22 @@ export function branchInBranch(): Project {
     [p] = add(p, "drive", to([600, y, 0]), inner.id, side);
     [p] = add(p, "shoot", undefined, inner.id, side);
   }
+  return p;
+}
+
+/** Every shape a drive's path can have, in a straight run and in both sides of a branch. */
+export function curves(): Project {
+  let p = newProject("Curves"), pick: Step;
+  const drive = (waypoints: Waypoint[]): Cfg => s => { s.params.waypoints = waypoints; s.params.follower = "followPath"; };
+  [p] = add(p, "shoot", s => { s.params.target = "A"; });
+  [p] = add(p, "drive", drive([
+    { x: 700, y: 2900, deg: 180 },
+    { x: 600, y: 1700, deg: 0, curve: "bezier", bends: [{ x: 300, y: 2700 }, { x: 300, y: 2000 }], heading: "tangent" },
+    { x: 1191, y: 700, deg: 90, curve: "spline", bends: [{ x: 800, y: 1300 }, { x: 900, y: 900 }] },
+  ]));
+  [p] = add(p, "look", s => { s.params.cell = "A"; });
+  [p, pick] = add(p, "pickByHive");
+  [p] = add(p, "drive", drive([{ x: 500, y: 2600, deg: 0, curve: "spline", bends: [{ x: 700, y: 1600 }], heading: "reverse" }]), pick.id, "a");
+  [p] = add(p, "drive", drive([{ x: 900, y: 2600, deg: 90, curve: "bezier", bends: [{ x: 500, y: 1600 }], heading: "constant" }]), pick.id, "b");
   return p;
 }

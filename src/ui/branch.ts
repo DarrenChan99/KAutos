@@ -1,6 +1,7 @@
 import { findStep, isBranch, updateStep, validateStepName } from "../model/project";
 import type { Branching, Pose, Project, Step } from "../model/types";
 import { flowerPoses } from "../sim/build";
+import { isShaped, planPath } from "../sim/pursuit";
 import type { SimResult } from "../sim/simulate";
 import type { SimEvent } from "../sim/world";
 import { frameAt, poseAt } from "./fieldGeom";
@@ -23,7 +24,7 @@ const chain = (p: Project, sim: SimResult, list: Step[], from: Pose): Planned[] 
   const at = endOf(out) ?? from;
   if (s.kind === "section") return [...out, ...chain(p, sim, s.children, at)];
   if (isBranch(s)) return [...out, ...chain(p, sim, s.branches[shownSide(s, sim)], at)];
-  const to = s.kind === "drive" ? s.params.waypoints : s.kind === "flower" ? flowerPoses(p, s) : [];
+  const to = s.kind === "drive" ? s.params.waypoints.some(isShaped) ? planPath(at, s.params.waypoints).flat() : s.params.waypoints : s.kind === "flower" ? flowerPoses(p, s) : [];
   return to.length ? [...out, { id: s.id, pts: [at, ...to] }] : out;
 }, []);
 const endOf = (paths: Planned[]) => paths.at(-1)?.pts.at(-1);
