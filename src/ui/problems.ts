@@ -6,7 +6,7 @@ import { findCycles, resolveDeps } from "../model/deps";
 import { addsLoop, findStep, isBranch, updateStep, walk } from "../model/project";
 import type { Project, Step } from "../model/types";
 import { isAssumed, picksWithoutLook, PLAN, sameCause, search, unreached, wasRight, type Cause, type Outcome } from "../sim/outcomes";
-import { looksBefore, shotWaitMs } from "../sim/build";
+import { looksBefore } from "../sim/build";
 import { isShaped } from "../sim/pursuit";
 import { crashes, touching } from "../sim/crash";
 import { obbCorners, obbOverlapsRect } from "../field/geom";
@@ -167,7 +167,7 @@ export function runProblems(p: Project, sim: SimResult, cause: Cause[] = PLAN): 
     if ((s.kind === "intake" || s.kind === "flower") && span && !span.disabled) {
       const shot = [...steps.values()].find(x => {
         const on = x.kind === "shoot" && sim.spans.get(x.id);
-        return on && !on.disabled && sim.launches.some(l => l.stepId === x.id) && span.start >= on.start + shotWaitMs(x, p.robot) && span.start < (on.end ?? Infinity);
+        return on && !on.disabled && sim.launches.some(l => l.stepId === x.id) && span.start >= sim.feeds.get(x.id)! && span.start < (on.end ?? Infinity);
       });
       if (shot) add("feeding", s, span.start, `starts while "${shot.name}" is feeding`, `The robot closes the stopper when an intake starts, so balls may stay in. Start it after "${shot.name}"`);
     }

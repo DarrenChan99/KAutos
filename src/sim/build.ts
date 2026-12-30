@@ -67,7 +67,7 @@ class Seq extends SimAction {
 /** FLOWER_INTAKE_POSITION_1 and _2 in TwoTipSoloAuto. */
 export const DEFAULT_INTAKE_POSE: Record<1 | 2, Pose> = { 1: { x: 1209.27, y: 560.39, deg: 90 }, 2: { x: 472.62, y: 2372.19, deg: 0 } };
 type Flower = Extract<Step, { kind: "flower" }>;
-type DriveOpts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; pushMm?: number; followPath?: boolean };
+type DriveOpts = { finalRadiusMm: number; angleLockDeg: number; timeoutMs: number; pushMm?: number; followPath?: boolean; speed?: number };
 
 const PUSH_IN_MM = 300;
 const pushTarget = ({ x, y, deg }: Pose, mm: number): Pose => ({ x: x + mm * Math.cos(toRad(deg)), y: y + mm * Math.sin(toRad(deg)), deg });
@@ -121,6 +121,7 @@ export interface Built {
   driveStarts: Map<string, Pose>;
   trails: Map<string, Vec[]>;
   aims: Map<string, "A" | "B">;   // shoot id → the Cell it aims at
+  feeds: Map<string, number>;     // shoot id → when it starts to feed
   timedOut: Map<string, number>;  // drive and flower id → when its path ran out of time
   intakeId: () => string;         // ponytail: last-started intake owns collect events; per-side owners if two intakes overlap
 }
@@ -131,7 +132,8 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
   const hivePicks = new Map<string, HivePick>();
   const turned = new Map<string, "A" | "B">(); // look id → the Cell an assumption puts up before it
   walk(p.steps, s => { const to = assume[s.id]; if (to?.look && s.kind === "pickByHive") turned.set(to.look, to.side === "a" ? s.params.cell : other(s.params.cell)); });
-  const driveStarts = new Map<string, Pose>(), trails = new Map<string, Vec[]>(), timedOut = new Map<string, number>(), aims = new Map<string, "A" | "B">();
+  const driveStarts = new Map<string, Pose>(), trails = new Map<string, Vec[]>(), timedOut = new Map<string, number>(), aims = new Map<string, "A" | "B">(), feeds = new Map<string, number>();
+  let spun: { cell: "A" | "B"; t: number } | null = null; // what the last spinUp is for, until a shot uses it
   let intakeId = "";
   const reg = <T extends SimAction>(a: T): T => { actions.push(a); return a; };
 
@@ -140,7 +142,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
     let f: DriveFollower | FollowPath | MoveStraight | undefined;
     return ctx => {
       if (!f) {
-        f = o.pushMm ? new MoveStraight(world.pose, o.pushMm, o.timeoutMs) : o.followPath ? new FollowPath(world.pose, wps(), o.timeoutMs) : new DriveFollower(world.pose, wps(), robot, o);
+        f = o.pushMm ? new MoveStraight(world.pose, o.pushMm, o.timeoutMs) : o.followPath ? new FollowPath(world.pose, wps(), o.timeoutMs, o.speed) : new DriveFollower(world.pose, wps(), robot, o);
         if (!driveStarts.has(id)) {
           driveStarts.set(id, { x: world.pose.x, y: world.pose.y, deg: toDeg(world.pose.theta) });
           trails.set(id, []);
@@ -225,14 +227,28 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
     switch (s.kind) {
       case "drive":
         return reg(new Seq(s.id, [drive(s.id, () => s.params.waypoints, {
-          finalRadiusMm: s.params.finalRadiusMm, angleLockDeg: s.params.angleLockDeg, timeoutMs: s.params.timeoutMs ?? 15000, followPath: s.params.follower === "followPath",
+          finalRadiusMm: s.params.finalRadiusMm, angleLockDeg: s.params.angleLockDeg, timeoutMs: s.params.timeoutMs ?? 15000, followPath: s.params.follower === "followPath", speed: s.params.speed,
         })]));
       case "shoot": {
-        const gate = shotWaitMs(s, robot);
-        const total = gate + (s.params.shootTimeMs ?? robot.shotFeedMs);
+        const feedMs = s.params.shootTimeMs ?? robot.shotFeedMs, raise = s.params.raise ? sidesOf(s.params.raise) : [];
+        let gate = shotWaitMs(s, robot), total = gate + feedMs, raised = !raise.length;
         let cell: "A" | "B" | undefined, plan: { leaveT: number; landT: number }[] | undefined, next = 0;
         return reg(new Seq(s.id, [(ctx, t0) => {
-          if (!cell) aims.set(s.id, cell = world.resolveTarget(s.params.target));
+          if (!cell) {
+            aims.set(s.id, cell = world.resolveTarget(s.params.target));
+            // Taken as right: the shooter is as far along as if the shot had started with the spinUp.
+            if (spun?.cell === cell && s.params.gateMs === undefined) total = (gate = Math.max(0, gate - (t0 - spun.t))) + feedMs;
+            spun = null;
+            feeds.set(s.id, t0 + gate);
+          }
+          // The shot doesn't wait for the raise, so one that is slower is shown as over with the shot.
+          if (!raised && (ctx.t - t0 >= robot.pivotMs || ctx.t - t0 >= total)) {
+            raised = true;
+            for (const x of raise) {
+              world.mech[x].down = false;
+              if (x === "back") { world.mech.arm = "UP"; world.mech.back.partly = false; }
+            }
+          }
           if (ctx.t - t0 < gate) return false;
           plan ??= feed(world.claim(), ctx.t, t0 + Math.ceil(total / ctx.dt) * ctx.dt, ctx.dt);
           for (; next < plan.length && plan[next]!.leaveT <= ctx.t; next++) {
@@ -244,6 +260,7 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
           return true;
         }]));
       }
+      case "spinUp": return reg(new Seq(s.id, [ctx => { spun = { cell: s.params.cell, t: ctx.t }; return true; }]));
       case "intake": {
         const sides = sidesOf(s.params.side), ms = s.params.timeMs;
         return reg(new Seq(s.id, [(ctx, t0) => {
@@ -310,5 +327,5 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
   const delay = reg(new WaitSim("delayBeforeStart", p.startDelayMs));
   const main = new SimSet("main", [delay, ...buildList(p.steps, delay)]);
   const forcePark = reg(new Seq("forcePark", [drive("forcePark", () => [p.park], { finalRadiusMm: 50, angleLockDeg: 5, timeoutMs: 3000 })]));
-  return { main, forcePark, actions, picks, hivePicks, driveStarts, trails, aims, timedOut, intakeId: () => intakeId };
+  return { main, forcePark, actions, picks, hivePicks, driveStarts, trails, aims, feeds, timedOut, intakeId: () => intakeId };
 }

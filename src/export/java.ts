@@ -7,9 +7,9 @@ import { DEFAULT_INTAKE_POSE, facesFlower, viaPose } from "../sim/build";
 import { isShaped, planPath } from "../sim/pursuit";
 import { lowerFirst, whenText } from "../sim/words";
 import { cap, num, posExpr, samePose } from "./fmt";
-import { classTop, CURVE_IMPORTS, fixedPart, FLOWER_PICKUP, FLOWER_PUSH_FORWARD, GO_TO, imports, OPMODE_METHODS, TEMPLATE_CONSTANTS, TEMPLATE_IDENTIFIERS, type Needs } from "./template";
+import { classTop, CURVE_IMPORTS, fixedPart, FLOWER_PICKUP, FLOWER_PUSH_FORWARD, GO_TO, imports, OPMODE_METHODS, SPIN_UP, TEMPLATE_CONSTANTS, TEMPLATE_IDENTIFIERS, type Needs } from "./template";
 import { aimsOf, cellOf } from "./aim";
-import { limitOf, startOf } from "./values";
+import { limitOf, nextShotOf, startOf } from "./values";
 
 export { num, posExpr } from "./fmt";
 
@@ -31,7 +31,7 @@ export function errorHeader(n: number): string {
 /** `poses`: the ones the text can name. */
 function context(p: Project, list: Outcome[], poses: NamedPose[]): Ctx {
   if (p.unplaced) throw new Error("KAutos export: The robot isn't on the field yet. Choose where it starts first");
-  return { p, list, poses, builders: [], pickBySide: false, curves: false, needs: { followPath: false, goTo: false, flower: false, flowerForward: false }, declared: new Set(TEMPLATE_IDENTIFIERS),
+  return { p, list, poses, builders: [], pickBySide: false, curves: false, needs: { followPath: false, goTo: false, flower: false, flowerForward: false, spinUp: false }, declared: new Set(TEMPLATE_IDENTIFIERS),
     consts: [], taken: new Set([...TEMPLATE_CONSTANTS, ...posesOf(p).map(q => q.name)]) };
 }
 
@@ -112,6 +112,7 @@ function timeLimit(ctx: Ctx, s: Extract<Step, { kind: "drive" }>): { ms: string;
   return timeoutMs !== undefined ? { ms: num(timeoutMs), note: "" }
     : limit ? { ms: String(limit.ms), note: source(ctx, "longest", limit.from) } : { ms: "15000", note: ` // ${startOf(ctx.list, s.id) ? "always cut short by force park" : "not reached"} in the sim` };
 }
+const slower = (q: { speed?: number }): boolean => q.speed !== undefined && q.speed !== 1;
 // On the robot a drive without a path would never plan one, and only a planned one can time out, so it would never end.
 const needsPath = (s: Extract<Step, { kind: "drive" }>): void => { if (!s.params.waypoints.length) throw new Error(`KAutos export: "${s.name}" has no path. Draw its path or delete it`); };
 
@@ -127,13 +128,14 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null, parked: boolean): Bod
       const path = curves ? "" : one ? q.waypoints[0]!.pose! : constant(ctx, v, "PATH", `{${q.waypoints.map(w => position(ctx, w)).join(", ")}}`, "Position[]");
       const timeout = constant(ctx, v, "TIMEOUT_MS", limit.ms, "double", limit.note);
       if (q.follower === "followPath") {
+        const speed = slower(q) ? constant(ctx, v, "SPEED", num(q.speed!), "double", " // 1 is the usual speed") : null;
         ctx.needs.followPath = true;
         if (!curves) {
           ctx.needs.goTo = true;
-          return { type: "FollowPathAction", action: `goTo(${path}).setTimeoutMs(${timeout})`, end: q.waypoints.at(-1)! };
+          return { type: "FollowPathAction", action: `goTo(${path}).setTimeoutMs(${timeout})${speed ? `.setSpeedScale(${speed})` : ""}`, end: q.waypoints.at(-1)! };
         }
         ctx.curves = true;
-        return { type: "FollowPathAction", action: "new FollowPathAction(follower)", set: [...pathLines(ctx, v, q.waypoints), `${v}.setTimeoutMs(${timeout});`], end: planPath(start, q.waypoints).at(-1)!.at(-1)! };
+        return { type: "FollowPathAction", action: "new FollowPathAction(follower)", set: [...pathLines(ctx, v, q.waypoints), `${v}.setTimeoutMs(${timeout});`, ...(speed ? [`${v}.setSpeedScale(${speed});`] : [])], end: planPath(start, q.waypoints).at(-1)!.at(-1)! };
       }
       const point = free(ctx, "point");
       return { type: "IPurePursuitAction", action: `new ${q.follower === "legacy" ? "PurePursuitAction" : "AdaptivePurePursuitAction"}(driveTrain)`, end: q.waypoints.at(-1)!, set: [
@@ -151,7 +153,14 @@ function stepBody(ctx: Ctx, s: Step, lastEnd: Pose | null, parked: boolean): Bod
       if (q.readyTimeoutMs !== undefined) set.push(`${v}.setShooterReadyTimeoutMs(${ms("READY_MS", q.readyTimeoutMs)});`);
       const feed = q.shootTimeMs ?? ctx.p.robot.shotFeedMs;
       if (feed !== DEFAULT_ROBOT.shotFeedMs) set.push(`${v}.setShootTimeMs(${ms("FEED_MS", feed)});`); // IntakeConfig.shootTimeMS unless set
+      if (q.raise) set.push(`${v}.setRaiseIntake(${(q.raise === "both" ? ["front", "back"] : [q.raise]).map(x => `IntakeSide.${x.toUpperCase()}`).join(", ")});`);
       return { type: "ShootAllAction", action: "new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign)", set };
+    }
+    case "spinUp": {
+      const { cell, pose } = s.params, found = pose ? null : nextShotOf(ctx.list, s.id), at = pose ?? found?.pose ?? lastEnd ?? ctx.p.start;
+      const note = pose ? "" : found ? source(ctx, "next shot", found.from) : " // no shot after it in the sim";
+      ctx.needs.spinUp = true;
+      return { type: "Action", action: `spinUp(Cell.${cell}, ${ctx.poses.some(q => samePose(q, at)) ? posExpr(at, ctx.poses) : constant(ctx, v, "FROM", posExpr(at, []), "Position", note)})` };
     }
     case "intake": {
       const q = s.params, side = q.side === "both" ? "intake" : `intake.getModule(IntakeSide.${q.side.toUpperCase()})`;
@@ -233,6 +242,7 @@ function tidy(lines: string[]): string[] {
 function listLines(ctx: Ctx, list: Step[], set: string, top: boolean, lastEnd: Pose | null): { lines: string[]; end: Pose | null } {
   const deps = resolveDeps(list), cyc = findCycles(list), byId = new Map(list.map(s => [s.id, s]));
   const name = (id: string) => byId.get(id)!.name;
+  const feedOnly = (s: Step) => s.kind === "drive" && !!s.params.afterFeed && !cyc.size; // a step that is disabled doesn't disable what waits for its feed
   const declared = new Set<string>(), out: string[] = [];
   const stops = list.filter(s => s.kind === "intake" && s.params.stopAfter && byId.has(s.params.stopAfter)) as Extract<Step, { kind: "intake" }>[];
   const pending = [...list];
@@ -240,7 +250,7 @@ function listLines(ctx: Ctx, list: Step[], set: string, top: boolean, lastEnd: P
   while (pending.length) {
     const i = pending.findIndex(s => cyc.has(s.id) || deps.get(s.id)!.every(d => declared.has(d)));
     const s = pending.splice(i, 1)[0]!;
-    const during = parkedIn(list, s, deps), waits = [...new Set(deps.get(s.id)!)].map(id => name(id) + (during.some(f => f.id === id) ? "Parked" : ""));
+    const during = parkedIn(list, s, deps), waits = [...new Set(deps.get(s.id)!)].map(id => name(id) + (during.some(f => f.id === id) ? "Parked" : feedOnly(s) && byId.get(id)!.kind === "shoot" ? ".getFeedTime()" : ""));
     const r = stepLines(ctx, s, waits, cyc.has(s.id), top, set, lastEnd, list.some(x => parkedIn(list, x, deps).includes(s as never)));
     if (r.end) lastEnd = r.end;
     if (out.length && (r.lines.length > 1 || roomy)) out.push("");
@@ -297,7 +307,7 @@ export function exportSection(p: Project, sectionId: string, list: Outcome[] = o
   const ctx = context(p, list, []), top = !hit.parent;
   const deps = resolveDeps(hit.list).get(sectionId)!.map(id => hit.list.find(s => s.id === id)!.name);
   const { lines } = stepLines(ctx, hit.step, deps, findCycles(hit.list).has(sectionId), top, top ? "auto" : free(ctx, "set"), null);
-  const helpers = [...(ctx.needs.goTo ? [GO_TO] : []), ...(ctx.needs.flower ? [FLOWER_PICKUP] : []), ...(ctx.needs.flowerForward ? [FLOWER_PUSH_FORWARD] : [])];
+  const helpers = [...(ctx.needs.goTo ? [GO_TO] : []), ...(ctx.needs.flower ? [FLOWER_PICKUP] : []), ...(ctx.needs.flowerForward ? [FLOWER_PUSH_FORWARD] : []), ...(ctx.needs.spinUp ? [SPIN_UP] : [])];
   return { method: [...(ctx.consts.length ? [ctx.consts.join("\n")] : []), ...ctx.builders, ...helpers].join("\n\n"), callLines: tidy(lines).map(l => IND + l).join("\n") };
 }
 
@@ -313,6 +323,7 @@ export function exportDrive(p: Project, id: string, list: Outcome[]): string {
     named,
     ...curves ? pathLines(ctx, v, q.waypoints) : q.waypoints.map(w => `${v}.addPoint(${xyDeg(w)});`),
     `${v}.setTimeoutMs(${ms});${longest}`,
+    ...slower(q) ? [`${v}.setSpeedScale(${num(q.speed!)});`] : [],
   ] : [
     `IPurePursuitAction ${v} = new ${q.follower === "legacy" ? "PurePursuitAction" : "AdaptivePurePursuitAction"}(driveTrain);`,
     named,

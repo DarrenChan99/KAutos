@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { driveTimeoutMs, limitOf } from "../export/values";
+import { driveTimeoutMs, limitOf, nextShot } from "../export/values";
 import { samePose } from "../export/fmt";
 import { exportDrive } from "../export/java";
 import { wrapDeg } from "../field/geom";
@@ -207,6 +207,15 @@ function KindFields({ step, point, ...edit }: Edit & { step: Step; point?: numbe
         </>
       );
     }
+    case "spinUp": {
+      const set = setter(apply, step), { cell, pose } = step.params;
+      return (
+        <>
+          <Fld label="For Cell"><Seg label="For Cell" value={cell} options={[...CELLS]} onChange={v => set({ cell: v })} /></Fld>
+          <OptPose label="Shot from" auto="Next shot" value={pose} fallback={nextShot(sim, step.id) ?? project.start} size={project.field.size} onChange={pose => set({ pose })} />
+        </>
+      );
+    }
     case "intake": return <IntakeFields step={step} {...edit} />;
     case "pivot": {
       const set = setter(apply, step);
@@ -328,6 +337,8 @@ function advanced({ step, project, sim, list, apply }: Edit & { step: Step }): R
       return (
         <>
           <OptMs label="Time limit" value={q.timeoutMs} fallback={limit} onChange={n => set({ timeoutMs: n })} />
+          {q.follower === "followPath" && <Kv label="Speed"><NumField label="Speed" value={q.speed === undefined ? undefined : q.speed * 100} placeholder={100} unit="%" range={{ min: LIMITS.speed.min * 100, max: LIMITS.speed.max * 100 }} onCommit={n => set({ speed: n === 100 ? undefined : n / 100 })} onClear={() => set({ speed: undefined })} /></Kv>}
+          {(q.afterFeed || neighbours(findStep(project, step.id)!.list, step.id).waits.some(x => x.kind === "shoot")) && <Line label="Shot"><label className="check"><input type="checkbox" checked={!!q.afterFeed} onChange={e => set({ afterFeed: e.target.checked || undefined })} /><span className="lbl">Leave as the feed ends</span></label></Line>}
           {q.follower !== "followPath" && <><Kv label="Close enough"><NumField label="Close enough" value={q.finalRadiusMm} unit="mm" range={LIMITS.finalRadiusMm} onCommit={finalRadiusMm => set({ finalRadiusMm })} /></Kv>
           <Kv label="Heading within"><NumField label="Heading within" value={q.angleLockDeg} unit="°" range={LIMITS.angleLockDeg} onCommit={angleLockDeg => set({ angleLockDeg })} /></Kv>
           {planned(step, set)}</>}
@@ -341,6 +352,7 @@ function advanced({ step, project, sim, list, apply }: Edit & { step: Step }): R
           <OptMs label="Wait for shooter" value={q.readyTimeoutMs} fallback={1000} onChange={n => set({ readyTimeoutMs: n })} />
           <OptMs label="Feed time" value={q.shootTimeMs} fallback={robot.shotFeedMs} onChange={n => set({ shootTimeMs: n })} />
           <OptMs label="Shooter ready in" value={q.gateMs} fallback={Math.min(ready, robot.shotGateMs)} range={{ min: 0, max: ready }} onChange={n => set({ gateMs: n })} />
+          <Fld label="Raise intakes"><Seg label="Raise intakes" value={q.raise ?? "none"} options={[{ value: "none", label: "None" }, ...SIDES, { value: "both", label: "Both" }]} onChange={v => set({ raise: v === "none" ? undefined : v })} /></Fld>
         </>
       );
     }

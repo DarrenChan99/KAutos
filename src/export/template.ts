@@ -17,7 +17,7 @@ export const TEMPLATE_CONSTANTS = ["AUTO_LENGTH_MS", "USE_LIMELIGHT", "FORCE_PAR
 
 /** Methods the OpMode has or inherits. A method for a group or a branch can't have their names. */
 export const OPMODE_METHODS = [
-  "add", "goTo", "buildAuto", "initializeRobot", "initializeRobotConfig", "runOpMode", "initLoop", "stopEverythingButDrive", "newFlowerPushIn", "newFlowerPushInForward",
+  "add", "goTo", "buildAuto", "initializeRobot", "initializeRobotConfig", "runOpMode", "initLoop", "stopEverythingButDrive", "newFlowerPushIn", "newFlowerPushInForward", "spinUp",
   "addGoalStateTelemetry", "addOdometryTelemetry", "waitForStartPrecomputingPaths", "cleanupRobot", "updateActions", "isGamePadDriveJoystickZero", "isDriving",
   "waitForStart", "idle", "opModeIsActive", "opModeInInit", "isStarted", "isStopRequested", "init", "start", "stop", "loop", "requestOpModeStop", "getRuntime", "resetRuntime", "terminateOpModeNow",
   "internalPreInit", "internalPostInitLoop", "internalPostLoop", "getClass", "hashCode", "toString", "clone", "finalize", "notify", "notifyAll", "wait",
@@ -111,7 +111,7 @@ ${chart}
 `;
 
 /** What the auto uses of the parts that not every auto has. */
-export interface Needs { followPath: boolean; goTo: boolean; flower: boolean; flowerForward: boolean }
+export interface Needs { followPath: boolean; goTo: boolean; flower: boolean; flowerForward: boolean; spinUp: boolean }
 
 /** Everything below the chart. The import compares it with the file's. */
 export const fixedPart = (name: string, needs: Needs): string => `
@@ -126,7 +126,7 @@ ${banner("3. DON'T EDIT", "The same in every auto from KAutos. With changes here
     final double AUTO_LENGTH_MS = 30000;
     static final boolean USE_LIMELIGHT = true;
 ${initMethods(needs.followPath)}${runOpMode(name)}${classTail(name)}
-${[ADD, ...(needs.goTo ? [GO_TO] : []), ...(needs.flower ? [FLOWER_PICKUP] : []), ...(needs.flowerForward ? [FLOWER_PUSH_FORWARD] : [])].join("\n\n")}
+${[ADD, ...(needs.goTo ? [GO_TO] : []), ...(needs.flower ? [FLOWER_PICKUP] : []), ...(needs.flowerForward ? [FLOWER_PUSH_FORWARD] : []), ...(needs.spinUp ? [SPIN_UP] : [])].join("\n\n")}
 }
 `;
 
@@ -315,6 +315,19 @@ export const FLOWER_PUSH_FORWARD = `    /** Drives forward into the Flower: the 
         pushIn.setTimeoutMS(1000);
         pushIn.setFinishOnPass(true); // going too deep is fine: driving back would pull the robot out
         return pushIn;
+    }`;
+
+export const SPIN_UP = `    /** Gets the shooter ready for a shot at this Cell from this spot, wherever the robot is now. The shot itself goes by where the robot really is. */
+    private Action spinUp(Cell cell, Position shootFrom) {
+        return new Action() {
+            @Override
+            protected void update() {
+                shooterRun.setTargetPoint(ShooterConfig.targetPoint(cell));
+                shooterRun.setLaunchPoint(Turret.launcherPoint(shootFrom));
+                shooterRun.setShooterRunMode(ShooterRunMode.SHOOT_USING_FIXED_POINT);
+                isDone = true;
+            }
+        };
     }`;
 
 const classTail = (name: string): string => `

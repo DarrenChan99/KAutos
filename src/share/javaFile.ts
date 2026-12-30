@@ -185,7 +185,7 @@ interface Named extends Pose { pose?: string }
 const tidy = (n: number): number => Math.round(n * 1e6) / 1e6 || 0;
 
 class Reader {
-  readonly needs: Needs = { followPath: false, goTo: false, flower: false, flowerForward: false };
+  readonly needs: Needs = { followPath: false, goTo: false, flower: false, flowerForward: false, spinUp: false };
   readonly lines = new Map<string, number>(); // step → its line
   readonly called = new Set<string>();
   private busy = new Set<Expr>();
@@ -300,6 +300,14 @@ class Reader {
 
       const deps = new Set<string>();
       for (const w of from) {
+        if (w.k === "call" && w.o && w.f === "getFeedTime" && !w.args.length) {
+          const shot = varOf(w.o).step;
+          if (shot?.kind !== "shoot") return refuse(w.line, `${short(w.o)} isn't a shot`);
+          if (step.kind !== "drive") refuse(w.line, `only a drive can wait for ${short(w)}. Have ${step.name} wait for ${short(w.o)}`);
+          step.params.afterFeed = true;
+          deps.add(shot.name);
+          continue;
+        }
         const it = varOf(w), to = it.step ?? it.push?.flower;
         if (!to) return refuse(w.line, `nothing can wait for ${short(w)}`);
         if (it.push) {
@@ -308,6 +316,7 @@ class Reader {
         }
         deps.add(to.name);
       }
+      if (step.params.afterFeed) for (const w of from) if (w.k === "id" && varOf(w).step?.kind === "shoot") refuse(w.line, `${step.name} waits for the feed of one shot, so it can't wait for all of ${short(w)}. Use ${short(w)}.getFeedTime()`);
       if (step.params.whileParked) for (const w of from) {
         const s = varOf(w).step;
         if (s?.kind === "flower" && s.params.follower) refuse(w.line, "KAutos can't have a look wait for one Flower pickup and for the push into another");
@@ -363,6 +372,11 @@ class Reader {
       if (e.f === "goTo") {
         this.needs.goTo = this.needs.followPath = true;
         return { kind: "drive", params: { follower: "followPath", waypoints: e.args.flatMap(a => this.path(a)) } };
+      }
+      if (e.f === "spinUp") {
+        const [cell, from] = this.args(e, "spinUp(Cell.A, position)", null, null), { x, y, deg } = this.pose(from!);
+        this.needs.spinUp = true;
+        return { kind: "spinUp", params: { cell: this.choice(cell, "Cell", ["A", "B"], at), pose: { x, y, deg } } };
       }
       if (e.f === "newFlowerPickup") {
         const [before, spot, time, only, push] = this.args(e, "newFlowerPickup(before, spot, time, flower side only, push in)", null, null, null, null, null) as [Expr, Expr, Expr, Expr, Expr];
@@ -435,6 +449,10 @@ class Reader {
       q.target = old ?? (to.k === "call" && to.o && show(to.o) === "ShooterConfig" && to.f === "targetPoint" ? this.choice(to.args[0], "Cell", ["A", "B"], to.line) : unknown(to));
     } else if (step.kind === "shoot" && c.f === "setShooterReadyTimeoutMs") q.readyTimeoutMs = this.num(one());
     else if (step.kind === "shoot" && c.f === "setShootTimeMs") q.shootTimeMs = this.num(one());
+    else if (step.kind === "shoot" && c.f === "setRaiseIntake" && c.args.length) {
+      const sides = new Set(c.args.map(a => this.choice(a, "IntakeSide", ["FRONT", "BACK"], c.line)));
+      q.raise = sides.size > 1 ? "both" : [...sides][0]!.toLowerCase();
+    } else if (drive && path && c.f === "setSpeedScale") q.speed = this.num(one());
     else if (step.kind === "look" && c.f === "setKnownEndsOnTip" && show(one()) === "false") return;
     else if ((drive && !path || step.kind === "flower" && !path) && c.f === "setPlanStartPosition") { const { x, y, deg } = this.pose(one()); q.planStart = { x, y, deg }; }
     else if (drive && c.f === (path ? "addPoint" : "addPosition") && c.args.length === 3) points.push(this.xyDeg(c.args, false));
@@ -512,7 +530,7 @@ class Reader {
 /** Without what a text says: only logs and the names on the Driver Station have those. */
 const plain = (m: Member): string => m.toks.map(t => t.t === "str" ? '""' : t.v).join(" ");
 const FIXED = (needs: Needs): Member[] => members(tokens(`class X extends KOpMode {${fixedPart("X", needs)}`)).list;
-const ALL: Needs = { followPath: true, goTo: true, flower: true, flowerForward: true }, NONE: Needs = { followPath: false, goTo: false, flower: false, flowerForward: false };
+const ALL: Needs = { followPath: true, goTo: true, flower: true, flowerForward: true, spinUp: true }, NONE: Needs = { followPath: false, goTo: false, flower: false, flowerForward: false, spinUp: false };
 
 /** The file of an auto, from Java in the shape KAutos writes. `lineOf`: where a step is. */
 export function readJava(text: string): { file: unknown; lineOf: (step: string) => number | undefined } {

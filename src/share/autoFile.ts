@@ -128,8 +128,9 @@ const MS = num("ms", LIMITS.ms), CELL = oneOf("A", "B"), SIDE = oneOf("a", "b"),
 type Params<K extends StepKind> = Extract<Step, { kind: K }>["params"];
 /** Every value each kind of step takes, with what the inspector allows. A shot's `gateMs` may pass its `readyTimeoutMs`: the inspector lets that one be lowered later. */
 export const RULES: { [K in StepKind]: { [P in keyof Params<K>]-?: Rule<NonNullable<Params<K>[P]>> } } = {
-  drive: { waypoints: points, follower: oneOf("adaptive", "legacy", "followPath"), timeoutMs: MS, finalRadiusMm: num("mm", LIMITS.finalRadiusMm), angleLockDeg: num("degrees", LIMITS.angleLockDeg), planStart: pose },
-  shoot: { target: oneOf("auto", "A", "B"), readyTimeoutMs: MS, shootTimeMs: MS, gateMs: MS },
+  drive: { waypoints: points, follower: oneOf("adaptive", "legacy", "followPath"), timeoutMs: MS, finalRadiusMm: num("mm", LIMITS.finalRadiusMm), angleLockDeg: num("degrees", LIMITS.angleLockDeg), planStart: pose, speed: num("of the usual speed", LIMITS.speed), afterFeed: FLAG },
+  shoot: { target: oneOf("auto", "A", "B"), readyTimeoutMs: MS, shootTimeMs: MS, gateMs: MS, raise: oneOf("front", "back", "both") },
+  spinUp: { cell: CELL, pose },
   intake: { side: oneOf("front", "back", "both"), stopAfter: ref, timeMs: MS },
   flower: { flower: oneOf(1, 2), intakeTimeMs: MS, intakePose: pose, flowerSideOnly: FLAG, planStart: pose, follower: oneOf("followPath"), via: pose },
   pivot: { side: oneOf("front", "back"), pos: oneOf("up", "down") },

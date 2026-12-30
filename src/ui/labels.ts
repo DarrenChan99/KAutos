@@ -35,6 +35,7 @@ export function stepSummary(s: Step, p: Project): string {
   switch (s.kind) {
     case "drive": return plural(s.params.waypoints.length, "point");
     case "shoot": return s.params.target === "auto" ? "auto" : `Cell ${s.params.target}`;
+    case "spinUp": return `Cell ${s.params.cell}`;
     case "intake": {
       const { side, stopAfter, timeMs } = s.params, until = stopAfter && findStep(p, stopAfter)?.step.name;
       return until ? `${side} · until ${until}` : timeMs === undefined ? side : `${side} · ${timeMs} ms`;

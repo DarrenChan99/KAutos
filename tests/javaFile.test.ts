@@ -17,13 +17,18 @@ const run = (p: Project, force?: Record<string, "a" | "b">) => {
   const sim = simulate(p, force ? { force } : {}), name = (id: string) => findStep(p, id.split(":")[0]!)?.step.name ?? id;
   return { spans: [...sim.spans].map(([id, s]) => [name(id), s.start, s.end]).sort(), shots: sim.launches.map(l => [name(l.stepId), l.cell, l.landT]) };
 };
+/** The largest auto here: exporting it takes over a second, so it is done once. */
+const big = adaptive(), bigJava = exportOpMode(big);
 const noLoop = (): Project => { const p = nested(); return { ...p, steps: p.steps.filter(s => !s.name.startsWith("cyc")) }; };
 
-test.each([tipOnce, branchAfterTip, noLoop, flowerTrip, bothSides, branchInBranch, curves, adaptive])("%o comes back from its Java, and runs the same", make => {
+test.each([tipOnce, branchAfterTip, noLoop, flowerTrip, bothSides, branchInBranch, curves])("%o comes back from its Java, and runs the same", make => {
   const p = make(), java = exportOpMode(p), back = read(java);
   expect(code(exportOpMode(back))).toBe(code(java));
   expect(run(back)).toEqual(run(p));
 });
+test("so does the largest one", () => {
+  expect(code(exportOpMode(read(bigJava)))).toBe(code(bigJava));
+}, 20000);
 
 test("changes made by hand", () => {
   const java = exportOpMode(tipOnce())
@@ -49,7 +54,7 @@ test("a file it can't read is refused, with the line", () => {
 });
 
 test("a branch's methods have the names it was given, and Java's own names are left alone", async () => {
-  const p = adaptive(), java = exportOpMode(p);
+  const java = bigJava;
   await expect(java).toMatchFileSnapshot("./__golden__/AdaptiveRebuilt.java");
   expect(java).toContain("new PickByHiveAction(Cell.A, shot2AtA(), shot2AtB())");
   expect(step(read(java), "decideShot2").params).toEqual({ cell: "A", aName: "shot2AtA", bName: "shot2AtB" });
@@ -68,9 +73,35 @@ const routes = (steps: Step[]): { cells: string; sides: Record<string, "a" | "b"
   return all.flatMap(r => next.map(n => ({ cells: r.cells + n.cells, sides: { ...r.sides, ...n.sides } })));
 }, [{ cells: "", sides: {} }]);
 test("AdaptiveBranchingSoloAuto: 8 routes that shoot where the robot's chart does, and run the same after a trip through Java", () => {
-  const p = adaptive(), back = read(exportOpMode(p)), all = routes(p.steps);
+  const p = big, back = read(bigJava), all = routes(p.steps);
   expect(all.map(r => r.cells).sort()).toEqual(CHART);
   expect(routes(back.steps)).toEqual(all);
   const forced = (q: Project, sides: Record<string, "a" | "b">) => run(q, Object.fromEntries(Object.entries(sides).map(([name, side]) => [step(q, name).id, side])));
   for (const { sides } of all) expect(forced(back, sides)).toEqual(forced(p, sides));
+});
+
+test("a drive that leaves as the feed ends, at its own speed", () => {
+  const java = bigJava, swap = (from: string, to: string) => { const bad = java.replace(from, to); expect(bad).not.toBe(java); return why(bad); };
+  expect(java).toMatch(/goTo\(GARDEN\)\.setTimeoutMs\(GO_TO_GARDEN_TIMEOUT_MS\)\.setSpeedScale\(GO_TO_GARDEN_SPEED\), shot1\.getFeedTime\(\)\)/);
+  expect(java).toContain("shot1.setRaiseIntake(IntakeSide.FRONT, IntakeSide.BACK);");
+  expect(step(read(java), "goToGarden").params).toMatchObject({ speed: 0.3, afterFeed: true });
+  expect(swap("GO_TO_GARDEN_SPEED = 0.3", "GO_TO_GARDEN_SPEED = 3")).toMatch(/^Line \d+: Step "goToGarden": speed must be between/);
+  expect(swap("shot1.getFeedTime())", "shot1.getFeedTime(), shot1)")).toMatch(/can't wait for all of shot1/);
+});
+
+test("speed, an early spin-up and raised intakes in the sim", () => {
+  const p = structuredClone(big), slow = simulate(p, { force: { [step(p, "decideShot2").id]: "b" } }), garden = step(p, "goToGarden") as Extract<Step, { kind: "drive" }>, shot2 = step(p, "shot2B");
+  const ms = (sim: typeof slow, id: string) => { const s = sim.spans.get(id)!; return s.end! - s.start; };
+  const { start, end } = slow.spans.get(shot2.id)!, backAt = (t: number) => slow.frames.find(f => f.t === t)!.back.down;
+  expect([backAt(start), backAt(end! - 20)]).toEqual([true, false]);
+  delete garden.params.speed;
+  delete garden.params.timeoutMs;
+  expect(ms(simulate(p), garden.id)).toBeLessThan(ms(slow, garden.id));
+
+  const q = tipOnce(), shot = step(q, "shoot2"), late = simulate(q).feeds.get(shot.id)! - simulate(q).spans.get(shot.id)!.start;
+  const before = q.steps.filter(s => s.kind === "shoot" && s.id !== shot.id).map(s => s.id); // a shot uses up what was set before it
+  q.steps.push({ id: "spin", name: "spin", kind: "spinUp", after: { mode: "custom", ids: before }, params: { cell: simulate(q).aims.get(shot.id)! } });
+  const early = simulate(q), wait = early.feeds.get(shot.id)! - early.spans.get(shot.id)!.start;
+  expect(late).toBeGreaterThan(0);
+  expect(wait).toBeLessThan(late);
 });

@@ -16,7 +16,7 @@ import { useReel } from "./useReel";
 import { useSession } from "./useSession";
 
 const ICON: Record<Exclude<Step["kind"], "pivot" | "arm">, IconName> = {
-  drive: "route", shoot: "target", intake: "intake", flower: "push", wait: "wait", look: "eye", section: "file", pickByHive: "branch", pickBySide: "branch",
+  drive: "route", shoot: "target", spinUp: "rotate", intake: "intake", flower: "push", wait: "wait", look: "eye", section: "file", pickByHive: "branch", pickBySide: "branch",
 };
 export const iconOf = (s: Step): IconName => s.kind === "pivot" ? s.params.pos : s.kind === "arm" ? (s.params.pos === "UP" ? "up" : "down") : ICON[s.kind];
 

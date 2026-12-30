@@ -177,7 +177,10 @@ export function planPath(start: Pose, points: Waypoint[]): Pose[][] {
 
 const toWheels = ({ vx, vy, omega }: Speeds): number[] => { const t = LEVER_ARM * omega; return [vx - vy - t, vx + vy + t, vx + vy - t, vx - vy + t]; };
 const largest = (wheels: number[]) => Math.max(...wheels.map(Math.abs));
-const maxSpeed = (direction: Speeds) => SPEED_FRACTION * (VOLTS - KS) / (KV * largest(toWheels(direction)));
+/** setSpeedScale of the path being worked on. As on the robot every path shares the limits, and they are only lower while this one is updated. */
+let scale = 1;
+function scaled<T>(to: number, work: () => T): T { scale = to; try { return work(); } finally { scale = 1; } }
+const maxSpeed = (direction: Speeds) => scale * SPEED_FRACTION * (VOLTS - KS) / (KV * largest(toWheels(direction)));
 const maxAccel = (direction: Speeds, speed: number) => {
   const wheel = largest(toWheels(direction));
   return Math.max(0, Math.min(MAX_ACCEL, (VOLTS - KS - KV * wheel * speed) / KA) / wheel);
@@ -219,7 +222,7 @@ function profile(poses: P[]): Point[] {
     const from = Math.max(i - 1, 0), to = Math.min(i + 1, n - 1), a = poses[from]!, b = poses[to]!, span = distance[to]! - distance[from]!;
     const rate = turn(a.h, b.h) / span, bend = Math.abs(curvature(poses, i - 1) + curvature(poses, i) + curvature(poses, i + 1)) / 3;
     const direction = toRobot({ vx: (b.x - a.x) / span, vy: (b.y - a.y) / span, omega: rate }, poses[i]!.h);
-    const limit = Math.min(MAX_SPEED, maxSpeed(direction), approachSpeed(distance[n - 1]! - distance[i]!, POSITION_KP, MAX_ACCEL), bend > 1e-9 ? Math.sqrt(MAX_ACCEL / bend) : Infinity);
+    const limit = Math.min(scale * MAX_SPEED, maxSpeed(direction), approachSpeed(distance[n - 1]! - distance[i]!, POSITION_KP, MAX_ACCEL), bend > 1e-9 ? Math.sqrt(MAX_ACCEL / bend) : Infinity);
     speed = Math.min(limit, Math.sqrt(speed * speed + 2 * maxAccel(direction, 0) * (distance[to]! - distance[i]!)));
     out[i] = { pose: poses[i]!, distance: distance[i]!, rate, speed };
   }
@@ -259,14 +262,16 @@ type StepResult = { pose: RobotPose; done: boolean; timedOut: boolean };
 const PURE_TURN: Speeds = { vx: 0, vy: 0, omega: 1 };
 
 export class FollowPath {
-  private legs: Point[][];
+  private legs: Point[][] = [];
   private leg = 0;
   private index = 0;
   private command: Speeds | null = null; // the field velocity last asked for
   private elapsed = 0;
   private motors = new Motors();
 
-  constructor(start: RobotPose, points: Waypoint[], private timeoutMs: number) {
+  constructor(start: RobotPose, points: Waypoint[], private timeoutMs: number, private speed = 1) { scaled(speed, () => this.plan(start, points)); }
+
+  private plan(start: RobotPose, points: Waypoint[]): void {
     if (points.some(isShaped)) { this.legs = legsOf(shaped(toPedro(start), points), toPedro(start)); return; } // setPath, always from the robot
     const to = points.map(w => toPedro({ x: w.x, y: w.y, theta: toRad(w.deg) })), here = toPedro(start), away = !to[0] || dist(here, to[0]) > POSITION_TOLERANCE;
     const from = away ? here : to[0]!;
@@ -276,7 +281,7 @@ export class FollowPath {
   }
 
   step(pose: RobotPose, dtMs: number): StepResult {
-    const dt = dtMs / 1000, volts = this.control(toPedro(pose), dt), timedOut = !!volts && this.elapsed > this.timeoutMs;
+    const dt = dtMs / 1000, volts = scaled(this.speed, () => this.control(toPedro(pose), dt)), timedOut = !!volts && this.elapsed > this.timeoutMs;
     this.elapsed += dtMs;
     if (!volts || timedOut) return { pose: { ...pose }, done: true, timedOut };
     return { pose: this.motors.move(pose, volts, dt), done: false, timedOut: false };
@@ -298,7 +303,7 @@ export class FollowPath {
 
     const { rim } = this.motors, now: Speeds = { vx: rim[0]!, vy: -rim[1]!, omega: -rim[2]! / LEVER_ARM };
     const last = this.command ? toRobot(this.command, pose.h) : now, lastSpeed = Math.max(0, last.vx * direction.vx + last.vy * direction.vy);
-    const limit = ending ? Math.min(MAX_SPEED, approachSpeed(toTarget, POSITION_KP, MAX_ACCEL)) : closest.speed;
+    const limit = ending ? Math.min(scale * MAX_SPEED, approachSpeed(toTarget, POSITION_KP, MAX_ACCEL)) : closest.speed;
     const speed = Math.min(limit, lastSpeed + maxAccel(direction, lastSpeed) * dt), accel = clamp((speed - lastSpeed) / dt, MAX_ACCEL);
     const dx = direction.vx * speed - last.vx, dy = direction.vy * speed - last.vy, change = Math.hypot(dx, dy), most = Math.SQRT2 * MAX_ACCEL * dt, share = change > most ? most / change : 1;
 

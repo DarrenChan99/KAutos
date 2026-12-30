@@ -16,7 +16,7 @@ export const INTAKE_MS = 1500;
 /** How long a look waits for the camera unless the step says. */
 export const LOOK_TIMEOUT_MS = 2000;
 /** What the inspector and an imported file allow. */
-export const LIMITS = { ms: { min: 0, max: 30000 }, finalRadiusMm: { min: 5, max: 500 }, angleLockDeg: { min: 1, max: 180 } };
+export const LIMITS = { ms: { min: 0, max: 30000 }, finalRadiusMm: { min: 5, max: 500 }, angleLockDeg: { min: 1, max: 180 }, speed: { min: 0.1, max: 1 } };
 
 export type Hit = { step: Step; list: Step[]; parent: Step | null };
 type Branch = "a" | "b" | null;
@@ -76,6 +76,7 @@ export function newStep(p: Project, kind: StepKind): Step {
   switch (kind) {
     case "drive": return { ...base, kind, color, params: { waypoints: [], follower, finalRadiusMm: 50, angleLockDeg: 5 } };
     case "shoot": return { ...base, kind, params: { target: "auto" } };
+    case "spinUp": return { ...base, kind, params: { cell: "A" } };
     case "intake": return { ...base, kind, params: { side: "back" } };
     case "flower": return { ...base, kind, color, params: { flower: 1, intakeTimeMs: 1000, flowerSideOnly: true, ...(follower === "followPath" && { follower }) } };
     case "pivot": return { ...base, kind, params: { side: "back", pos: "down" } };

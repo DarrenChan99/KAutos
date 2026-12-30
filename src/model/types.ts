@@ -11,8 +11,9 @@ export interface Waypoint extends Pose { pose?: string; curve?: "bezier" | "spli
 export type After = { mode: "prev" } | { mode: "withPrev" } | { mode: "custom"; ids: string[] } | { mode: "none" };
 interface Base { id: string; name: string; after: After; color?: string; note?: string; collapsed?: boolean }
 export type Step =
-  | Base & { kind: "drive"; params: { waypoints: Waypoint[]; follower: "adaptive" | "legacy" | "followPath"; timeoutMs?: number; finalRadiusMm: number; angleLockDeg: number; planStart?: Pose } }
-  | Base & { kind: "shoot"; params: { target: "auto" | "A" | "B"; readyTimeoutMs?: number; shootTimeMs?: number; gateMs?: number } }
+  | Base & { kind: "drive"; params: { waypoints: Waypoint[]; follower: "adaptive" | "legacy" | "followPath"; timeoutMs?: number; finalRadiusMm: number; angleLockDeg: number; planStart?: Pose; speed?: number; afterFeed?: boolean } }
+  | Base & { kind: "shoot"; params: { target: "auto" | "A" | "B"; readyTimeoutMs?: number; shootTimeMs?: number; gateMs?: number; raise?: "front" | "back" | "both" } }
+  | Base & { kind: "spinUp"; params: { cell: "A" | "B"; pose?: Pose } }
   | Base & { kind: "intake"; params: { side: "front" | "back" | "both"; stopAfter?: string; timeMs?: number } }
   | Base & { kind: "flower"; params: { flower: 1 | 2; intakeTimeMs: number; intakePose?: Pose; flowerSideOnly: boolean; planStart?: Pose; follower?: "followPath"; via?: Pose } }
   | Base & { kind: "pivot"; params: { side: "front" | "back"; pos: "up" | "down" } }
@@ -25,6 +26,10 @@ export type Step =
 /** `aName` and `bName` name the Java method of each side of a branch. See branchNames. */
 export type StepKind = Step["kind"];
 export type Branching = Extract<Step, { kind: "pickByHive" | "pickBySide" }>;
+/** A drive's `speed`: how much of the usual speed, only with the followPath follower. With `afterFeed` it leaves the shots it waits for as their feed ends, and
+ *  not once the stopper is closed. The sim has no closing time, so there it changes nothing.
+ *  A shot's `raise`: the intakes it raises as it starts, without waiting for them.
+ *  A spinUp gets the shooter ready for a shot from `pose`, or from where the next shot is in the sim. */
 /** A look with `whileParked` that waits for a flower with a `follower` starts once the robot is parked in it, not when the pickup is over. See parkedIn. */
 /** A flower without a `follower` drives there as FullFlowerAction does. `via`, only with one: the point it goes through on the way.
  *  `pollen`: loose balls placed by hand, such as the ones an ally leaves, beside the garden's.

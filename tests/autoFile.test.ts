@@ -35,7 +35,8 @@ describe("a saved auto comes back", () => {
     p.steps.push(
       { ...newStep(p, "drive"), name: "full", note: "slow here", params: { waypoints: [{ ...at, pose: "GARDEN_POS" }], follower: "legacy", timeoutMs: 1, finalRadiusMm: 5, angleLockDeg: 180, planStart: at } } as Project["steps"][number],
       { ...newStep(p, "flower"), name: "bloom", params: { flower: 2, intakeTimeMs: 0, intakePose: at, flowerSideOnly: false, planStart: at } } as Project["steps"][number],
-      { ...newStep(p, "shoot"), name: "fire", params: { target: "B", readyTimeoutMs: 500, shootTimeMs: 700, gateMs: 900 } } as Project["steps"][number], // a gate above a limit lowered later
+      { ...newStep(p, "shoot"), name: "fire", params: { target: "B", readyTimeoutMs: 500, shootTimeMs: 700, gateMs: 900, raise: "back" } } as Project["steps"][number], // a gate above a limit lowered later
+      { ...newStep(p, "spinUp"), name: "early", params: { cell: "B", pose: at } } as Project["steps"][number],
       { ...newStep(p, "arm"), name: "lift", params: { pos: "HOVER", waitBeforeMs: 10, waitAfterMs: 20 } } as Project["steps"][number],
       { ...newStep(p, "intake"), name: "suck", params: { side: "both", timeMs: 40 } } as Project["steps"][number],
       { ...newStep(p, "pivot"), name: "raise", params: { side: "front", pos: "up" } } as Project["steps"][number],
@@ -145,7 +146,7 @@ describe("what is refused, and why", () => {
     ["a trip colour", file({ tripColors: { 1: "url(//x)" } }), "The colour of trip 1 must be like #a1b2c3"],
     ["steps that aren't a list", file({ steps: {} }), "steps must be a list"],
     ["a step that isn't one", steps(5 as unknown as object), "Step 1 must be an object"],
-    ["an unknown kind", steps({ kind: "fly", name: "up" }), 'Step "up": there is no kind "fly". Use drive, shoot, intake, flower, pivot, wait, arm, look, section, pickByHive or pickBySide'],
+    ["an unknown kind", steps({ kind: "fly", name: "up" }), 'Step "up": there is no kind "fly". Use drive, shoot, spinUp, intake, flower, pivot, wait, arm, look, section, pickByHive or pickBySide'],
     ["a kind every object has", steps({ kind: "constructor" }), /^Step 1: there is no kind "constructor"/],
     ["a point off the field", steps(drive("drive2", 4001)), 'Step "drive2": x must be between 0 and 4000 in point 1'],
     ["infinity", steps(drive("go", 1)).replace('"x":1', '"x":1e999'), 'Step "go": x must be a number in point 1'],

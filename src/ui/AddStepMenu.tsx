@@ -8,6 +8,7 @@ import { useSession } from "./useSession";
 const ITEMS: { kind: StepKind; key: string; label: string; icon: IconName }[] = [
   { kind: "drive", key: "D", label: "Drive along a path", icon: "route" },
   { kind: "shoot", key: "S", label: "Shoot", icon: "target" },
+  { kind: "spinUp", key: "U", label: "Spin up early", icon: "rotate" },
   { kind: "intake", key: "I", label: "Intake", icon: "intake" },
   { kind: "pivot", key: "P", label: "Pivot an intake", icon: "down" },
   { kind: "flower", key: "F", label: "Flower", icon: "push" },

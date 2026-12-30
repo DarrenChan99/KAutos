@@ -88,7 +88,7 @@ Open the address Vite prints, usually <http://localhost:5173>.
 ## Building an auto
 
 1. **Place the robot.** Choose an alliance, then click a start spot or drag the robot.
-2. **Add steps.** Press <kbd>A</kbd> and choose one: drive, shoot, intake, pivot, Flower, Flower arm, wait, look, branch or group.
+2. **Add steps.** Press <kbd>A</kbd> and choose one: drive, shoot, spin up early, intake, pivot, Flower, Flower arm, wait, look, branch or group.
 3. **Draw the paths.** Use the pen tool to place a drive's points on the field.
 4. **Play it.** Press <kbd>Space</kbd>, then open **to check** below the steps if it appears.
 5. **Export.** Select **Export**, save the `.java` file and put it in the `kalipsorobotics/biobuzz` package.
@@ -141,5 +141,6 @@ The design is described in the [planner specification](docs/superpowers/specs/20
 - Path following is a port of the robot's own follower, checked in the tests against output recorded from the Java. Its constants are copied, so update `src/sim/pursuit.ts` when they change on the robot.
 - Corners and settling at the end of a drive take longer on the real robot. Leave some spare time, and test every auto on the field.
 - KAutos reads Java only in the shape it exports: you can change the numbers and the chart, parts 1 and 2 of the file. For other autos, use the agent prompt that brings one into KAutos.
+- A simulated shot ends with its feed. On the robot the stopper still has to close, so check **Leave as the feed ends** on the drive after a shot to have the robot do the same.
 - Java holds what the robot does. Colors, notes, comments and simulator settings only survive in the `.kautos.json` file.
 - Autos live in one browser. Clearing its site data deletes them, so save a file of anything important.

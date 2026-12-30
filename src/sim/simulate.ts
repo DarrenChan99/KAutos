@@ -14,6 +14,7 @@ export interface SimResult {
   driveStarts: Map<string, Pose>;       // drive and flower step id (and forcePark) → pose where its path starts (deg)
   trails: Map<string, Vec[]>;           // drive and flower step id (and forcePark) → driven points
   aims: Map<string, "A" | "B">;         // shoot step id → the Cell it aims at
+  feeds: Map<string, number>;           // shoot step id → when it starts to feed
   chosen: Map<string, "a" | "b">;       // branch step id → chosen side
   picks: Map<string, HivePick>;         // pickByHive step id → why it chose that side
   mainDoneT: number | null; forceParkT: number; score: ReturnType<World["score"]>;
@@ -59,7 +60,7 @@ export function simulate(p: Project, opts: SimOptions = {}): SimResult {
   }
 
   return {
-    frames, spans, events: world.events, launches: world.launches, driveStarts: b.driveStarts, trails: b.trails, aims: b.aims,
+    frames, spans, events: world.events, launches: world.launches, driveStarts: b.driveStarts, trails: b.trails, aims: b.aims, feeds: b.feeds,
     chosen: new Map(b.picks.filter(k => k.chosen).map(k => [k.id, k.chosen!])), picks: b.hivePicks,
     mainDoneT: b.main.done ? b.main.endT : null, forceParkT, score: world.score(),
   };

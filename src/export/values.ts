@@ -1,6 +1,7 @@
 import { findStep, walk } from "../model/project";
 import type { Pose, Project, Step } from "../model/types";
 import { isAssumed, runs, type Outcome } from "../sim/outcomes";
+import type { SimResult } from "../sim/simulate";
 import { aimsOf, cellOf, type Aims } from "./aim";
 
 /** The runs that get to a step, the plan first and those that rest on an assumption last. */
@@ -13,6 +14,18 @@ const reaching = (list: Outcome[], id: string): Outcome[] => {
 export function startOf(list: Outcome[], id: string): { pose: Pose; from: Outcome } | null {
   const from = reaching(list, id).find(o => o.sim.driveStarts.has(id));
   return from ? { pose: from.sim.driveStarts.get(id)!, from } : null;
+}
+
+/** Where the robot is when it starts the first shot after a step. */
+export function nextShot(sim: SimResult, id: string): Pose | null {
+  const from = sim.spans.get(id)?.start ?? -1, starts = from < 0 ? [] : [...sim.aims.keys()].map(s => sim.spans.get(s)!.start).filter(t => t >= from);
+  const at = starts.length ? sim.frames.find(f => f.t === Math.min(...starts)) : undefined, tenth = (n: number) => Math.round(n * 10) / 10;
+  return at ? { x: tenth(at.x), y: tenth(at.y), deg: tenth(at.deg) } : null;
+}
+/** The same, in the simplest run that has one. */
+export function nextShotOf(list: Outcome[], id: string): { pose: Pose; from: Outcome } | null {
+  for (const from of reaching(list, id)) { const pose = nextShot(from.sim, id); if (pose) return { pose, from }; }
+  return null;
 }
 
 /** The time limit a drive gets when the step has none: corners and settling at the end take the robot longer than the sim. */
