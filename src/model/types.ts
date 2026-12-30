@@ -20,8 +20,9 @@ export type Step =
   | Base & { kind: "arm"; params: { pos: "UP" | "HOVER" | "DOWN"; waitBeforeMs?: number; waitAfterMs?: number } }
   | Base & { kind: "look"; params: { cell: "A" | "B"; timeoutMs?: number; whileParked?: boolean } }
   | Base & { kind: "section"; params: { description?: string }; children: Step[] }
-  | Base & { kind: "pickByHive"; params: { cell: "A" | "B"; force?: "a" | "b" }; branches: { a: Step[]; b: Step[] } }   // a = whenUp, b = whenDown
-  | Base & { kind: "pickBySide"; params: { force?: "a" | "b" }; branches: { a: Step[]; b: Step[] } };                // a = lowY, b = highY
+  | Base & { kind: "pickByHive"; params: { cell: "A" | "B"; force?: "a" | "b"; aName?: string; bName?: string }; branches: { a: Step[]; b: Step[] } }   // a = whenUp, b = whenDown
+  | Base & { kind: "pickBySide"; params: { force?: "a" | "b"; aName?: string; bName?: string }; branches: { a: Step[]; b: Step[] } };                // a = lowY, b = highY
+/** `aName` and `bName` name the Java method of each side of a branch. See branchNames. */
 export type StepKind = Step["kind"];
 export type Branching = Extract<Step, { kind: "pickByHive" | "pickBySide" }>;
 /** A look with `whileParked` that waits for a flower with a `follower` starts once the robot is parked in it, not when the pickup is over. See parkedIn. */

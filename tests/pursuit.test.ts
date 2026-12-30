@@ -76,10 +76,10 @@ describe("an auto that uses it", () => {
   });
   it("exports FollowPathAction, and only then sets up what it needs", () => {
     const java = exportOpMode(auto(["drive", to(800, 1800, 90, "followPath")], ["flower", s => { s.params.follower = "followPath"; }]));
-    expect(java).toContain("FollowPathAction drive1 = new FollowPathAction(follower);");
-    expect(java).toContain("drive1.addPoint(800, 1800, 90);");
+    expect(java).toContain('FollowPathAction drive1 = add(auto, "drive1", goTo(DRIVE1_PATH).setTimeoutMs(DRIVE1_TIMEOUT_MS), delayBeforeStart);');
+    expect(java).toContain("DRIVE1_PATH = {new Position(800, 1800, Math.toRadians(90))};");
     expect(java).toContain("follower = KalipsoFollower.create(hardwareMap);");
-    expect(java).toContain("KActionSet flower1 = newFlowerPickup(");
+    expect(java).toContain('add(auto, "flower1", newFlowerPickup(');
     expect(java).not.toContain("new FullFlowerAction");
     expect(exportOpMode(auto(["drive", to(800, 1800, 90, "adaptive")]))).not.toMatch(/FollowPathAction|KalipsoFollower|new Follower/);
   });

@@ -54,7 +54,7 @@ KAutos flags collisions, shots into the wrong Cell, shots with no balls, steps t
 
 ### Java export
 
-Preview the generated OpMode, then copy it or save it. Outstanding problems are listed beside the code.
+Preview the generated OpMode, then copy it or save it. Its numbers are at the top, and each branch has a method of its own. The same screen has the auto as `.kautos.json` for coding agents. Outstanding problems are listed beside the code.
 
 <img src="docs/images/export.webp" alt="The export sheet with the generated Java">
 
@@ -67,7 +67,7 @@ A new auto starts with a short checklist: place the robot, add a step, draw its 
 ### Also included
 
 - **Auto library:** search, rename, duplicate and recover deleted autos.
-- **Import and share:** save an auto as a `.kautos.json` file and import it in another browser.
+- **Import and share:** import an auto from a `.kautos.json` file or from the Java that KAutos exported, also after you edited it by hand.
 - **Pollen placement:** put loose balls on the field by hand.
 - **Agent prompts:** copy a ready-made prompt that helps a coding agent add an auto to TeamCode, or turn an existing one into a KAutos file.
 - **Settings:** change the driving, timing, robot and field numbers.
@@ -91,7 +91,7 @@ Open the address Vite prints, usually <http://localhost:5173>.
 2. **Add steps.** Press <kbd>A</kbd> and choose one: drive, shoot, intake, pivot, Flower, Flower arm, wait, look, branch or group.
 3. **Draw the paths.** Use the pen tool to place a drive's points on the field.
 4. **Play it.** Press <kbd>Space</kbd>, then open **to check** below the steps if it appears.
-5. **Export.** Select **Export Java** and put the file in the `kalipsorobotics/biobuzz` package.
+5. **Export.** Select **Export**, save the `.java` file and put it in the `kalipsorobotics/biobuzz` package.
 
 ## Keyboard shortcuts
 
@@ -106,7 +106,7 @@ On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>⌘</kbd> and <kbd>Alt</kbd> 
 | <kbd>⌘</kbd> <kbd>D</kbd> | Duplicate the selected step |
 | <kbd>Delete</kbd> | Delete the selected step or point |
 | <kbd>⌘</kbd> <kbd>Z</kbd> | Undo (add <kbd>Shift</kbd> to redo) |
-| <kbd>⌘</kbd> <kbd>E</kbd> | Export Java |
+| <kbd>⌘</kbd> <kbd>E</kbd> | Export |
 | <kbd>Esc</kbd> | Deselect |
 
 ## Development
@@ -140,5 +140,6 @@ The design is described in the [planner specification](docs/superpowers/specs/20
 
 - Path following is a port of the robot's own follower, checked in the tests against output recorded from the Java. Its constants are copied, so update `src/sim/pursuit.ts` when they change on the robot.
 - Corners and settling at the end of a drive take longer on the real robot. Leave some spare time, and test every auto on the field.
-- KAutos imports its own files. It can't read Java directly.
+- KAutos reads Java only in the shape it exports: you can change the numbers and the chart, parts 1 and 2 of the file. For other autos, use the agent prompt that brings one into KAutos.
+- Java holds what the robot does. Colors, notes, comments and simulator settings only survive in the `.kautos.json` file.
 - Autos live in one browser. Clearing its site data deletes them, so save a file of anything important.

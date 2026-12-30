@@ -3,7 +3,7 @@ import { driveTimeoutMs, limitOf } from "../export/values";
 import { samePose } from "../export/fmt";
 import { exportDrive } from "../export/java";
 import { wrapDeg } from "../field/geom";
-import { addsLoop, INTAKE_MS, isDefaultPose, LIMITS, LOOK_TIMEOUT_MS, overBefore, poseProblem, posesOf, updateStep, findStep, MAX_BENDS, moved, shapePoint, validateProjectName, validateStepName } from "../model/project";
+import { addsLoop, branchNames, INTAKE_MS, isDefaultPose, LIMITS, LOOK_TIMEOUT_MS, overBefore, poseProblem, posesOf, updateStep, findStep, MAX_BENDS, moved, shapePoint, validateBranchName, validateProjectName, validateStepName } from "../model/project";
 import { neighbours, resolveDeps, parkedIn } from "../model/deps";
 import { withCause, withMiss, without, PLAN, type Cause, type Outcome } from "../sim/outcomes";
 import type { After, Branching, NamedPose, Pose, Project, Step, Waypoint } from "../model/types";
@@ -266,6 +266,11 @@ function BranchFields({ step, project, sim, apply, showSide, test, startTest, pr
         {reason?.clash && <p className="why">Showing {sideName(step, shown)}. {reason.clash}.</p>}
         {step.params.force && <Button onClick={() => showSide(step, null)}>Follow the sim</Button>}
       </Line>
+      {(["a", "b"] as const).map(side => {
+        const is = sideCondition(step, side), key = `${side}Name` as const;
+        return <TextField key={side} label={`Java method when ${is}`} value={step.params[key] ?? ""} placeholder={branchNames({ kind, name: step.name })[side]}
+          check={t => t.trim() ? validateBranchName(project, step, side, t.trim()) : null} onCommit={t => setter(apply, step)({ [key]: t.trim() || undefined })} />;
+      })}
       {(blind || look) && reason && (
         <Line label="Test">
           <label className="check"><input type="checkbox" checked={blind} onChange={() => startTest(blind ? without(test!, "blind", step.id) : withCause(test ?? PLAN, { kind: "blind", stepId: step.id, look: look! }))} /><span className="lbl">Camera can't see</span></label>

@@ -29,17 +29,25 @@ it("without it, or with a pickup by FullFlowerAction, the look waits for the end
 it("the Java check waits for the push into the Flower instead of the whole pickup", () => {
   const java = exportOpMode(auto());
   expect(java).toContain("MoveStraightPIDAction pickupParked = newFlowerPushIn();");
-  expect(java).toMatch(/pickup = newFlowerPickup\(.*, pickupParked\);/);
-  expect(java).toContain("check.setDependentActions(pickupParked);");
-  expect(java).toContain("decide.setDependentActions(pickup, check);");
+  expect(java).toMatch(/"pickup", newFlowerPickup\(.*, pickupParked\), delayBeforeStart\);/);
+  expect(java).toMatch(/add\(auto, "check", .*, pickupParked\);/);
+  expect(java).toMatch(/add\(auto, "decide", .*, pickup, check\);/);
   const plain = exportOpMode(auto({}));
-  expect(plain).toMatch(/pickup = newFlowerPickup\(.*, newFlowerPushIn\(\)\);/);
-  expect(plain).toContain("check.setDependentActions(pickup);");
-  expect(exportOpMode(auto({ whileParked: true }, null))).toContain("check.setDependentActions(pickup);");
+  expect(plain).toMatch(/"pickup", newFlowerPickup\(.*, newFlowerPushIn\(\)\), delayBeforeStart\);/);
+  expect(plain).toMatch(/add\(auto, "check", .*, pickup\);/);
+  expect(exportOpMode(auto({ whileParked: true }, null))).toMatch(/add\(auto, "check", .*, pickup\);/);
 });
 it("a file keeps it", () => {
   const p = auto(), r = parseAuto(autoFile(p).text, []);
   expect(r.ok && exportOpMode(r.project)).toBe(exportOpMode(p));
   const q = updateStep(p, "check", s => ({ ...s, params: { ...s.params, whileParked: "yes" } }) as unknown as Step);
   expect(parseAuto(autoFile(q).text, []).ok).toBe(false);
+});
+it("comes back from the Java, and a push that goes forward is the one the look waits for", () => {
+  const facing = updateStep(auto(), "pickup", s => ({ ...s, params: { ...s.params, intakePose: { x: 532, y: 2392, deg: 180 } } }) as Step);
+  expect(exportOpMode(facing)).toContain("pickupParked = newFlowerPushInForward();");
+  for (const p of [auto(), facing]) {
+    const r = parseAuto(exportOpMode(p), []);
+    expect(r.ok ? r.project.steps[1]!.params : r.reason).toMatchObject({ whileParked: true });
+  }
 });

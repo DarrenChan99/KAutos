@@ -453,14 +453,14 @@ describe("export", () => {
   it("opmode and section targets", () => {
     const p = nested(), list = outcomes(p), whole = safeExport(p, list), part = safeExport(p, list, { section: id(p, "trip") });
     expect(whole).toMatchObject({ state: "ready", name: "Nested.java" });
-    expect(part).toMatchObject({ state: "ready", name: "buildTrip.java" });
-    if (part.state === "ready") { expect(part.text).toMatch(/private KActionSet build/); expect(part.text).toContain("\n\n// Call from the parent list:\n"); }
+    expect(part).toMatchObject({ state: "ready", name: "Trip.java" });
+    if (part.state === "ready") { expect(part.text).toMatch(/private KActionSet trip\(\)/); expect(part.text).toContain("\n\n// Call from the parent list:\n"); }
   });
 });
 
 it("exports only the auto its runs were worked out for", () => {
   const p = shootOnly(), was = { auto: p, list: outcomes(p) }, edited = params(p, "shoot1", { target: "B" });
-  expect(exportNow(was, p, false)).toMatchObject({ state: "ready", text: expect.stringContaining("shoot1.setTargetPoint(ShooterConfig.TARGET_POINT_1);") });
+  expect(exportNow(was, p, false)).toMatchObject({ state: "ready", text: expect.stringContaining("shoot1.setTargetPoint(ShooterConfig.targetPoint(Cell.A));") });
   expect([exportNow(was, edited, false), exportNow(null, p, false)]).toEqual([{ state: "checking" }, { state: "checking" }]);
   expect(titles(merged(edited, simulate(edited), exportNow(was, edited, false)))).toEqual(['"shoot1" shoots into the down Cell']); // no export failure while it is checking
   expect(exportNow(was, p, true).state).toBe("failed");

@@ -17,7 +17,6 @@ const nameOf = (p: Project, kind: string, nth = 0) => {
   walk(p.steps, s => { if (s.kind === kind) hits.push(s.name); });
   return hits[nth]!;
 };
-const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 /** The body of `private KActionSet <method>() { … }`, without the braces. */
 const methodBody = (java: string, method: string) => {
   const start = java.indexOf(`private KActionSet ${method}() {`);
@@ -60,11 +59,10 @@ describe("exportOpMode", () => {
 
     const shoot1 = nameOf(p, "shoot", 0), drive = nameOf(p, "drive"), intake = nameOf(p, "intake");
     expect(java).toContain("public class TipOnce extends KOpMode");
-    expect(java).toContain(`${shoot1}.setDependentActions(delayBeforeStart);`);
+    expect(java).toContain(`${shoot1} = add(auto, "${shoot1}", new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign), delayBeforeStart);`);
     expect(java).toContain(`${drive}.setPlanStartPosition(ROBOT_START_POS);`);
     expect(java).toContain(`${drive}.addPosition(GARDEN_POS);`);
-    expect(java).toContain(`IntakeStop ${intake}Stop = new IntakeStop(${intake});`);
-    expect(java).toContain(`${intake}Stop.setDependentActions(${drive});`);
+    expect(java).toContain(`add(auto, "${intake}Stop", new IntakeStop(${intake}), ${drive});`);
     expect(java).toContain("AllianceColor.RED");
     expect(java).not.toContain("START_SHIFT");
     expect(java.split("{").length).toBe(java.split("}").length);
@@ -73,8 +71,7 @@ describe("exportOpMode", () => {
   it("golden OpMode: FlowerTrip (pivot, arm, flower)", async () => {
     const java = exportOpMode(flowerTrip());
     await expect(java).toMatchFileSnapshot("./__golden__/FlowerTrip.java");
-    expect(java).toContain("IntakeModuleLower pivot1 = new IntakeModuleLower(intake.getModule(IntakeSide.BACK));");
-    expect(java).toContain("pivot1.setName(\"pivot1\");");
+    expect(java).toContain('IntakeModuleLower pivot1 = add(auto, "pivot1", new IntakeModuleLower(intake.getModule(IntakeSide.BACK)), shoot1);');
   });
 
   it("pivot up raises the chosen side", () => {
@@ -82,32 +79,30 @@ describe("exportOpMode", () => {
     const s = newStep(p, "pivot");
     s.params = { side: "front", pos: "up" };
     p = insertStep(p, null, null, 0, s);
-    expect(exportOpMode(p)).toContain("IntakeModuleRaise pivot1 = new IntakeModuleRaise(intake.getModule(IntakeSide.FRONT));");
+    expect(exportOpMode(p)).toContain('add(auto, "pivot1", new IntakeModuleRaise(intake.getModule(IntakeSide.FRONT)), delayBeforeStart);');
   });
 
   it("branches are passed, not added", () => {
-    const p = branchAfterTip(), java = exportOpMode(p), pick = cap(nameOf(p, "pickByHive"));
-    expect(java).toContain(`new PickByHiveAction(Cell.A, build${pick}Up(), build${pick}Down())`);
-    expect(java).not.toContain("auto.addAction(upWait)");
-    expect(methodBody(java, `build${pick}Up`)).toContain(".addAction(upWait)");
+    const p = branchAfterTip(), java = exportOpMode(p), pick = nameOf(p, "pickByHive");
+    expect(java).toContain(`new PickByHiveAction(Cell.A, ${pick}Up(), ${pick}Down())`);
+    expect(java).not.toContain("add(auto, \"upWait\"");
+    expect(methodBody(java, `${pick}Up`)).toContain('add(set, "upWait"');
   });
 
   it("a look is a CheckHiveStateAction the branch waits for", () => {
     const p = branchAfterTip(), java = exportOpMode(p);
-    expect(java).toContain([
-      "CheckHiveStateAction look1 = CheckHiveStateAction.untilKnown(Cell.A, 2000).setKnownEndsOnTip(false);",
-      'look1.setName("look1");', "look1.setDependentActions(shoot2);", "auto.addAction(look1);",
-    ].join("\n        "));
-    expect(java).toContain("pickByHive1.setDependentActions(look1);");
+    expect(java).toContain('CheckHiveStateAction look1 = add(auto, "look1", CheckHiveStateAction.untilKnown(Cell.A, LOOK1_TIMEOUT_MS).setKnownEndsOnTip(false), shoot2);');
+    expect(java).toContain("LOOK1_TIMEOUT_MS = 2000;");
+    expect(java).toContain("pickByHive1Down()), look1);");
     const slow = updateStep(p, p.steps[4]!.id, s => ({ ...s, params: { cell: "B", timeoutMs: 750 } }) as typeof s);
-    expect(exportOpMode(slow)).toContain("untilKnown(Cell.B, 750)");
+    expect(exportOpMode(slow)).toMatch(/LOOK1_TIMEOUT_MS = 750;[^]*untilKnown\(Cell\.B, LOOK1_TIMEOUT_MS\)/);
   });
 
   it("an auto shot cut by force park still aims at the Cell it fired at", () => {
     let p = { ...newProject("CutAuto"), startDelayMs: 26240 };
     const { x, y, deg } = DEFAULT_POSES.find(q => q.name === "B_SHOOT_POS")!;
     p = { ...insertStep(p, null, null, 0, newStep(p, "shoot")), start: { x, y, deg } } as typeof p;
-    expect(exportOpMode(p)).toContain("shoot1.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target");
+    expect(exportOpMode(p)).toContain("shoot1.setTargetPoint(ShooterConfig.targetPoint(Cell.B)); // auto target");
   });
 
   it("pickBySide: imports PickBySideAction and passes Low/High builders", () => {
@@ -116,7 +111,7 @@ describe("exportOpMode", () => {
     p = insertStep(p, null, null, 0, s);
     const java = exportOpMode(p);
     expect(java).toContain("import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.PickBySideAction;");
-    expect(java).toContain(`new PickBySideAction(build${cap(s.name)}Low(), build${cap(s.name)}High())`);
+    expect(java).toContain(`new PickBySideAction(${s.name}Low(), ${s.name}High())`);
     expect(exportOpMode(tipOnce())).not.toContain("PickBySideAction");
   });
 
@@ -140,8 +135,8 @@ describe("exportOpMode", () => {
       b.after = { mode: "none" };
       return insertStep(insertStep(p, sid, null, 0, a), sid, null, 1, b);
     });
-    const body = methodBody(exportOpMode(p), "buildS");
-    expect(body.indexOf("WaitAction second =")).toBeLessThan(body.indexOf("first.setDependentActions(second);"));
+    const body = methodBody(exportOpMode(p), "s");
+    expect(body.indexOf("WaitAction second =")).toBeLessThan(body.indexOf("new WaitAction(FIRST_MS), second);"));
   });
 
   it("prefixes the error header when steps form a cycle", () => {
@@ -164,17 +159,15 @@ describe("exportOpMode: fix round 1", () => {
     const java = exportOpMode(nested());
     await expect(java).toMatchFileSnapshot("./__golden__/Nested.java");
     // entry steps of a section or branch have no deps of their own
-    for (const [method, entry] of [["buildTrip", "tripWait"], ["buildHiveUp", "hiveUpWait"], ["buildHiveDown", "hiveDownWait"],
-      ["buildSideLow", "lowWait"], ["buildSideHigh", "highWait"]] as const) {
+    for (const [method, entry] of [["trip", "tripWait"], ["hiveUp", "hiveUpWait"], ["hiveDown", "hiveDownWait"],
+      ["sideLow", "lowWait"], ["sideHigh", "highWait"]] as const) {
       const body = methodBody(java, method);
-      expect(body).toContain(`.addAction(${entry});`);
-      expect(body).not.toContain(`${entry}.setDependentActions`);
+      expect(body).toMatch(new RegExp(`add\\(set, "${entry}", new WaitAction\\(\\w+\\)\\);`));
     }
-    expect(methodBody(java, "buildTrip")).toContain("tripDrive.setDependentActions(tripWait);");
-    expect(methodBody(java, "buildTrip")).toContain("new PickByHiveAction(Cell.A, buildHiveUp(), buildHiveDown())");
-    expect(java).toContain("KActionSet trip = buildTrip();\n        trip.setDependentActions(shoot1);\n        auto.addAction(trip);");
-    expect(java).toContain("new PickBySideAction(buildSideLow(), buildSideHigh())");
-    expect(java).toContain("side.setDependentActions(trip);");
+    expect(methodBody(java, "trip")).toMatch(/add\(set, "tripDrive", .*, tripWait\);/);
+    expect(methodBody(java, "trip")).toContain("new PickByHiveAction(Cell.A, hiveUp(), hiveDown())");
+    expect(java).toContain('KActionSet trip = add(auto, "trip", trip(), shoot1);');
+    expect(java).toContain("new PickBySideAction(sideLow(), sideHigh()), trip);");
     expect(java).toContain("cycA.setDisabled(true);");
     expect(java).toContain("cycB.setDisabled(true);");
     expect(java.startsWith("// KAutos: 2 errors")).toBe(true);
@@ -219,24 +212,24 @@ describe("exportOpMode: fix round 1", () => {
       return { ...s, params: { ...s.params, waypoints: [{ x: 400, y: 3300, deg: 10, pose: "GARDEN_POS" }] } };
     });
     const java = exportOpMode(p);
-    expect(java).toContain("drive1.addPosition(400, 3300, 10);");
-    expect(java).not.toContain("addPosition(GARDEN_POS)");
+    expect(java).toContain("DRIVE1_PATH = {new Position(400, 3300, Math.toRadians(10))};");
     expect(java).not.toContain("Position GARDEN_POS");
   });
 });
 
 describe("exportSection", () => {
-  it("returns a builder and 3 call lines", () => {
+  it("returns its numbers, its method and the call", () => {
     const { p, id } = withSection((p, sid) => {
       const w = newStep(p, "wait");
       w.params = { ms: 100 };
       return insertStep(p, sid, null, 0, w);
     });
     const { method, callLines } = exportSection(p, id);
-    expect(method.trimStart().startsWith("private KActionSet build")).toBe(true);
-    expect(method).toContain("new WaitAction(100)");
+    expect(method).toContain("private KActionSet s() {");
+    expect(method).toContain("static final double WAIT1_MS = 100;");
+    expect(method).toContain("new WaitAction(WAIT1_MS)");
     const lines = callLines.trim().split("\n").map(l => l.trim());
-    expect(lines).toEqual(["KActionSet s = buildS();", "s.setDependentActions(delayBeforeStart);", "auto.addAction(s);"]);
+    expect(lines).toEqual(['add(auto, "s", s(), delayBeforeStart);']);
   });
 
   it("a description can't end its comment, not even with a Unicode escape, which Java reads first", () => {
@@ -248,25 +241,26 @@ describe("exportSection", () => {
 
   it("empty builder is valid", () => {
     const { p, id } = withSection();
-    const body = methodBody(exportSection(p, id).method, "buildS");
-    expect(body.trim().split("\n").map(l => l.trim())).toEqual(['KActionSet s = new KActionSet();', 's.setName("s");', "return s;"]);
+    const body = methodBody(exportSection(p, id).method, "s");
+    expect(body.trim().split("\n").map(l => l.trim())).toEqual(['KActionSet set = new KActionSet();', 'set.setName("s");', "return set;"]);
   });
 });
 
 test("a feed time other than the robot's own reaches every shot; a step's own time wins", () => {
-  const p = tipOnce(), feeds = (q: Project) => exportOpMode(q).match(/shoot\d\.setShootTimeMs\(\d+\)/g);
+  const p = tipOnce(), feeds = (q: Project) => exportOpMode(q).match(/SHOOT\d_FEED_MS = \d+/g);
   expect(feeds(p)).toBeNull();
   const slow = { ...p, robot: { ...p.robot, shotFeedMs: 3000 } }, id = p.steps.find(s => s.name === "shoot2")!.id;
-  expect(feeds(slow)).toEqual(["shoot1.setShootTimeMs(3000)", "shoot2.setShootTimeMs(3000)"]);
+  expect(feeds(slow)).toEqual(["SHOOT1_FEED_MS = 3000", "SHOOT2_FEED_MS = 3000"]);
   const own = (ms: number) => updateStep(slow, id, s => ({ ...s, params: { ...s.params, shootTimeMs: ms } }) as Step);
-  expect(feeds(own(900))).toEqual(["shoot1.setShootTimeMs(3000)", "shoot2.setShootTimeMs(900)"]);
-  expect(feeds(own(1200))).toEqual(["shoot1.setShootTimeMs(3000)"]); // the robot's own time already
+  expect(feeds(own(900))).toEqual(["SHOOT1_FEED_MS = 3000", "SHOOT2_FEED_MS = 900"]);
+  expect(feeds(own(1200))).toEqual(["SHOOT1_FEED_MS = 3000"]); // the robot's own time already
 });
 
 describe("every side of a branch", () => {
   const id = (p: Project, name: string) => { let hit = ""; walk(p.steps, s => { if (s.name === name) hit = s.id; }); return hit; };
   /** The Java line that sets something, without its indent. */
   const line = (java: string, start: string) => java.split("\n").map(l => l.trim()).find(l => l.startsWith(start));
+  const limit = (n: number) => `static final double DRIVE${n}_TIMEOUT_MS`;
   const add = (p: Project, kind: Step["kind"], params: object = {}, owner: string | null = null, side: "a" | "b" | null = null): [Project, string] => {
     const s = newStep(p, kind);
     Object.assign(s.params, params);
@@ -282,9 +276,9 @@ describe("every side of a branch", () => {
   it("a step the plan skips gets its start and time from the simplest run that reaches it, and says which", () => {
     const p = bothSides(), java = exportOpMode(p), miss = outcomes(p)[1]!.sim, { x, y, deg } = miss.driveStarts.get(id(p, "drive6"))!;
     expect(line(java, "drive6.setPlanStart")).toBe(`drive6.setPlanStartPosition(new Position(${num(x)}, ${num(y)}, Math.toRadians(${num(deg)}))); // plan start when shoot2 misses 1 ball`);
-    expect(line(java, "drive6.setMaxTime")).toMatch(/^drive6\.setMaxTimeOutMS\(\d+\); \/\/ longest when shoot2 misses 1 ball$/);
-    expect(line(java, "shoot6.setTarget")).toBe("shoot6.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target");
-    expect(line(java, "shoot4.setTarget")).toBe("shoot4.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target");
+    expect(line(java, limit(6))).toMatch(/^static final double DRIVE6_TIMEOUT_MS = \d+; \/\/ longest when shoot2 misses 1 ball$/);
+    expect(line(java, "shoot6.setTarget")).toBe("shoot6.setTargetPoint(ShooterConfig.targetPoint(Cell.B)); // auto target");
+    expect(line(java, "shoot4.setTarget")).toBe("shoot4.setTargetPoint(ShooterConfig.targetPoint(Cell.B)); // auto target");
     expect(line(java, "drive2.setPlanStart")).not.toContain("//");
   });
   it("a run that rests on an assumption has the last word", () => {
@@ -294,7 +288,7 @@ describe("every side of a branch", () => {
   it("what the user set wins", () => {
     const p = bothSides(), own = updateStep(p, id(p, "drive6"), s => ({ ...s, params: { ...s.params, planStart: { x: 1, y: 2, deg: 3 }, timeoutMs: 700 } }) as Step), java = exportOpMode(own);
     expect(line(java, "drive6.setPlanStart")).toBe("drive6.setPlanStartPosition(new Position(1, 2, Math.toRadians(3)));");
-    expect(line(java, "drive6.setMaxTime")).toBe("drive6.setMaxTimeOutMS(700);");
+    expect(line(java, limit(6))).toBe(`${limit(6)} = 700;`);
   });
   /** Down stays where it is, Up drives `far`, and both go on to one drive and one shot. */
   const joined = (far: number, last?: number) => {
@@ -307,7 +301,7 @@ describe("every side of a branch", () => {
     const p = joined(800, 3000), d = id(p, "drive3"), java = exportOpMode(p), ms = (o: Outcome) => { const s = o.sim.spans.get(d)!; return s.end! - s.start; }, [plan, ...rest] = outcomes(p);
     const longest = Math.max(...rest.map(ms));
     expect(driveTimeoutMs(longest)).toBeGreaterThan(driveTimeoutMs(ms(plan!)));
-    expect(line(java, "drive3.setMaxTime")).toBe(`drive3.setMaxTimeOutMS(${driveTimeoutMs(longest)}); // longest when shoot2 misses 1 ball`);
+    expect(line(java, limit(3))).toBe(`${limit(3)} = ${driveTimeoutMs(longest)}; // longest when shoot2 misses 1 ball`);
     expect(line(java, "drive3.setPlanStart")).not.toContain("//");
   });
   const after = (p: Project, name: string, how: Step["after"]) => updateStep(p, id(p, name), s => ({ ...s, after: how }));
@@ -322,19 +316,19 @@ describe("every side of a branch", () => {
     expect(() => exportOpMode(p)).toThrow("KAutos export: shoot3 needs a Cell");
     const given = updateStep(p, shot, s => ({ ...s, params: { target: "B" } }) as Step);
     expect(undecided(given)).toEqual([]);
-    expect(line(exportOpMode(given), "shoot3.setTarget")).toBe("shoot3.setTargetPoint(ShooterConfig.TARGET_POINT_2);");
+    expect(line(exportOpMode(given), "shoot3.setTarget")).toBe("shoot3.setTargetPoint(ShooterConfig.targetPoint(Cell.B));");
   });
   it("no run reaches it: a drive and a flower say so, and a shot still has the Cell of where it would be", () => {
     let p: Project = { ...tipOnce(), startDelayMs: 28000 };
     [p] = add(p, "flower");
     const java = exportOpMode(p);
     expect(line(java, "drive1.setPlanStart")).toBe("drive1.setPlanStartPosition(ROBOT_START_POS); // plan start not simulated");
-    expect(line(java, "drive1.setMaxTime")).toBe("drive1.setMaxTimeOutMS(15000); // not reached in the sim");
+    expect(line(java, limit(1))).toBe(limit(1) + " = 15000; // not reached in the sim");
     expect(unchecked(p, outcomes(p)).unreached.map(s => s.name)).toEqual(["drive1", "flower1"]);
     const set = updateStep(p, id(p, "drive1"), s => ({ ...s, params: { ...s.params, planStart: p.start, timeoutMs: 900 } }) as Step);
     expect(unchecked(set, outcomes(set)).unreached.map(s => s.name)).toEqual(["flower1"]);
     [p] = add(p, "shoot");
-    expect(line(exportOpMode(p), "shoot3.setTarget")).toBe("shoot3.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target");
+    expect(line(exportOpMode(p), "shoot3.setTarget")).toBe("shoot3.setTargetPoint(ShooterConfig.targetPoint(Cell.B)); // auto target");
   });
   it("a shot on a side of a Side branch must be given a Cell, unless a drive there is sure to be over", () => {
     let [p, side] = add(newProject("T"), "pickBySide"); // starts at high y, so Low is never taken
@@ -366,7 +360,7 @@ describe("every side of a branch", () => {
     it("not when the robot stays on one half, or waits for it", () => {
       expect(asks(beside(2500))).toEqual([]);
       const p = beside(900), java = exportOpMode(after(p, "shoot2", custom(p, "drive1", "look1")));
-      expect(line(java, "shoot2.setTarget")).toContain("TARGET_POINT_2");
+      expect(line(java, "shoot2.setTarget")).toContain("Cell.B");
     });
     it("a drive that is over in the sim, but could still be where it starts: asks", () => {
       let [p] = add(newProject("T"), "drive", to(800, 900));
@@ -417,8 +411,8 @@ describe("every side of a branch", () => {
       [p] = add(p, "drive", to(800, 900), group);
       [p] = add(p, "wait", {}, group);
       [p] = add(p, "shoot");
-      expect(line(exportOpMode(p), "shoot1.setTarget")).toContain("TARGET_POINT_2");
-      expect(line(exportOpMode(after(p, "drive1", custom(p, "wait1"))), "shoot1.setTarget")).toContain("TARGET_POINT_1"); // still at the start
+      expect(line(exportOpMode(p), "shoot1.setTarget")).toContain("Cell.B");
+      expect(line(exportOpMode(after(p, "drive1", custom(p, "wait1"))), "shoot1.setTarget")).toContain("Cell.A"); // still at the start
     });
     /** drive1 to the other half; an intake after it that another step may stop before it starts; a shot after the intake. */
     const stopped = (stopper: "wait" | "pivot", timeMs?: number, order: { intake?: string; stopper?: string } = { intake: "drive1" }, p = newProject("T"), owner: string | null = null, side: "a" | "b" | null = null) => {
@@ -482,7 +476,7 @@ describe("every side of a branch", () => {
     let p = newProject("T");
     [p] = add(p, "wait", { ms: 27200 });
     [p] = add(p, "drive", to(700, 900));
-    expect(line(exportOpMode(p), "drive1.setMaxTime")).toBe("drive1.setMaxTimeOutMS(15000); // always cut short by force park in the sim");
+    expect(line(exportOpMode(p), limit(1))).toBe(limit(1) + " = 15000; // always cut short by force park in the sim");
     expect(unchecked(p, outcomes(p))).toMatchObject({ unreached: [], cut: [{ name: "drive1" }] });
     const free = outcomes({ ...p, forceParkMsLeft: 0 })[0]!, { start, end } = free.sim.spans.get(id(p, "drive1"))!;
     expect(limitOf([...outcomes(p), free], id(p, "drive1"))).toEqual({ ms: driveTimeoutMs(end! - start), from: free });
@@ -497,13 +491,13 @@ describe("every side of a branch", () => {
     let [p, group] = add(joined(800), "section");
     [p] = add(p, "wait", {}, group);
     expect(undecided(p)).toHaveLength(1);
-    expect(exportSection(p, group).method).toContain("buildSection1");
+    expect(exportSection(p, group).method).toContain("KActionSet section1()");
   });
   it("a section names no poses: the file it goes into can have others by those names", () => {
     const group = { ...newStep(newProject("T"), "section"), children: [...tipOnce().steps, ...flowerTrip().steps.slice(-2).map(s => ({ ...s, id: `${s.id}b`, name: `${s.name}b` }))] } as Step;
     const p = insertStep(newProject("T"), null, null, 0, group), { method, callLines } = exportSection(p, group.id);
     expect(exportOpMode(p)).toContain("addPosition(GARDEN_POS)");
-    expect(method).toContain("drive1.addPosition(259.12, 3401.89, 0);");
+    expect(method).toContain("DRIVE1_PATH = {new Position(259.12, 3401.89, Math.toRadians(0))};");
     expect(method).toContain("setPlanStartPosition(new Position(787, 3417.5, Math.toRadians(0)));");
     expect(method + callLines).not.toMatch(/\b[A-Z][A-Z\d]*_(POS|POSITION)\b/);
   });

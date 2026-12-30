@@ -74,9 +74,10 @@ describe("the Java", () => {
     expect(java).toContain("pursuit.path.Path;");
     expect(java).not.toContain("go.addPoint");
   });
-  it("keeps addPoint, and no imports it doesn't use, without a curve", () => {
+  it("goes through plain points, and no imports it doesn't use, without a curve", () => {
     const java = exportOpMode(one([{ x: 900, y: 3000, deg: 0 }]));
-    expect(java).toContain("go.addPoint(900, 3000, 0);");
+    expect(java).toContain("GO_PATH = {new Position(900, 3000, Math.toRadians(0))};");
+    expect(java).toContain('add(auto, "go", goTo(GO_PATH)');
     expect(java).not.toMatch(/setPath|KalipsoFrame|path\.Path/);
   });
   it("uses a saved position by its name", () => {

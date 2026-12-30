@@ -4,6 +4,7 @@ import com.acmerobotics.dashboard.config.Config;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.Action;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.KActionSet;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.KServoAutoAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.SetAutoDelayAction;
@@ -12,7 +13,7 @@ import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.autoActionsPath.Pi
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.cameraVision.CheckHiveStateAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.drivetrain.MoveStraightPIDAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.FullFlowerAction;
-import org.firstinspires.ftc.teamcode.kalipsorobotics.decode.configs.ModuleConfig;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.configs.ModuleConfig;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.IntakeConfig;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.IntakeFullAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.IntakeModuleLower;
@@ -22,13 +23,13 @@ import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.shooter.ShootAllAc
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.shooter.ShooterRun;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.turret.TurretAutoAlign;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.configs.FieldConfig;
-import org.firstinspires.ftc.teamcode.kalipsorobotics.math.Position;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.math.dataTypes.Position;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.DriveTrain;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.IMUModule;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.Stopper;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.Turret;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.intake.FlowerMech;
-import org.firstinspires.ftc.teamcode.kalipsorobotics.decode.configs.ShooterConfig;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.configs.ShooterConfig;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.intake.Intake;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.intake.IntakeSide;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.shooter.Shooter;
@@ -44,9 +45,60 @@ import org.firstinspires.ftc.teamcode.kalipsorobotics.vision.BallVision;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.vision.apriltag.AllianceColor;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.cameraVision.HiveStateDetectionAction.Cell;
 
+/** Made with KAutos, which can import this file again. */
 @Config
 @Autonomous(name = "FlowerTrip", group = "Auto")
 public class FlowerTrip extends KOpMode {
+    // ====================================================================================================
+    // 1. TUNE HERE
+    // Positions are x and y in mm, and the heading in degrees. ..._MS is a time in milliseconds.
+    // ====================================================================================================
+
+    static final AllianceColor ALLIANCE = AllianceColor.RED;
+    static final int START_DELAY_MS = 0; // the driver can change it before the match
+    static final double FORCE_PARK_MS_LEFT = 2700; // with this much time left, drop everything and park
+
+    public static final Position ROBOT_START_POS = new Position(787, 3417.5, Math.toRadians(0));
+    static final Position PARK_POSITION = new Position(309.12, 1271.89, Math.toRadians(180));
+
+    static final double FLOWER1_INTAKE_MS = 1000;
+    static final double DRIVE1_TIMEOUT_MS = 3800;
+
+    // ====================================================================================================
+    // 2. THE CHART
+    // What the auto does. Each branch and each group of steps has a method of its own.
+    // add(set, name, action, what it waits for...)
+    // ====================================================================================================
+
+    /** The whole auto. It starts when the start delay is over. */
+    private void buildAuto(Action delayBeforeStart) {
+        ShootAllAction shoot1 = add(auto, "shoot1", new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign), delayBeforeStart);
+        shoot1.setTargetPoint(ShooterConfig.targetPoint(Cell.A));
+
+        IntakeModuleLower pivot1 = add(auto, "pivot1", new IntakeModuleLower(intake.getModule(IntakeSide.BACK)), shoot1);
+        KServoAutoAction arm1 = add(auto, "arm1", new KServoAutoAction(flowerMech.getServo(), FlowerMech.DOWN_POS), pivot1);
+
+        FullFlowerAction flower1 = add(auto, "flower1", new FullFlowerAction(stopper, intake, FLOWER1_INTAKE_MS, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(472.62, 2372.19, Math.toRadians(0)), true), arm1);
+        flower1.getGoToFlower().setPlanStartPosition(ROBOT_START_POS);
+
+        KServoAutoAction arm2 = add(auto, "arm2", new KServoAutoAction(flowerMech.getServo(), FlowerMech.UP_POS), flower1);
+
+        IPurePursuitAction drive1 = add(auto, "drive1", new AdaptivePurePursuitAction(driveTrain), arm2);
+        drive1.setPlanStartPosition(new Position(379, 2405.5, Math.toRadians(0)));
+        drive1.addPosition(ROBOT_START_POS);
+        drive1.setMaxTimeOutMS(DRIVE1_TIMEOUT_MS);
+        drive1.setFinalSearchRadiusMM(50);
+        drive1.setFinalAngleLockingThresholdDeg(5);
+
+        ShootAllAction shoot2 = add(auto, "shoot2", new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign), drive1);
+        shoot2.setTargetPoint(ShooterConfig.targetPoint(Cell.A)); // auto target
+    }
+
+    // ====================================================================================================
+    // 3. DON'T EDIT
+    // The same in every auto from KAutos. With changes here, KAutos can't import the file.
+    // ====================================================================================================
+
     KActionSet auto;
     public DriveTrain driveTrain;
     Shooter shooter; Intake intake; Stopper stopper; Turret turret; FlowerMech flowerMech;
@@ -56,15 +108,11 @@ public class FlowerTrip extends KOpMode {
 
     final double AUTO_LENGTH_MS = 30000;
     static final boolean USE_LIMELIGHT = true;
-    final double FORCE_PARK_MS_LEFT = 2700;
-
-    public static final Position ROBOT_START_POS = new Position(787, 3417.5, Math.toRadians(0));
-    static final Position PARK_POSITION = new Position(309.12, 1271.89, Math.toRadians(180));
 
     @Override
     protected void initializeRobotConfig() {
         super.initializeRobotConfig();
-        this.allianceColor = AllianceColor.RED;
+        this.allianceColor = ALLIANCE;
         SharedData.setAllianceColor(allianceColor);
     }
 
@@ -98,7 +146,7 @@ public class FlowerTrip extends KOpMode {
     public void runOpMode() throws InterruptedException {
         initializeRobot();
 
-        WaitAction delayBeforeStart = new WaitAction(0);   // set from SetAutoDelayAction below
+        WaitAction delayBeforeStart = new WaitAction(START_DELAY_MS);   // set from SetAutoDelayAction below
         delayBeforeStart.setName("delayBeforeStart");
         auto.addAction(delayBeforeStart);
 
@@ -108,48 +156,7 @@ public class FlowerTrip extends KOpMode {
         shooterRun.setDependentActions(delayBeforeStart);
         auto.addAction(shooterRun);
 
-        ShootAllAction shoot1 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
-        shoot1.setName("shoot1");
-        shoot1.setTargetPoint(ShooterConfig.TARGET_POINT_1);
-        shoot1.setDependentActions(delayBeforeStart);
-        auto.addAction(shoot1);
-
-        IntakeModuleLower pivot1 = new IntakeModuleLower(intake.getModule(IntakeSide.BACK));
-        pivot1.setName("pivot1");
-        pivot1.setDependentActions(shoot1);
-        auto.addAction(pivot1);
-
-        KServoAutoAction arm1 = new KServoAutoAction(flowerMech.getServo(), FlowerMech.DOWN_POS);
-        arm1.setName("arm1");
-        arm1.setDependentActions(pivot1);
-        auto.addAction(arm1);
-
-        FullFlowerAction flower1 = new FullFlowerAction(stopper, intake, 1000, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(472.62, 2372.19, Math.toRadians(0)), true);
-        flower1.setName("flower1");
-        flower1.getGoToFlower().setPlanStartPosition(ROBOT_START_POS);
-        flower1.setDependentActions(arm1);
-        auto.addAction(flower1);
-
-        KServoAutoAction arm2 = new KServoAutoAction(flowerMech.getServo(), FlowerMech.UP_POS);
-        arm2.setName("arm2");
-        arm2.setDependentActions(flower1);
-        auto.addAction(arm2);
-
-        IPurePursuitAction drive1 = new AdaptivePurePursuitAction(driveTrain);
-        drive1.setName("drive1");
-        drive1.setPlanStartPosition(new Position(379, 2405.5, Math.toRadians(0)));
-        drive1.addPosition(ROBOT_START_POS);
-        drive1.setMaxTimeOutMS(3800);
-        drive1.setFinalSearchRadiusMM(50);
-        drive1.setFinalAngleLockingThresholdDeg(5);
-        drive1.setDependentActions(arm2);
-        auto.addAction(drive1);
-
-        ShootAllAction shoot2 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
-        shoot2.setName("shoot2");
-        shoot2.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target
-        shoot2.setDependentActions(drive1);
-        auto.addAction(shoot2);
+        buildAuto(delayBeforeStart);
 
         // FORCE PARK: with FORCE_PARK_MS_LEFT left in the match, drop everything and park
         IPurePursuitAction forcePark = new AdaptivePurePursuitAction(driveTrain);
@@ -159,7 +166,7 @@ public class FlowerTrip extends KOpMode {
 
         // Pick the start delay. Plan the paths meanwhile: if START is pressed here, a path left unplanned
         // gets planned during the match, and the robot sits still until it is done.
-        SetAutoDelayAction setAutoDelayAction = new SetAutoDelayAction(opModeUtilities, gamepad1);
+        SetAutoDelayAction setAutoDelayAction = new SetAutoDelayAction(opModeUtilities, gamepad1, START_DELAY_MS);
         setAutoDelayAction.setName("setAutoDelayAction");
         while (!setAutoDelayAction.getIsDone() && opModeInInit()) {
             AdaptivePurePursuitAction.runPrecomputeStepForAll();
@@ -220,5 +227,13 @@ public class FlowerTrip extends KOpMode {
         turretAutoAlign.stop();
         SharedData.stopHiveLook(); // a wait cut off by the park must not leave vision reading "no tags" as "down"
         KLog.d("FlowerTrip", "stopped shooter, intake and turret before parking");
+    }
+
+    /** Names the action, makes it wait for `after`, and adds it to the set. */
+    private <T extends Action> T add(KActionSet set, String name, T action, Action... after) {
+        action.setName(name);
+        action.setDependentActions(after);
+        set.addAction(action);
+        return action;
     }
 }

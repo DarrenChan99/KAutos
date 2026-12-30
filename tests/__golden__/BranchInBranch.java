@@ -4,6 +4,7 @@ import com.acmerobotics.dashboard.config.Config;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.Action;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.KActionSet;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.KServoAutoAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.SetAutoDelayAction;
@@ -12,7 +13,7 @@ import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.autoActionsPath.Pi
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.cameraVision.CheckHiveStateAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.drivetrain.MoveStraightPIDAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.FullFlowerAction;
-import org.firstinspires.ftc.teamcode.kalipsorobotics.decode.configs.ModuleConfig;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.configs.ModuleConfig;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.IntakeConfig;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.IntakeFullAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.IntakeModuleLower;
@@ -22,13 +23,13 @@ import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.shooter.ShootAllAc
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.shooter.ShooterRun;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.turret.TurretAutoAlign;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.configs.FieldConfig;
-import org.firstinspires.ftc.teamcode.kalipsorobotics.math.Position;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.math.dataTypes.Position;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.DriveTrain;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.IMUModule;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.Stopper;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.Turret;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.intake.FlowerMech;
-import org.firstinspires.ftc.teamcode.kalipsorobotics.decode.configs.ShooterConfig;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.configs.ShooterConfig;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.intake.Intake;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.intake.IntakeSide;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.shooter.Shooter;
@@ -44,9 +45,139 @@ import org.firstinspires.ftc.teamcode.kalipsorobotics.vision.BallVision;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.vision.apriltag.AllianceColor;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.cameraVision.HiveStateDetectionAction.Cell;
 
+/** Made with KAutos, which can import this file again. */
 @Config
 @Autonomous(name = "BranchInBranch", group = "Auto")
 public class BranchInBranch extends KOpMode {
+    // ====================================================================================================
+    // 1. TUNE HERE
+    // Positions are x and y in mm, and the heading in degrees. ..._MS is a time in milliseconds.
+    // ====================================================================================================
+
+    static final AllianceColor ALLIANCE = AllianceColor.RED;
+    static final int START_DELAY_MS = 0; // the driver can change it before the match
+    static final double FORCE_PARK_MS_LEFT = 2700; // with this much time left, drop everything and park
+
+    public static final Position ROBOT_START_POS = new Position(787, 3417.5, Math.toRadians(0));
+    static final Position PARK_POSITION = new Position(309.12, 1271.89, Math.toRadians(180));
+    static final Position GARDEN_POS = new Position(259.12, 3401.89, Math.toRadians(0));
+
+    static final double DRIVE1_TIMEOUT_MS = 3100;
+    static final double LOOK1_TIMEOUT_MS = 2000;
+    static final double FLOWER1_INTAKE_MS = 1000;
+    static final Position[] DRIVE3_PATH = {new Position(800, 2600, Math.toRadians(0))};
+    static final double DRIVE3_TIMEOUT_MS = 3000; // longest when shoot2 misses 1 ball
+    static final double LOOK2_TIMEOUT_MS = 2000;
+    static final Position[] DRIVE4_PATH = {new Position(600, 2900, Math.toRadians(0))};
+    static final double DRIVE4_TIMEOUT_MS = 3000; // longest when shoot2 misses 1 ball, and shoot4 misses 4 balls
+    static final Position[] DRIVE5_PATH = {new Position(600, 1200, Math.toRadians(0))};
+    static final double DRIVE5_TIMEOUT_MS = 4100; // longest when shoot2 misses 1 ball
+    static final Position[] DRIVE2_PATH = {new Position(800, 1500, Math.toRadians(0))};
+    static final double DRIVE2_TIMEOUT_MS = 4700;
+
+    // ====================================================================================================
+    // 2. THE CHART
+    // What the auto does. Each branch and each group of steps has a method of its own.
+    // add(set, name, action, what it waits for...)
+    // ====================================================================================================
+
+    /** The whole auto. It starts when the start delay is over. */
+    private void buildAuto(Action delayBeforeStart) {
+        ShootAllAction shoot1 = add(auto, "shoot1", new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign), delayBeforeStart);
+        shoot1.setTargetPoint(ShooterConfig.targetPoint(Cell.A));
+
+        IPurePursuitAction drive1 = add(auto, "drive1", new AdaptivePurePursuitAction(driveTrain), shoot1);
+        drive1.setPlanStartPosition(ROBOT_START_POS);
+        drive1.addPosition(GARDEN_POS);
+        drive1.setMaxTimeOutMS(DRIVE1_TIMEOUT_MS);
+        drive1.setFinalSearchRadiusMM(50);
+        drive1.setFinalAngleLockingThresholdDeg(5);
+
+        IntakeFullAction intake1 = add(auto, "intake1", new IntakeFullAction(stopper, intake.getModule(IntakeSide.BACK), 1_000_000, IntakeConfig.intakePower), shoot1);
+        add(auto, "intake1Stop", new IntakeStop(intake1), drive1);
+
+        ShootAllAction shoot2 = add(auto, "shoot2", new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign), drive1);
+        shoot2.setTargetPoint(ShooterConfig.targetPoint(Cell.A));
+
+        CheckHiveStateAction look1 = add(auto, "look1", CheckHiveStateAction.untilKnown(Cell.A, LOOK1_TIMEOUT_MS).setKnownEndsOnTip(false), shoot2);
+        add(auto, "pickByHive1", new PickByHiveAction(Cell.A, pickByHive1Up(), pickByHive1Down()), look1);
+    }
+
+    private KActionSet pickByHive1Up() {
+        KActionSet set = new KActionSet();
+        set.setName("pickByHive1Up");
+
+        FullFlowerAction flower1 = add(set, "flower1", new FullFlowerAction(stopper, intake, FLOWER1_INTAKE_MS, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(472.62, 2372.19, Math.toRadians(0)), true));
+        flower1.getGoToFlower().setPlanStartPosition(new Position(284.31, 3402.63, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
+
+        IPurePursuitAction drive3 = add(set, "drive3", new AdaptivePurePursuitAction(driveTrain), flower1);
+        drive3.setPlanStartPosition(new Position(379, 2407.39, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
+        for (Position point : DRIVE3_PATH) drive3.addPosition(point);
+        drive3.setMaxTimeOutMS(DRIVE3_TIMEOUT_MS);
+        drive3.setFinalSearchRadiusMM(50);
+        drive3.setFinalAngleLockingThresholdDeg(5);
+
+        ShootAllAction shoot4 = add(set, "shoot4", new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign), drive3);
+        shoot4.setTargetPoint(ShooterConfig.targetPoint(Cell.A)); // auto target
+
+        CheckHiveStateAction look2 = add(set, "look2", CheckHiveStateAction.untilKnown(Cell.A, LOOK2_TIMEOUT_MS).setKnownEndsOnTip(false), shoot4);
+        add(set, "pickByHive2", new PickByHiveAction(Cell.A, pickByHive2Up(), pickByHive2Down()), look2);
+        return set;
+    }
+
+    private KActionSet pickByHive2Up() {
+        KActionSet set = new KActionSet();
+        set.setName("pickByHive2Up");
+
+        IPurePursuitAction drive4 = add(set, "drive4", new AdaptivePurePursuitAction(driveTrain));
+        drive4.setPlanStartPosition(new Position(776.67, 2589.33, Math.toRadians(0))); // plan start when shoot2 misses 1 ball, and shoot4 misses 4 balls
+        for (Position point : DRIVE4_PATH) drive4.addPosition(point);
+        drive4.setMaxTimeOutMS(DRIVE4_TIMEOUT_MS);
+        drive4.setFinalSearchRadiusMM(50);
+        drive4.setFinalAngleLockingThresholdDeg(5);
+
+        ShootAllAction shoot5 = add(set, "shoot5", new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign), drive4);
+        shoot5.setTargetPoint(ShooterConfig.targetPoint(Cell.A)); // auto target
+        return set;
+    }
+
+    private KActionSet pickByHive2Down() {
+        KActionSet set = new KActionSet();
+        set.setName("pickByHive2Down");
+
+        IPurePursuitAction drive5 = add(set, "drive5", new AdaptivePurePursuitAction(driveTrain));
+        drive5.setPlanStartPosition(new Position(776.67, 2589.33, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
+        for (Position point : DRIVE5_PATH) drive5.addPosition(point);
+        drive5.setMaxTimeOutMS(DRIVE5_TIMEOUT_MS);
+        drive5.setFinalSearchRadiusMM(50);
+        drive5.setFinalAngleLockingThresholdDeg(5);
+
+        ShootAllAction shoot6 = add(set, "shoot6", new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign), drive5);
+        shoot6.setTargetPoint(ShooterConfig.targetPoint(Cell.B)); // auto target
+        return set;
+    }
+
+    private KActionSet pickByHive1Down() {
+        KActionSet set = new KActionSet();
+        set.setName("pickByHive1Down");
+
+        IPurePursuitAction drive2 = add(set, "drive2", new AdaptivePurePursuitAction(driveTrain));
+        drive2.setPlanStartPosition(new Position(284.31, 3402.63, Math.toRadians(0)));
+        for (Position point : DRIVE2_PATH) drive2.addPosition(point);
+        drive2.setMaxTimeOutMS(DRIVE2_TIMEOUT_MS);
+        drive2.setFinalSearchRadiusMM(50);
+        drive2.setFinalAngleLockingThresholdDeg(5);
+
+        ShootAllAction shoot3 = add(set, "shoot3", new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign), drive2);
+        shoot3.setTargetPoint(ShooterConfig.targetPoint(Cell.B)); // auto target
+        return set;
+    }
+
+    // ====================================================================================================
+    // 3. DON'T EDIT
+    // The same in every auto from KAutos. With changes here, KAutos can't import the file.
+    // ====================================================================================================
+
     KActionSet auto;
     public DriveTrain driveTrain;
     Shooter shooter; Intake intake; Stopper stopper; Turret turret; FlowerMech flowerMech;
@@ -56,16 +187,11 @@ public class BranchInBranch extends KOpMode {
 
     final double AUTO_LENGTH_MS = 30000;
     static final boolean USE_LIMELIGHT = true;
-    final double FORCE_PARK_MS_LEFT = 2700;
-
-    public static final Position ROBOT_START_POS = new Position(787, 3417.5, Math.toRadians(0));
-    static final Position PARK_POSITION = new Position(309.12, 1271.89, Math.toRadians(180));
-    static final Position GARDEN_POS = new Position(259.12, 3401.89, Math.toRadians(0));
 
     @Override
     protected void initializeRobotConfig() {
         super.initializeRobotConfig();
-        this.allianceColor = AllianceColor.RED;
+        this.allianceColor = ALLIANCE;
         SharedData.setAllianceColor(allianceColor);
     }
 
@@ -99,7 +225,7 @@ public class BranchInBranch extends KOpMode {
     public void runOpMode() throws InterruptedException {
         initializeRobot();
 
-        WaitAction delayBeforeStart = new WaitAction(0);   // set from SetAutoDelayAction below
+        WaitAction delayBeforeStart = new WaitAction(START_DELAY_MS);   // set from SetAutoDelayAction below
         delayBeforeStart.setName("delayBeforeStart");
         auto.addAction(delayBeforeStart);
 
@@ -109,47 +235,7 @@ public class BranchInBranch extends KOpMode {
         shooterRun.setDependentActions(delayBeforeStart);
         auto.addAction(shooterRun);
 
-        ShootAllAction shoot1 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
-        shoot1.setName("shoot1");
-        shoot1.setTargetPoint(ShooterConfig.TARGET_POINT_1);
-        shoot1.setDependentActions(delayBeforeStart);
-        auto.addAction(shoot1);
-
-        IPurePursuitAction drive1 = new AdaptivePurePursuitAction(driveTrain);
-        drive1.setName("drive1");
-        drive1.setPlanStartPosition(ROBOT_START_POS);
-        drive1.addPosition(GARDEN_POS);
-        drive1.setMaxTimeOutMS(3100);
-        drive1.setFinalSearchRadiusMM(50);
-        drive1.setFinalAngleLockingThresholdDeg(5);
-        drive1.setDependentActions(shoot1);
-        auto.addAction(drive1);
-
-        IntakeFullAction intake1 = new IntakeFullAction(stopper, intake.getModule(IntakeSide.BACK), 1_000_000, IntakeConfig.intakePower);
-        intake1.setName("intake1");
-        intake1.setDependentActions(shoot1);
-        auto.addAction(intake1);
-
-        IntakeStop intake1Stop = new IntakeStop(intake1);
-        intake1Stop.setName("intake1Stop");
-        intake1Stop.setDependentActions(drive1);
-        auto.addAction(intake1Stop);
-
-        ShootAllAction shoot2 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
-        shoot2.setName("shoot2");
-        shoot2.setTargetPoint(ShooterConfig.TARGET_POINT_1);
-        shoot2.setDependentActions(drive1);
-        auto.addAction(shoot2);
-
-        CheckHiveStateAction look1 = CheckHiveStateAction.untilKnown(Cell.A, 2000).setKnownEndsOnTip(false);
-        look1.setName("look1");
-        look1.setDependentActions(shoot2);
-        auto.addAction(look1);
-
-        PickByHiveAction pickByHive1 = new PickByHiveAction(Cell.A, buildPickByHive1Up(), buildPickByHive1Down());
-        pickByHive1.setName("pickByHive1");
-        pickByHive1.setDependentActions(look1);
-        auto.addAction(pickByHive1);
+        buildAuto(delayBeforeStart);
 
         // FORCE PARK: with FORCE_PARK_MS_LEFT left in the match, drop everything and park
         IPurePursuitAction forcePark = new AdaptivePurePursuitAction(driveTrain);
@@ -159,7 +245,7 @@ public class BranchInBranch extends KOpMode {
 
         // Pick the start delay. Plan the paths meanwhile: if START is pressed here, a path left unplanned
         // gets planned during the match, and the robot sits still until it is done.
-        SetAutoDelayAction setAutoDelayAction = new SetAutoDelayAction(opModeUtilities, gamepad1);
+        SetAutoDelayAction setAutoDelayAction = new SetAutoDelayAction(opModeUtilities, gamepad1, START_DELAY_MS);
         setAutoDelayAction.setName("setAutoDelayAction");
         while (!setAutoDelayAction.getIsDone() && opModeInInit()) {
             AdaptivePurePursuitAction.runPrecomputeStepForAll();
@@ -207,106 +293,6 @@ public class BranchInBranch extends KOpMode {
         cleanupRobot();
     }
 
-    private KActionSet buildPickByHive1Up() {
-        KActionSet pickByHive1Up = new KActionSet();
-        pickByHive1Up.setName("pickByHive1Up");
-
-        FullFlowerAction flower1 = new FullFlowerAction(stopper, intake, 1000, IntakeConfig.intakePower, flowerMech, driveTrain, new Position(472.62, 2372.19, Math.toRadians(0)), true);
-        flower1.setName("flower1");
-        flower1.getGoToFlower().setPlanStartPosition(new Position(284.31, 3402.63, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
-        pickByHive1Up.addAction(flower1);
-
-        IPurePursuitAction drive3 = new AdaptivePurePursuitAction(driveTrain);
-        drive3.setName("drive3");
-        drive3.setPlanStartPosition(new Position(379, 2407.39, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
-        drive3.addPosition(800, 2600, 0);
-        drive3.setMaxTimeOutMS(3000); // longest when shoot2 misses 1 ball
-        drive3.setFinalSearchRadiusMM(50);
-        drive3.setFinalAngleLockingThresholdDeg(5);
-        drive3.setDependentActions(flower1);
-        pickByHive1Up.addAction(drive3);
-
-        ShootAllAction shoot4 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
-        shoot4.setName("shoot4");
-        shoot4.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target
-        shoot4.setDependentActions(drive3);
-        pickByHive1Up.addAction(shoot4);
-
-        CheckHiveStateAction look2 = CheckHiveStateAction.untilKnown(Cell.A, 2000).setKnownEndsOnTip(false);
-        look2.setName("look2");
-        look2.setDependentActions(shoot4);
-        pickByHive1Up.addAction(look2);
-
-        PickByHiveAction pickByHive2 = new PickByHiveAction(Cell.A, buildPickByHive2Up(), buildPickByHive2Down());
-        pickByHive2.setName("pickByHive2");
-        pickByHive2.setDependentActions(look2);
-        pickByHive1Up.addAction(pickByHive2);
-        return pickByHive1Up;
-    }
-
-    private KActionSet buildPickByHive2Up() {
-        KActionSet pickByHive2Up = new KActionSet();
-        pickByHive2Up.setName("pickByHive2Up");
-
-        IPurePursuitAction drive4 = new AdaptivePurePursuitAction(driveTrain);
-        drive4.setName("drive4");
-        drive4.setPlanStartPosition(new Position(776.67, 2589.33, Math.toRadians(0))); // plan start when shoot2 misses 1 ball, and shoot4 misses 4 balls
-        drive4.addPosition(600, 2900, 0);
-        drive4.setMaxTimeOutMS(3000); // longest when shoot2 misses 1 ball, and shoot4 misses 4 balls
-        drive4.setFinalSearchRadiusMM(50);
-        drive4.setFinalAngleLockingThresholdDeg(5);
-        pickByHive2Up.addAction(drive4);
-
-        ShootAllAction shoot5 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
-        shoot5.setName("shoot5");
-        shoot5.setTargetPoint(ShooterConfig.TARGET_POINT_1); // auto target
-        shoot5.setDependentActions(drive4);
-        pickByHive2Up.addAction(shoot5);
-        return pickByHive2Up;
-    }
-
-    private KActionSet buildPickByHive2Down() {
-        KActionSet pickByHive2Down = new KActionSet();
-        pickByHive2Down.setName("pickByHive2Down");
-
-        IPurePursuitAction drive5 = new AdaptivePurePursuitAction(driveTrain);
-        drive5.setName("drive5");
-        drive5.setPlanStartPosition(new Position(776.67, 2589.33, Math.toRadians(0))); // plan start when shoot2 misses 1 ball
-        drive5.addPosition(600, 1200, 0);
-        drive5.setMaxTimeOutMS(4100); // longest when shoot2 misses 1 ball
-        drive5.setFinalSearchRadiusMM(50);
-        drive5.setFinalAngleLockingThresholdDeg(5);
-        pickByHive2Down.addAction(drive5);
-
-        ShootAllAction shoot6 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
-        shoot6.setName("shoot6");
-        shoot6.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target
-        shoot6.setDependentActions(drive5);
-        pickByHive2Down.addAction(shoot6);
-        return pickByHive2Down;
-    }
-
-    private KActionSet buildPickByHive1Down() {
-        KActionSet pickByHive1Down = new KActionSet();
-        pickByHive1Down.setName("pickByHive1Down");
-
-        IPurePursuitAction drive2 = new AdaptivePurePursuitAction(driveTrain);
-        drive2.setName("drive2");
-        drive2.setPlanStartPosition(new Position(284.31, 3402.63, Math.toRadians(0)));
-        drive2.addPosition(800, 1500, 0);
-        drive2.setMaxTimeOutMS(4700);
-        drive2.setFinalSearchRadiusMM(50);
-        drive2.setFinalAngleLockingThresholdDeg(5);
-        pickByHive1Down.addAction(drive2);
-
-        ShootAllAction shoot3 = new ShootAllAction(turret, stopper, intake, shooter, shooterRun, turretAutoAlign);
-        shoot3.setName("shoot3");
-        shoot3.setTargetPoint(ShooterConfig.TARGET_POINT_2); // auto target
-        shoot3.setDependentActions(drive2);
-        pickByHive1Down.addAction(shoot3);
-        return pickByHive1Down;
-    }
-
     /** Aim the turret at the target from the start pose during init, so the first shot doesn't wait on the turret. */
     @Override
     protected void initLoop() {
@@ -320,5 +306,13 @@ public class BranchInBranch extends KOpMode {
         turretAutoAlign.stop();
         SharedData.stopHiveLook(); // a wait cut off by the park must not leave vision reading "no tags" as "down"
         KLog.d("BranchInBranch", "stopped shooter, intake and turret before parking");
+    }
+
+    /** Names the action, makes it wait for `after`, and adds it to the set. */
+    private <T extends Action> T add(KActionSet set, String name, T action, Action... after) {
+        action.setName(name);
+        action.setDependentActions(after);
+        set.addAction(action);
+        return action;
     }
 }

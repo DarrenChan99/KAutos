@@ -39,7 +39,7 @@ export function TopBar() {
         {menu === "more" && <MoreMenu button={more} onClose={() => setMenu(null)} onAgents={() => setMenu("agents")} />}
         {menu === "agents" && <AgentMenu button={more} onClose={() => setMenu(null)} />}
       </span>
-      <Button className="primary export" disabled={empty} title={placing ? "Place the robot first" : empty ? "Add a step first" : `Export Java (${combo("E")})`} onClick={() => setExporting(true)}>Export Java</Button>
+      <Button className="primary export" disabled={empty} title={placing ? "Place the robot first" : empty ? "Add a step first" : `Export (${combo("E")})`} onClick={() => setExporting(true)}>Export</Button>
     </header>
   );
 }

@@ -13,7 +13,15 @@ export const TEMPLATE_IDENTIFIERS = [
   "opModeUtilities", "odoExecutorService", "telemetry", "hardwareMap", "gamepad1", "gamepad2", "allianceColor",
 ];
 /** UPPER_SNAKE fields of the template; pose names must avoid them (the system poses are emitted from the project). */
-export const TEMPLATE_CONSTANTS = ["AUTO_LENGTH_MS", "USE_LIMELIGHT", "FORCE_PARK_MS_LEFT", "ROBOT_START_POS", "PARK_POSITION"];
+export const TEMPLATE_CONSTANTS = ["AUTO_LENGTH_MS", "USE_LIMELIGHT", "FORCE_PARK_MS_LEFT", "ROBOT_START_POS", "PARK_POSITION", "ALLIANCE", "START_DELAY_MS"];
+
+/** Methods the OpMode has or inherits. A method for a group or a branch can't have their names. */
+export const OPMODE_METHODS = [
+  "add", "goTo", "buildAuto", "initializeRobot", "initializeRobotConfig", "runOpMode", "initLoop", "stopEverythingButDrive", "newFlowerPushIn", "newFlowerPushInForward",
+  "addGoalStateTelemetry", "addOdometryTelemetry", "waitForStartPrecomputingPaths", "cleanupRobot", "updateActions", "isGamePadDriveJoystickZero", "isDriving",
+  "waitForStart", "idle", "opModeIsActive", "opModeInInit", "isStarted", "isStopRequested", "init", "start", "stop", "loop", "requestOpModeStop", "getRuntime", "resetRuntime", "terminateOpModeNow",
+  "internalPreInit", "internalPostInitLoop", "internalPostLoop", "getClass", "hashCode", "toString", "clone", "finalize", "notify", "notifyAll", "wait",
+];
 
 const IMPORTS_BEFORE_PICK_BY_SIDE = `package org.firstinspires.ftc.teamcode.kalipsorobotics.biobuzz;
 
@@ -21,6 +29,7 @@ import com.acmerobotics.dashboard.config.Config;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
+import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.Action;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.KActionSet;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.actionUtilities.KServoAutoAction;
 `;
@@ -31,7 +40,7 @@ import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.autoActionsPath.Pi
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.cameraVision.CheckHiveStateAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.drivetrain.MoveStraightPIDAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.FullFlowerAction;
-import org.firstinspires.ftc.teamcode.kalipsorobotics.decode.configs.ModuleConfig;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.configs.ModuleConfig;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.IntakeConfig;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.IntakeFullAction;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.intake.IntakeModuleLower;
@@ -41,13 +50,13 @@ import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.shooter.ShootAllAc
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.shooter.ShooterRun;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.actions.turret.TurretAutoAlign;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.configs.FieldConfig;
-import org.firstinspires.ftc.teamcode.kalipsorobotics.math.Position;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.math.dataTypes.Position;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.DriveTrain;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.IMUModule;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.Stopper;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.Turret;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.intake.FlowerMech;
-import org.firstinspires.ftc.teamcode.kalipsorobotics.decode.configs.ShooterConfig;
+import org.firstinspires.ftc.teamcode.kalipsorobotics.configs.ShooterConfig;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.intake.Intake;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.intake.IntakeSide;
 import org.firstinspires.ftc.teamcode.kalipsorobotics.modules.shooter.Shooter;
@@ -83,13 +92,32 @@ export const imports = (pickBySide: boolean, followPath = false, curves = false)
 /** Classes the Java uses by their short names, so none of them can be the name of its own class. */
 export const TEMPLATE_CLASSES = ["Math", ...[...imports(true, true, true).matchAll(/\.(\w+);$/gm)].map(m => m[1]!)];
 
-/** Class header through the static fields; `poseFields` are the indented `Position` lines. */
-export const classHead = (name: string, forceParkMsLeft: string, poseFields: string, followPath = false): string => `
+const banner = (title: string, ...lines: string[]): string => {
+  const rule = `    // ${"=".repeat(100)}\n`;
+  return `${rule}    // ${title}\n${lines.map(l => `    // ${l}\n`).join("")}${rule}`;
+};
+
+/** The class line, then the numbers and the chart. `tune` and `chart` are indented members. */
+export const classTop = (name: string, tune: string, chart: string): string => `
+/** Made with KAutos, which can import this file again. */
 @Config
 @Autonomous(name = "${name}", group = "Auto")
 public class ${name} extends KOpMode {
+${banner("1. TUNE HERE", "Positions are x and y in mm, and the heading in degrees. ..._MS is a time in milliseconds.")}
+${tune}
+
+${banner("2. THE CHART", "What the auto does. Each branch and each group of steps has a method of its own.", "add(set, name, action, what it waits for...)")}
+${chart}
+`;
+
+/** What the auto uses of the parts that not every auto has. */
+export interface Needs { followPath: boolean; goTo: boolean; flower: boolean; flowerForward: boolean }
+
+/** Everything below the chart. The import compares it with the file's. */
+export const fixedPart = (name: string, needs: Needs): string => `
+${banner("3. DON'T EDIT", "The same in every auto from KAutos. With changes here, KAutos can't import the file.")}
     KActionSet auto;
-    public DriveTrain driveTrain;${followPath ? "\n    Follower follower; // follows the paths, every FollowPathAction shares it" : ""}
+    public DriveTrain driveTrain;${needs.followPath ? "\n    Follower follower; // follows the paths, every FollowPathAction shares it" : ""}
     Shooter shooter; Intake intake; Stopper stopper; Turret turret; FlowerMech flowerMech;
     TurretAutoAlign turretAutoAlign; BallVision ballVision;
     ShooterRun shooterRun; // shared by every shot
@@ -97,16 +125,31 @@ public class ${name} extends KOpMode {
 
     final double AUTO_LENGTH_MS = 30000;
     static final boolean USE_LIMELIGHT = true;
-    final double FORCE_PARK_MS_LEFT = ${forceParkMsLeft};
-
-${poseFields}
+${initMethods(needs.followPath)}${runOpMode(name)}${classTail(name)}
+${[ADD, ...(needs.goTo ? [GO_TO] : []), ...(needs.flower ? [FLOWER_PICKUP] : []), ...(needs.flowerForward ? [FLOWER_PUSH_FORWARD] : [])].join("\n\n")}
+}
 `;
 
-export const initMethods = (alliance: "RED" | "BLUE", followPath = false): string => `
+const ADD = `    /** Names the action, makes it wait for \`after\`, and adds it to the set. */
+    private <T extends Action> T add(KActionSet set, String name, T action, Action... after) {
+        action.setName(name);
+        action.setDependentActions(after);
+        set.addAction(action);
+        return action;
+    }`;
+
+export const GO_TO = `    /** A path from wherever the robot is when it starts, through the points. */
+    private FollowPathAction goTo(Position... points) {
+        FollowPathAction path = new FollowPathAction(follower);
+        for (Position point : points) path.addPoint(point.getX(), point.getY(), Math.toDegrees(point.getTheta()));
+        return path;
+    }`;
+
+const initMethods = (followPath: boolean): string => `
     @Override
     protected void initializeRobotConfig() {
         super.initializeRobotConfig();
-        this.allianceColor = AllianceColor.${alliance};
+        this.allianceColor = ALLIANCE;
         SharedData.setAllianceColor(allianceColor);
     }
 
@@ -137,13 +180,12 @@ ${followPath ? "        follower = KalipsoFollower.create(hardwareMap);\n" : ""}
     }
 `;
 
-/** Start of runOpMode through shooterRun (handoff §7 lines 376–380). */
-export const runOpModeHead = (startDelayMs: string): string => `
+const runOpMode = (name: string): string => `
     @Override
     public void runOpMode() throws InterruptedException {
         initializeRobot();
 
-        WaitAction delayBeforeStart = new WaitAction(${startDelayMs});   // set from SetAutoDelayAction below
+        WaitAction delayBeforeStart = new WaitAction(START_DELAY_MS);   // set from SetAutoDelayAction below
         delayBeforeStart.setName("delayBeforeStart");
         auto.addAction(delayBeforeStart);
 
@@ -152,10 +194,9 @@ export const runOpModeHead = (startDelayMs: string): string => `
         shooterRun.setName("shooterRun");
         shooterRun.setDependentActions(delayBeforeStart);
         auto.addAction(shooterRun);
-`;
 
-/** forcePark, the init loop and the main loop; the driver's delay defaults to the project's. */
-export const runOpModeTail = (name: string, startDelayMs: string): string => `
+        buildAuto(delayBeforeStart);
+
         // FORCE PARK: with FORCE_PARK_MS_LEFT left in the match, drop everything and park
         IPurePursuitAction forcePark = new AdaptivePurePursuitAction(driveTrain);
         forcePark.setMaxTimeOutMS(3000); // give up if blocked, so the robot never keeps pushing
@@ -164,7 +205,7 @@ export const runOpModeTail = (name: string, startDelayMs: string): string => `
 
         // Pick the start delay. Plan the paths meanwhile: if START is pressed here, a path left unplanned
         // gets planned during the match, and the robot sits still until it is done.
-        SetAutoDelayAction setAutoDelayAction = new SetAutoDelayAction(opModeUtilities, gamepad1${startDelayMs === "0" ? "" : `, ${startDelayMs}`});
+        SetAutoDelayAction setAutoDelayAction = new SetAutoDelayAction(opModeUtilities, gamepad1, START_DELAY_MS);
         setAutoDelayAction.setName("setAutoDelayAction");
         while (!setAutoDelayAction.getIsDone() && opModeInInit()) {
             AdaptivePurePursuitAction.runPrecomputeStepForAll();
@@ -276,7 +317,7 @@ export const FLOWER_PUSH_FORWARD = `    /** Drives forward into the Flower: the 
         return pushIn;
     }`;
 
-export const classTail = (name: string): string => `
+const classTail = (name: string): string => `
     /** Aim the turret at the target from the start pose during init, so the first shot doesn't wait on the turret. */
     @Override
     protected void initLoop() {
@@ -291,5 +332,4 @@ export const classTail = (name: string): string => `
         SharedData.stopHiveLook(); // a wait cut off by the park must not leave vision reading "no tags" as "down"
         KLog.d("${name}", "stopped shooter, intake and turret before parking");
     }
-}
 `;

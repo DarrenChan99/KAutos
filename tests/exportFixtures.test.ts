@@ -4,13 +4,14 @@ import { expect, test } from "vitest";
 import { exportOpMode, exportSection } from "../src/export/java";
 import { insertStep, newProject, newStep } from "../src/model/project";
 import type { Step } from "../src/model/types";
-import { branchAfterTip, bothSides, branchInBranch, flowerTrip, nested, tipOnce } from "./fixtures/projects";
+import { adaptive } from "./fixtures/adaptive";
+import { branchAfterTip, bothSides, branchInBranch, curves, flowerTrip, nested, tipOnce } from "./fixtures/projects";
 
 // Not a real test: dumps fixture Java for `npm run compile-check`. Run with EXPORT_DIR=<dir>.
 test.skipIf(!process.env.EXPORT_DIR)("write export fixtures", () => {
   const dir = process.env.EXPORT_DIR!;
   mkdirSync(dir, { recursive: true });
-  for (const p of [tipOnce(), branchAfterTip(), nested(), flowerTrip(), bothSides(), branchInBranch()]) {
+  for (const p of [tipOnce(), branchAfterTip(), nested(), flowerTrip(), bothSides(), branchInBranch(), curves(), adaptive()]) {
     writeFileSync(join(dir, `${p.name}.java`), exportOpMode(p));
   }
   // Sections on their own, each pasted into an empty OpMode as its comment says.

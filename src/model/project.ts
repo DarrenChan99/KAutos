@@ -108,13 +108,18 @@ export function newStepsAt(p: Project, owner: string | null, branch: Branch, ind
 
 const newLook = (p: Project, cell: "A" | "B"): Step => ({ ...newStep(p, "look"), kind: "look", params: { cell } });
 
-type Named = Pick<Step, "kind" | "name">;
+/** What the two sides of a branch are called in the Java. */
+export function branchNames(s: Pick<Branching, "kind" | "name"> & { params?: { aName?: string; bName?: string } }): { a: string; b: string } {
+  const [a, b] = s.kind === "pickBySide" ? ["Low", "High"] : ["Up", "Down"];
+  return { a: s.params?.aName ?? s.name + a, b: s.params?.bName ?? s.name + b };
+}
+
+type Named = Pick<Step, "kind" | "name"> & { params?: object };
 
 /** Java identifiers the exporter may declare for a step besides its own name (each set var also names a build<Cap> method). An intake's counts even while nothing stops it. */
 function generatedNames(s: Named): string[] {
   if (s.kind === "intake") return [`${s.name}Stop`];
-  if (s.kind === "pickByHive") return [`${s.name}Up`, `${s.name}Down`];
-  if (s.kind === "pickBySide") return [`${s.name}Low`, `${s.name}High`];
+  if (s.kind === "pickByHive" || s.kind === "pickBySide") return Object.values(branchNames(s as Branching));
   return [];
 }
 
@@ -126,13 +131,13 @@ function nameClash(others: Step[], s: Named): string | null {
   const maker = others.find(o => generatedNames(o).includes(name));
   if (maker) return `"${name}" is the generated name of step "${maker.name}"`;
   const names = new Set(others.flatMap(o => [o.name, ...generatedNames(o)]));
-  const hit = generatedNames(s).find(g => names.has(g) || RESERVED.has(g));
+  const own = generatedNames(s), hit = own.find((g, i) => names.has(g) || RESERVED.has(g) || g === name || own.indexOf(g) !== i);
   return hit ? `"${name}" would generate "${hit}", which is already used` : null;
 }
 
 /** The name it has if that is free beside `others`, or else that name with the first number that makes it so. */
 export function freeStepName(others: Step[], s: Named): string {
-  const free = (name: string) => /^[a-z][A-Za-z0-9]*$/.test(name) && !RESERVED.has(name) && !nameClash(others, { kind: s.kind, name });
+  const free = (name: string) => /^[a-z][A-Za-z0-9]*$/.test(name) && !RESERVED.has(name) && !nameClash(others, { ...s, name });
   if (free(s.name)) return s.name;
   const base = /^[a-z][A-Za-z0-9]*?(?=\d*$)/.exec(s.name)?.[0] ?? s.kind;
   for (let n = 2; ; n++) if (free(`${base}${n}`)) return `${base}${n}`;
@@ -142,7 +147,14 @@ export function validateStepName(p: Project, id: string, name: string): string |
   if (!/^[a-z][A-Za-z0-9]*$/.test(name)) return "Use lowerCamel letters and digits, starting with a lowercase letter";
   if (RESERVED.has(name)) return `"${name}" is reserved`;
   const all = allSteps(p), self = all.find(s => s.id === id);
-  return nameClash(all.filter(s => s !== self), { kind: self?.kind ?? "wait", name });
+  return nameClash(all.filter(s => s !== self), { kind: self?.kind ?? "wait", params: self?.params, name });
+}
+
+/** Why a side of a branch can't have this name. */
+export function validateBranchName(p: Project, s: Branching, side: "a" | "b", name: string): string | null {
+  if (!/^[a-z][A-Za-z0-9]*$/.test(name)) return "Use lowerCamel letters and digits, starting with a lowercase letter";
+  const why = nameClash(allSteps(p).filter(o => o.id !== s.id), { ...s, params: { ...s.params, [`${side}Name`]: name } });
+  return why && `"${name}" is already used or reserved`;
 }
 
 /** Every pose with a name. The start and park are the auto's own, whatever the saved list says. */

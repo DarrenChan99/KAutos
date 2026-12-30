@@ -5,6 +5,7 @@ import { DEFAULT_SETTINGS, FIELD_MAX, rangeOf, read, SETTINGS, write } from "../
 import type { After, NamedPose, Pose, Project, Step, StepKind, Waypoint } from "../model/types";
 import { isShaped } from "../sim/pursuit";
 import { simulate } from "../sim/simulate";
+import { isJava, readJava, Refusal } from "./javaFile";
 
 const APP = "kautos", VERSION = 1;
 export const MAX_BYTES = 1024 * 1024;
@@ -18,7 +19,6 @@ export const autoFile = (p: Project): { name: string; text: string } =>
 
 // ---- values. Whatever was written, a value read is one the app could have made itself, or else it is refused and never changed to fit.
 
-class Refusal extends Error {}
 /** Where a value is, for the reason, and the poses a point can name. */
 interface At { step?: string; part?: string; poses?: Set<string> }
 function refuse(what: string, at?: At, more = ""): never {
@@ -88,6 +88,10 @@ const text: Rule<string> = {
   is: "a text on one line",
   read: (v, key, at) => str(v, key, at).replace(/\p{Bidi_Control}/gu, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").trim(),
 };
+const method: Rule<string> = {
+  is: "the name of a Java method, in lowerCamelCase with only letters and digits",
+  read(v, key, at) { const s = str(v, key, at); if (!/^[a-z][A-Za-z0-9]*$/.test(s)) refuse(`${key} must be in lowerCamelCase with only letters and digits`, at); return s; },
+};
 const ref: Rule<string> = { is: "the name of a step in the same list", read: str };
 
 /** Places are held to the largest field there is, not to this one: the editor lets a field shrink under them. */
@@ -133,8 +137,8 @@ export const RULES: { [K in StepKind]: { [P in keyof Params<K>]-?: Rule<NonNulla
   arm: { pos: oneOf("UP", "HOVER", "DOWN"), waitBeforeMs: MS, waitAfterMs: MS },
   look: { cell: CELL, timeoutMs: MS, whileParked: FLAG },
   section: { description: text },
-  pickByHive: { cell: CELL, force: SIDE },
-  pickBySide: { force: SIDE },
+  pickByHive: { cell: CELL, force: SIDE, aName: method, bName: method },
+  pickBySide: { force: SIDE, aName: method, bName: method },
 };
 /** What a step can't do without. A step list can't either. */
 export const REQUIRED: Partial<Record<StepKind, string>> = { drive: "waypoints", wait: "ms" };
@@ -338,18 +342,35 @@ function noteOn({ park, poses, alliance }: Project, given: Obj, left: Left[]): s
   ].filter(Boolean).join(" ") || undefined;
 }
 
+const FROM_JAVA = "Java has no colours, notes, placed pollen or simulator settings, so this auto has the usual ones.";
+
 function readAuto(input: string, taken: string[]): { project: Project; note?: string } {
   if (input.length > MAX_BYTES) refuse(TOO_BIG);
-  const json = jsonIn(input.replace(/^\uFEFF/, "")).trim();
-  if (!json) refuse("There is nothing to import");
+  const json = jsonIn(input.replace(/^\uFEFF/, "")).trimEnd();
+  if (!json.trim()) refuse("There is nothing to import");
+  if (isJava(json)) {
+    const { file, lineOf } = readJava(json);
+    try {
+      const { project, note } = readRoot(file, taken);
+      return { project, note: [FROM_JAVA, note].filter(Boolean).join(" ") };
+    } catch (e) {
+      const step = e instanceof Refusal && /^Step "([^"]*)"/.exec(e.message)?.[1], line = step ? lineOf(step) : undefined;
+      if (line) throw new Refusal(`Line ${line}: ${message(e)}`);
+      throw e;
+    }
+  }
   let root: unknown;
   try { root = JSON.parse(json); } catch (e) { refuse(`This isn't valid JSON: ${message(e)}`); }
+  if (typeof root === "object" && root !== null && (root as Obj).app === APP && !isNewer(root) && !isNewer((root as Obj).project)) noRepeats(json);
+  return readRoot(root, taken);
+}
+
+function readRoot(root: unknown, taken: string[]): { project: Project; note?: string } {
   const file = root as Obj | null;
   if (typeof file !== "object" || file?.app !== APP) refuse("This isn't a KAutos auto");
   if (isNewer(file) || isNewer(file.project)) refuse("This file is from a newer KAutos. Reload this page and try again");
   if (file.version !== VERSION) refuse(`version must be ${VERSION}`);
 
-  noRepeats(json);
   known(file, ["app", "version", "project"], undefined, [PROJECT_KEYS, 'belongs inside "project"']);
   const o = obj(file.project, "project"), fresh = newProject(), name = o.name === undefined ? fresh.name : str(o.name, "name"), bad = validateProjectName(name);
   if (bad) refuse(`The name ${quoted(name)} can't be used. ${bad}`);

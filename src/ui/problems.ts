@@ -33,7 +33,7 @@ export function safeExport(p: Project, list: Outcome[], target: ExportTarget = "
     if (shots.length) return { state: "asking", shots };
     if (section === undefined) return { state: "ready", name: `${p.name}.java`, text: exportOpMode(p, list) };
     const { method, callLines } = exportSection(p, section, list);
-    return { state: "ready", name: `build${cap(findStep(p, section)!.step.name)}.java`, text: `${method}\n\n// Call from the parent list:\n${callLines}` };
+    return { state: "ready", name: `${cap(findStep(p, section)!.step.name)}.java`, text: `${method}\n\n// Call from the parent list:\n${callLines}` };
   } catch (e) {
     const [, reason] = /^KAutos export: (.*)$/s.exec(e instanceof Error ? e.message : "") ?? [];
     if (reason === undefined) console.error(e); // a fault of the app's own

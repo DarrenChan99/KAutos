@@ -16,7 +16,7 @@ export function startOf(list: Outcome[], id: string): { pose: Pose; from: Outcom
 }
 
 /** The time limit a drive gets when the step has none: corners and settling at the end take the robot longer than the sim. */
-export const driveTimeoutMs = (simMs: number): number => Math.max(3000, Math.ceil((simMs * 2 + 1500) / 100) * 100);
+export const driveTimeoutMs = (simMs: number): number => Math.min(30000, Math.max(3000, Math.ceil((simMs * 2 + 1500) / 100) * 100));
 
 /** The time limit from the run where a drive takes longest. Force park cutting it short says nothing of how long it takes. */
 export function limitOf(list: Outcome[], id: string): { ms: number; from: Outcome } | null {
