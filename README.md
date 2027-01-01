@@ -139,7 +139,7 @@ The design is described in the [planner specification](docs/superpowers/specs/20
 ## Accuracy and limits
 
 - Path following is a port of the robot's own follower, checked in the tests against output recorded from the Java. Its constants are copied, so update `src/sim/pursuit.ts` when they change on the robot.
-- Corners and settling at the end of a drive take longer on the real robot. Leave some spare time, and test every auto on the field.
+- The simulated robot moves as the real one was measured to: `MEASURED` in `src/sim/pursuit.ts` is fitted to its drive logs, and it coasts to a stop after a followPath drive. Only straight driving was measured. Strafing, turning and wheel slip are assumed, so leave some spare time, and test every auto on the field.
 - KAutos reads Java only in the shape it exports: you can change the numbers and the chart, parts 1 and 2 of the file. For other autos, use the agent prompt that brings one into KAutos.
 - A simulated shot ends with its feed. On the robot the stopper still has to close, so check **Leave as the feed ends** on the drive after a shot to have the robot do the same.
 - Java holds what the robot does. Colors, notes, comments and simulator settings only survive in the `.kautos.json` file.

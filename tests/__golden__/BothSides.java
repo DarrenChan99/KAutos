@@ -159,7 +159,7 @@ public class BothSides extends KOpMode {
         flower1.getGoToFlower().setPlanStartPosition(new Position(1193.86, 724.56, Math.toRadians(90)));
 
         IPurePursuitAction drive4 = add(set, "drive4", new AdaptivePurePursuitAction(driveTrain), flower1);
-        drive4.setPlanStartPosition(new Position(1205.01, 345.5, Math.toRadians(90)));
+        drive4.setPlanStartPosition(new Position(1206.15, 345.5, Math.toRadians(90)));
         for (Position point : DRIVE4_PATH) drive4.addPosition(point);
         drive4.setMaxTimeOutMS(DRIVE4_TIMEOUT_MS);
         drive4.setFinalSearchRadiusMM(50);

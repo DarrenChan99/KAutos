@@ -4,7 +4,7 @@ import { exportOpMode } from "../src/export/java";
 import { insertStep, newProject, newStep } from "../src/model/project";
 import type { Project, Step, StepKind } from "../src/model/types";
 import { autoFile, parseAuto } from "../src/share/autoFile";
-import { FollowPath } from "../src/sim/pursuit";
+import { AS_TUNED, FollowPath, Motors } from "../src/sim/pursuit";
 import { simulate } from "../src/sim/simulate";
 
 const pose = ([x, y, deg]: number[]) => ({ x: x!, y: y!, deg: deg! });
@@ -12,7 +12,7 @@ const pose = ([x, y, deg]: number[]) => ({ x: x!, y: y!, deg: deg! });
 // followPath.json is what the robot's own Java did: Follower with its DriveConstants, on a robot that obeys their motor model.
 describe("drives as the robot's FollowPathAction does", () => {
   it.each(golden)("$name", ({ path, ticks, every100ms }) => {
-    const start = pose(path[0]!), f = new FollowPath({ x: start.x, y: start.y, theta: toRad(start.deg) }, path.slice(1).map(pose), 20000);
+    const start = pose(path[0]!), f = new FollowPath({ x: start.x, y: start.y, theta: toRad(start.deg) }, path.slice(1).map(pose), 20000, 1, new Motors(AS_TUNED));
     let at = { x: start.x, y: start.y, theta: toRad(start.deg) }, n = 0;
     for (let done = false; !done; n++) {
       if (n % 5 === 0) {

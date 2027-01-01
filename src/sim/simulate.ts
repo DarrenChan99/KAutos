@@ -43,6 +43,7 @@ export function simulate(p: Project, opts: SimOptions = {}): SimResult {
       world.endCutShots(t, t === END_MS);
       b.forcePark.tick(ctx);
     }
+    world.coast(TICK_MS);
     world.collect(t, b.intakeId());
     const { x, y, theta } = world.pose, h = world.hive;
     frames.push({ t, x, y, deg: wrapDeg(toDeg(theta)), held: world.held, up: h.up, count: h.count, need: h.need, tips: h.tips, front: { ...world.mech.front }, back: { ...world.mech.back }, arm: world.mech.arm });

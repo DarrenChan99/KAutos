@@ -1,6 +1,7 @@
 import type { Project } from "../model/types";
 import { distPointSeg, obbCorners, obbOverlapsRect, toDeg, toRad, type Vec } from "../field/geom";
 import type { RobotPose } from "./follower";
+import { Motors } from "./pursuit";
 
 export interface Ball { id: string; x: number; y: number; source: "garden" | "pollen"; taken: boolean }
 export interface SimEvent { t: number; stepId: string; type: "shot" | "tip" | "collect" | "flower" | "look"; cell?: "A" | "B"; balls?: number; ballId?: string; wasted?: number; missed?: number; up?: "A" | "B"; far?: true; misread?: true } // up: what a look saw, absent when the camera saw nothing; far: from too far away to trust it
@@ -17,6 +18,9 @@ export const other = (cell: "A" | "B"): "A" | "B" => cell === "A" ? "B" : "A";
 
 export class World {
   pose: RobotPose;
+  readonly motors = new Motors();
+  driven = false;                      // a drive moved the robot this tick
+  clamp?: () => void;                  // keeps the robot out of the Flower it was last pushed into
   held: number;
   balls: Ball[];
   flowerBalls: Record<1 | 2 | 3 | 4, number> = { 1: 4, 2: 4, 3: 4, 4: 4 };
@@ -37,6 +41,29 @@ export class World {
     this.pose = { x: p.start.x, y: p.start.y, theta: toRad(p.start.deg) };
     const loose = (source: Ball["source"], at: Vec[]) => at.map(({ x, y }, i): Ball => ({ id: `${source}${i + 1}`, x, y, source, taken: false }));
     this.balls = [...loose("garden", p.field.gardenBalls), ...loose("pollen", p.pollen ?? [])];
+  }
+
+  /** Moves the robot on by its own speed, unless a drive has moved it this tick. The walls stop it. */
+  coast(dtMs: number): void {
+    if (!this.driven && this.motors.moving) {
+      const was = this.pose, next = this.motors.coast(was, dtMs / 1000), now = this.outside(next);
+      if (now > 0 && now > this.outside(was)) this.motors.stop();
+      else { this.pose = next; this.hold(); }
+    }
+    this.driven = false;
+  }
+
+  /** Puts the robot back out of what it is pushed against, which also stops it. */
+  hold(): void {
+    const { x, y } = this.pose;
+    this.clamp?.();
+    if (this.pose.x !== x || this.pose.y !== y) this.motors.stop();
+  }
+
+  /** How far the footprint at a pose reaches past the walls. */
+  private outside({ x, y, theta }: RobotPose): number {
+    const { robot, field: { size } } = this.p;
+    return Math.max(...obbCorners(x, y, toDeg(theta), robot.length, robot.width).map(c => Math.max(-c.x, -c.y, c.x - size, c.y - size)));
   }
 
   /** Every loose ball within captureReach of a running mouth segment, until capacity. */

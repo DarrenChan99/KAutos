@@ -142,7 +142,9 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
     let f: DriveFollower | FollowPath | MoveStraight | undefined;
     return ctx => {
       if (!f) {
-        f = o.pushMm ? new MoveStraight(world.pose, o.pushMm, o.timeoutMs) : o.followPath ? new FollowPath(world.pose, wps(), o.timeoutMs, o.speed) : new DriveFollower(world.pose, wps(), robot, o);
+        f = o.pushMm ? new MoveStraight(world.pose, o.pushMm, o.timeoutMs, world.motors) : o.followPath ? new FollowPath(world.pose, wps(), o.timeoutMs, o.speed, world.motors) : new DriveFollower(world.pose, wps(), robot, o);
+        if (f instanceof DriveFollower) world.motors.stop(); // it has a speed of its own
+        world.clamp = clamp;
         if (!driveStarts.has(id)) {
           driveStarts.set(id, { x: world.pose.x, y: world.pose.y, deg: toDeg(world.pose.theta) });
           trails.set(id, []);
@@ -150,7 +152,8 @@ export function build(p: Project, world: World, { force = {}, misses = {}, blind
       }
       const r = f.step(world.pose, ctx.dt);
       world.pose = r.pose;
-      clamp?.();
+      world.hold();
+      if (!r.done) world.driven = true;
       trails.get(id)!.push({ x: world.pose.x, y: world.pose.y });
       if (r.timedOut && flagTimeout) timedOut.set(id, ctx.t);
       return r.done;

@@ -6,7 +6,7 @@ import { insertStep, MAX_BENDS, newProject, newStep, shapePoint, walk } from "..
 import type { Project, Step, Waypoint } from "../src/model/types";
 import { autoFile, parseAuto } from "../src/share/autoFile";
 import { outcomes } from "../src/sim/outcomes";
-import { FollowPath, planPath } from "../src/sim/pursuit";
+import { AS_TUNED, FollowPath, Motors, planPath } from "../src/sim/pursuit";
 import { simulate } from "../src/sim/simulate";
 import { newBend } from "../src/ui/snap";
 
@@ -21,7 +21,7 @@ const bent: Waypoint = { x: 1500, y: 2000, deg: 90, curve: "bezier", bends: [{ x
 // followCurve.json is what the robot's own FollowPathAction did with the Java exportDrive gives for these drives.
 describe("drives a curve as the robot does", () => {
   it.each(golden)("$name", ({ start, waypoints, ticks, every100ms }) => {
-    const f = new FollowPath({ x: start.x, y: start.y, theta: toRad(start.deg) }, waypoints as Waypoint[], 20000);
+    const f = new FollowPath({ x: start.x, y: start.y, theta: toRad(start.deg) }, waypoints as Waypoint[], 20000, 1, new Motors(AS_TUNED));
     let at = { x: start.x, y: start.y, theta: toRad(start.deg) }, n = 0;
     for (let done = false; !done; n++) {
       const want = n % 5 === 0 && every100ms[n / 5];

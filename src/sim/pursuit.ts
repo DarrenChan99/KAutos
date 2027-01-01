@@ -4,7 +4,7 @@ import type { RobotPose } from "./follower";
 
 /*
  * The robot's FollowPathAction (Curve, Heading, Path, Profile, DriveFeedforward, PurePursuitController and Follower of its `pursuit` package) and
- * MoveStraightPIDAction, on a robot whose motors obey the model the follower is tuned with. As on the robot, the follower works in inches with
+ * MoveStraightPIDAction, on a robot that moves as the real one was measured to (MEASURED), which is not quite what the follower is tuned with. As on the robot, the follower works in inches with
  * y up and counterclockwise headings. tests/fixtures/followPath.json has what the Java itself does.
  */
 
@@ -235,18 +235,40 @@ function profile(poses: P[]): Point[] {
 const perWheel = ([f, r, c]: number[]) => [f! + r! + c!, f! - r! - c!, f! - r! + c!, f! + r! - c!];
 const perAxis = ([a, b, c, d]: number[]) => [(a! + b! + c! + d!) / 4, (a! - b! - c! + d!) / 4, (a! - b! + c! - d!) / 4];
 
-/** What the motors make of the volts for each wheel. */
-class Motors {
+/** V = kS sgn(v) + kV v + kA a, at each wheel. */
+export interface MotorModel { kS: number; kV: number; kA: number }
+/** What the follower takes the robot for. */
+export const AS_TUNED: MotorModel = { kS: KS, kV: KV, kA: KA };
+/**
+ * The real robot: the fit to the distance it drove in the 21 DriveSysIdTuner runs of 2026-12-24 where it moved, at the volts it had. That is 17.5 mm off (RMS)
+ * over 1.5 m, where AS_TUNED is 49.5 mm off. Those runs are all straight forward or backward: strafing and turning are taken to be alike.
+ */
+export const MEASURED: MotorModel = { kS: 1.19, kV: 0.00448 * MM, kA: 0.00154 * MM };
+
+/** What the motors make of the volts for each wheel. Kept from one drive to the next, so the robot keeps its speed. */
+export class Motors {
   /** How fast it goes forward, to the right and clockwise, at the wheels, in in/s. */
   readonly rim = [0, 0, 0];
 
+  constructor(private model = MEASURED) {}
+
+  get moving(): boolean { return this.rim.some(v => v !== 0); }
+  stop(): void { this.rim.fill(0); }
+
+  /** Without power the motors float (DriveConstants.DRIVE), so only friction slows the robot down. */
+  coast(pose: RobotPose, dt: number): RobotPose {
+    const next = this.move(pose, [0, 0, 0, 0], dt);
+    if (this.rim.every(v => Math.abs(v) < 1e-6)) this.stop();
+    return next;
+  }
+
   move({ x, y, theta }: RobotPose, volts: number[], dt: number): RobotPose {
-    const { rim } = this, h = dt / SUBSTEPS;
+    const { rim, model: { kS, kV, kA } } = this, h = dt / SUBSTEPS;
     for (let s = 0; s < SUBSTEPS; s++) {
-      // Friction acts on each wheel, up to KS and never more than stops it. Per axis it would count up to three times in a curve.
+      // Friction acts on each wheel, up to kS and never more than stops it. Per axis it would count up to three times in a curve.
       const speeds = perWheel(rim);
-      const left = perAxis(volts.map((v, i) => { const push = v - KV * speeds[i]!; return push - clamp(push + KA * speeds[i]! / h, KS); }));
-      for (let i = 0; i < 3; i++) rim[i]! += left[i]! / KA * h;
+      const left = perAxis(volts.map((v, i) => { const push = v - kV * speeds[i]!; return push - clamp(push + kA * speeds[i]! / h, kS); }));
+      for (let i = 0; i < 3; i++) rim[i]! += left[i]! / kA * h;
       x += (Math.cos(theta) * rim[0]! - Math.sin(theta) * rim[1]!) * h * MM;
       y += (Math.sin(theta) * rim[0]! + Math.cos(theta) * rim[1]!) * h * MM;
       theta += rim[2]! / LEVER_ARM * h;
@@ -267,9 +289,8 @@ export class FollowPath {
   private index = 0;
   private command: Speeds | null = null; // the field velocity last asked for
   private elapsed = 0;
-  private motors = new Motors();
 
-  constructor(start: RobotPose, points: Waypoint[], private timeoutMs: number, private speed = 1) { scaled(speed, () => this.plan(start, points)); }
+  constructor(start: RobotPose, points: Waypoint[], private timeoutMs: number, private speed = 1, private motors = new Motors()) { scaled(speed, () => this.plan(start, points)); }
 
   private plan(start: RobotPose, points: Waypoint[]): void {
     if (points.some(isShaped)) { this.legs = legsOf(shaped(toPedro(start), points), toPedro(start)); return; } // setPath, always from the robot
@@ -336,9 +357,8 @@ export class MoveStraight {
   private target: RobotPose;
   private elapsed = 0;
   private was: [number, number] | null = null;
-  private motors = new Motors();
 
-  constructor(start: RobotPose, private mm: number, private timeoutMs: number) {
+  constructor(start: RobotPose, private mm: number, private timeoutMs: number, private motors = new Motors()) {
     this.target = { x: start.x + mm * Math.cos(start.theta), y: start.y + mm * Math.sin(start.theta), theta: start.theta };
   }
 
